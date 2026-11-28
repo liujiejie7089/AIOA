@@ -79,6 +79,9 @@ aios:
     secret: ${AIOS_SERVICE_JWT_SECRET:aios-dev-service-jwt-secret-please-change}
   agent:
     base-url: ${AIOS_AGENT_BASE_URL:http://localhost:8000}
+    # 读 agent SSE 的响应超时。agent → Java 方向无心跳，30s 缺省值会误杀长推理
+    # （表现为「思考已完成、正文生成中断」，code=AGENT_STREAM_ERROR）。见 docs/101。
+    response-timeout-seconds: ${AIOS_AGENT_RESPONSE_TIMEOUT_SECONDS:300}
   # 语音输入（ASR）：H5 录好音频 → 本服务转发 → agent 离线识别成文字。
   # 录音必须在浏览器做（getUserMedia），服务端只收音频字节，不碰麦克风。
   asr:

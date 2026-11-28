@@ -1,7 +1,7 @@
 # =============================================================================
 # AIOS 一键部署（生产可用）
 # - 数据库 / Redis / Milvus / MinIO：**都在外部主机、不由本 compose 托管**，地址由 .env 注入
-#     MySQL = 10.0.0.5:13049（库 aios / 账号 aios）　Redis = 10.0.0.7:6379
+#     MySQL = 10.0.0.5:13049（库 aioa / 账号 aioa，以部署方实值为准）　Redis = 10.0.0.7:6379
 #     Milvus = 10.0.0.12:19530（无鉴权）
 #     MinIO = 别处有（172.16.8.249:9000）但**应用代码根本不读它**，见文件内注释 ⇒ 不需要接、不需要搬镜像
 #     （下面 `${MYSQL_HOST:-…}` 的默认值只是「没传 .env 时的兜底」，**部署时必须用 .env 覆盖**；
@@ -33,7 +33,7 @@ name: aios
 
 # 数据库（MySQL 8）与 Redis 7 都在**外部主机**，由下方 server 的 SPRING_DATASOURCE_* /
 # SPRING_DATA_REDIS_HOST 环境变量直连，compose 内不再托管：
-#   MySQL = 10.0.0.5:13049（库 aios / 账号 aios，**非默认端口**）　Redis = 10.0.0.7:6379（**有口令**）
+#   MySQL = 10.0.0.5:13049（库 aioa / 账号 aioa，**非默认端口**）　Redis = 10.0.0.7:6379（**有口令**）
 # 如需本地临时起一个 MySQL 调试，可取消下方注释：
 # mysql:
 #   image: mysql:8.0
@@ -126,10 +126,28 @@ services:
       dockerfile: deploy/Dockerfile.server
     container_name: aios-server
     environment:
+      # ---- Spring profile（★ 必须显式透传，2026-11-28 生产实测钉死）----
+      # application.yml 是 active: ${SPRING_PROFILES_ACTIVE:dev}，而本段 environment 是
+      # **显式列举**（没有 env_file）⇒ .env / .env.production 里的 SPRING_PROFILES_ACTIVE=prod
+      # 若不在这一行映射就是**空转**，容器会静默跑 dev。
+      # 后果不止「profile 配错」：StartupCheckRunner 的弱密钥 / 模拟支付 / 连接器白名单
+      # 逃生开关三道 prod fail-closed 门都以 isDevProfile() 判定，dev 下退化为 WARN 放行
+      # ⇒ 等于把 H8 / C4 / RESTRICTED 三处安全加固在生产整体绕过。
+      # 诊断证据：docker inspect 的 Config.Env 里根本没有 SPRING_PROFILES_ACTIVE 这一项。
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+
+      # ---- 启动自检盯的三道门（★ 必须与 profile 一起透传）----
+      # StartupCheckRunner 在 prod 下对这三个开关做 fail-closed：模拟支付 / 连接器白名单
+      # 逃生开关只要为 true 就直接拒绝启动。若这里不映射，.env 里怎么改都是空转 ——
+      # 看着「关着」，其实应用读的是 yml 默认值，运维无法在部署层显式设 false 留痕。
+      # 默认值一律 false，与 application.yml 保持一致（不要给 true）。
+      AIOS_PAYMENT_MOCK_ENABLED: ${AIOS_PAYMENT_MOCK_ENABLED:-false}
+      AIOS_CONNECTOR_ALLOW_ALL_TENANTS: ${AIOS_CONNECTOR_ALLOW_ALL_TENANTS:-false}
+
       # ---- 数据库 / Redis ----
       # createDatabaseIfNotExist=true：全新机器上不必手工建库（账号需有 CREATE 权限）
-      SPRING_DATASOURCE_URL: jdbc:mysql://${MYSQL_HOST:-10.0.0.5}:${MYSQL_PORT:-13049}/${MYSQL_DB:-aios}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false&createDatabaseIfNotExist=true
-      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-aios}
+      SPRING_DATASOURCE_URL: jdbc:mysql://${MYSQL_HOST:-10.0.0.5}:${MYSQL_PORT:-13049}/${MYSQL_DB:-aioa}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false&createDatabaseIfNotExist=true
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-aioa}
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-}
       # 两个键名都传：application.yml 显式写了 ${SPRING_REDIS_HOST:…}，
       # 而 Spring Boot 的宽松绑定认 SPRING_DATA_REDIS_HOST —— 少传一个都可能连错 Redis。
@@ -151,6 +169,11 @@ services:
 
       # ---- Agent / MinIO ----
       AIOS_AGENT_BASE_URL: http://agent:8000
+      # agent → Java 方向没有 SSE 心跳。agent 单次 MCP 工具调用上限就是 30s
+      # （tools/client.py: max(30.0, AIOS_MCP_TIMEOUT*3)），与 Reactor Netty 默认
+      # responseTimeout=30s 完全相同 ⇒ hub 慢一次就触发 AGENT_STREAM_ERROR。
+      # 这里放宽到 300s；不在 environment 显式映射时 .env 里写它依然空转。
+      AIOS_AGENT_RESPONSE_TIMEOUT_SECONDS: ${AIOS_AGENT_RESPONSE_TIMEOUT_SECONDS:-300}
       # MCP 网关（内置连接器工具：QQ邮箱/企业微信）基址。agent 侧从 /api/v1/mcp/manifest 取 url，
       # 但**信任探活**由本进程直接打 hub ⇒ 容器里 127.0.0.1 是 server 自己，必须用服务名。
       AIOS_MCP_HUB_URL: ${AIOS_MCP_HUB_URL:-http://mcp-hub:8099}

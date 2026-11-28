@@ -641,7 +641,11 @@ public class RunService {
                                     citationsRef, toolCallsRef, failureRef, clarificationRef,
                                     run.getTenantId(), originWorkerId, originWorkerName),
                             error -> {
-                                log.warn("agent run {} failed: {}", run.getRunId(), error.getMessage());
+                                // 带异常类名：生产排障要区分 TimeoutException（agent 长轮次无帧）
+                                // / ConnectionResetException（agent 重启） / WebClientResponseException
+                                // （非 2xx）——三者都映射成 AGENT_STREAM_ERROR，但修法完全不同。
+                                log.warn("agent run {} failed (type={}): {}", run.getRunId(),
+                                        error.getClass().getSimpleName(), error.getMessage());
                                 markFailed(run, error.getMessage());
                                 safeSend(emitter, EVENT_ERROR, lastId.get(), errorJson(error));
                                 cleanup.run();
