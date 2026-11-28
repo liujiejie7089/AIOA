@@ -58,8 +58,20 @@ CATALOG: dict[str, tuple[str, str, str]] = {
                         # 而不是去调哪个端点（接口细节只进日志）。
                         "管理员在「模型配置」里把模型名换成供应商当前提供的名称"
                         "（在供应商控制台的模型列表里能看到）"),
+    # 401/403 里「Key 本身无效」与「Key 有效但没这个权限」下一步动作不同：
+    # 前者去重填 Key，后者去开权限。2026-11-29 用户要求把这两类分开报。
+    "MODEL_KEY_INVALID": (CATEGORY_UPSTREAM, "模型 API Key 无效，鉴权被拒绝",
+                          "到「我的 → 模型账号」重新填写该账号的 API Key"
+                          "（纯英文数字，不要带中文或空格）；或改用平台默认模型"),
     "MODEL_AUTH_FAILED": (CATEGORY_UPSTREAM, "模型密钥无效或没有调用权限",
                           "到「我的 → 模型账号」检查这个账号的 API Key；或改用平台默认模型"),
+    "MODEL_QUOTA_EXCEEDED": (CATEGORY_UPSTREAM, "模型调用配额已用完",
+                             "等配额重置后再试；长期不够请管理员提高额度，或换用其他模型"),
+    # 熔断不是「上游报错」，而是本进程主动拒绝再打上游（见 llm/resilience.py）。
+    # 文案必须说清「不是你的问题、也不是配置错」，否则用户会反复重试。
+    "MODEL_CIRCUIT_OPEN": (CATEGORY_UPSTREAM, "该模型连续多次失败，已临时停止调用",
+                           "等几十秒后自动恢复；长期如此请管理员在「模型配置」里做连通性校验，"
+                           "或切换到其他模型"),
     "MODEL_RATE_LIMITED": (CATEGORY_UPSTREAM, "模型调用过于频繁",
                            "等几十秒再试；长期不足请让管理员提高额度"),
     "MODEL_TIMEOUT": (CATEGORY_UPSTREAM, "模型响应超时",
@@ -96,12 +108,26 @@ _NOT_ACTIVATED_HINTS = ("modelnotopen", "model_not_open", "not activated",
 # 上游「余额不足」措辞：DeepSeek 用 402 + Insufficient Balance，其余供应商用
 # quota/credit/arrears。命中即给管理员一个可执行的下一步，而不是泛化的「没返回结果」。
 _BALANCE_HINTS = ("insufficient balance", "insufficient_balance", "balance is not enough",
-                  "余额不足", "额度已用完", "quota exceeded", "no credit", "arrears",
+                  "余额不足", "额度已用完", "no credit", "arrears",
                   "account has no balance",
                   # Kimi（月之暗面）账号被停用时返回 429 + "account has been suspended"：
                   # 状态码看着像「限流」，实际是永久故障，重试 3 次只会把报错从 1s 拖到几十秒
                   # （2026-11-27 现场实测）。同类措辞一并收进来，统一走不可重试的余额/停用分支。
                   "suspended", "account suspended", "account disabled", "账号已被停用")
+
+# 「Key 本身无效」：各家用词不同，但都指向「重填 Key」这一个动作。
+# 判在 401/403 分支内部，命中才细分为 MODEL_KEY_INVALID，否则仍是 MODEL_AUTH_FAILED。
+_INVALID_KEY_HINTS = ("invalid api key", "invalid_api_key", "invalidapikey",
+                      "incorrect api key", "api key not valid", "invalid api-key",
+                      "invalid token", "authentication fails",
+                      "密钥无效", "api key 无效", "api-key 无效")
+
+# 「配额耗尽」与「余额不足」是两件事：前者是套餐额度用完（等重置/提额），
+# 后者是账户没钱（去充值）。混成一个码会导致建议给错。
+_QUOTA_HINTS = ("quota exceeded", "quota_exceeded", "insufficient_quota",
+                "exceeded your current quota", "quota has been exceeded",
+                "out of quota", "配额已用完", "配额不足", "超出配额",
+                "free tier", "trial quota")
 
 # 图内未分类异常的归类（只看异常类名，不 import httpx/asyncio，保持本模块零依赖）。
 _TIMEOUT_EXC_HINTS = ("timeout", "timedout")
@@ -142,13 +168,27 @@ def error_id_of(raw: str | None) -> str | None:
 
 def error_payload(code: str, message: str | None = None, suggestion: str | None = None,
                   retryable: bool = False, error_id: str | None = None) -> dict:
-    """构造统一错误载荷（只含可外发字段）。"""
+    """构造统一错误载荷（只含可外发字段）。
+
+    字段分两层，**同值同源，不另造文案**：
+
+    * 稳定外壳（2026-11-29 起，供调用方/自动化直接判）：`success` / `error` / `msg`；
+    * 既有契约（docs/73，前端与 Java 都在用）：`code` / `category` / `message` /
+      `suggestion` / `retryable` / `errorId`。
+
+    `error` 取码而非人话：码是稳定标识，人话放 `msg`（与 `message` 同值）。
+    只加字段、不改既有字段语义，因此老前端不受影响。
+    """
     category, default_message, default_suggestion = CATALOG.get(
         code, (CATEGORY_INTERNAL, "服务内部出错了", "稍后重试；仍失败请联系管理员"))
+    text = sanitize(message, default_message) if message else default_message
     out: dict[str, Any] = {
+        "success": False,
+        "error": code,
+        "msg": text,
         "code": code,
         "category": category,
-        "message": sanitize(message, default_message) if message else default_message,
+        "message": text,
         "suggestion": suggestion or default_suggestion,
         "retryable": bool(retryable),
     }
@@ -162,6 +202,10 @@ def upstream_payload(status: int, raw: str | None, model: str | None = None) -> 
     text = (raw or "").lower()
     rid = error_id_of(raw)
     if status in (401, 403):
+        # 细分「Key 无效」与「Key 有效但无权限」：前者重填 Key，后者开权限。
+        # 403 一般意味着鉴权通过但服务端拒绝（地域/权限），仍归 AUTH_FAILED。
+        if status == 401 and any(h in text for h in _INVALID_KEY_HINTS):
+            return error_payload("MODEL_KEY_INVALID", None, None, retryable=False, error_id=rid)
         return error_payload("MODEL_AUTH_FAILED", None, None, retryable=False, error_id=rid)
     # 未开通优先于「模型不存在」：两者都可能是 404，但下一步动作完全不同
     # （开通模型 vs 改模型名）。火山方舟的 ModelNotOpen 就是这一类。
@@ -183,6 +227,11 @@ def upstream_payload(status: int, raw: str | None, model: str | None = None) -> 
             f"请管理员在「模型配置」里把模型名{name}换成供应商当前提供的名称"
             "（在供应商控制台的模型列表里能看到），无需改代码即可生效",
             retryable=False, error_id=rid)
+    # **配额耗尽优先于余额不足**：部分供应商在同一 body 里既写 quota 又写 balance，
+    # 而两者的下一步完全不同（等重置/提额 vs 去充值）。配额用完重试也不会好，
+    # 因此 retryable=False —— 否则用户要白等 3 次退避才看到真正原因。
+    if any(h in text for h in _QUOTA_HINTS):
+        return error_payload("MODEL_QUOTA_EXCEEDED", None, None, retryable=False, error_id=rid)
     # 402 不属于任何 retryable 集合；充值前重试没有意义，且必须把「余额不足」说清楚。
     if status == 402 or any(h in text for h in _BALANCE_HINTS):
         return error_payload("MODEL_BALANCE_INSUFFICIENT", None, None,

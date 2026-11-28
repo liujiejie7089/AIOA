@@ -18,6 +18,15 @@ from collections.abc import AsyncIterator
 
 import httpx
 
+from aios_ai.llm.resilience import (
+    BREAKER,
+    KeyRing,
+    auth_status,
+    fingerprint,
+    mark_key_bad,
+    mark_key_good,
+)
+
 logger = logging.getLogger("aios.ai.llm")
 
 # OpenAI 兼容 /chat/completions 的 SSE 行前缀与结束标记
@@ -174,9 +183,82 @@ def _accumulate_tool_call(acc: dict[int, dict], delta_call: dict) -> None:
         slot["function"]["arguments"] += fn["arguments"]
 
 
-async def _post_stream(client_http: httpx.AsyncClient, provider, api_key: str,
-                       messages: list[dict], tools: list[dict] | None,
-                       temperature: float = 0.3) -> AsyncIterator[tuple]:
+def _pkey(provider) -> str:
+    """provider 的熔断/日志标识。测试桩可能没有 key 字段，故用 getattr 兜底。"""
+    return str(getattr(provider, "key", "") or "default").strip().lower() or "default"
+
+
+def _key_candidates(provider, primary: str) -> list[str]:
+    """本次调用可尝试的 Key 序列（去重保序）。
+
+    备用 Key 来自环境变量 `<API_KEY_ENV>_BACKUP`（逗号分隔），例如：
+
+        DEEPSEEK_API_KEY_BACKUP="sk-bbb,sk-ccc"
+
+    为什么放环境变量而不是数据库：Key 是凭据，落库就要再配一套加密与轮换；
+    多 Key 目前属于「运维级兜底」，放部署环境最简单，也不会被库备份带出去。
+    没有配 `_BACKUP` 时行为与改动前完全一致（只有一把 Key）。
+    """
+    out: list[str] = []
+    env_name = str(getattr(provider, "api_key_env", "") or "").strip()
+    backups = os.getenv(f"{env_name}_BACKUP", "") if env_name else ""
+    for raw in (primary, *backups.split(",")):
+        k = (raw or "").strip()
+        if k and k not in out:
+            out.append(k)
+    return out
+
+
+def _fallback_provider(provider):
+    """降级目标：`AIOS_MODEL_FALLBACK_REF` 指定的另一个模型；未配置则返回 None。
+
+    默认**不启用**：换模型意味着换计费账号与输出风格，必须由运维显式打开，
+    不能悄悄发生。配了但解析不到 / 是 echo / 没 Key 时一律放弃降级并记 WARN，
+    因为「降级到一个同样不可用的模型」只会把报错从 A 换成 B。
+    """
+    ref = (os.getenv("AIOS_MODEL_FALLBACK_REF", "") or "").strip().lower()
+    if not ref or ref == _pkey(provider):
+        return None
+    try:
+        from aios_ai.llm import resolve
+        fb = resolve(ref)
+    except Exception as exc:  # noqa: BLE001 — 解析失败不能反过来打断主流程
+        logger.warning("备用模型 %s 解析失败，本次不降级：%s", ref, exc)
+        return None
+    if fb is None or _pkey(fb) == _pkey(provider):
+        return None
+    if str(getattr(fb, "driver", "")) == "echo" or not fb.api_key():
+        logger.warning("备用模型 %s 不可用（echo 兜底或未配置 Key），本次不降级", ref)
+        return None
+    return fb
+
+
+class CircuitOpenError(UpstreamError):
+    """熔断开路：本进程主动拒绝再打上游，**不是上游报错**。
+
+    继承 `UpstreamError` 是为了让 facade / app 里既有的 `except UpstreamError`
+    分支原样接住，不必再改一处异常处理；载荷换成 MODEL_CIRCUIT_OPEN 且不可重试。
+    """
+
+    def __init__(self, provider_key: str, reason: str, model: str | None = None):
+        super().__init__(503, f"circuit open: {reason}", model)
+        self.provider_key = provider_key
+        self.reason = reason
+
+    @property
+    def payload(self) -> dict:
+        from aios_ai import errors as err
+
+        return err.error_payload("MODEL_CIRCUIT_OPEN", None, None, retryable=False)
+
+    @property
+    def error_code(self) -> str:
+        return "MODEL_CIRCUIT_OPEN"
+
+
+async def _stream_primary(client_http: httpx.AsyncClient, provider, api_key: str,
+                          messages: list[dict], tools: list[dict] | None,
+                          temperature: float = 0.3) -> AsyncIterator[tuple]:
     """流式推理一轮，**带瞬时可重试**：先产出 ("delta", text) ×N，最后 ("done", message, usage)。
 
     为什么用流式替代「非流式取回后本地切片」：本地切片只是把等待时间挪到了第一个
@@ -190,31 +272,104 @@ async def _post_stream(client_http: httpx.AsyncClient, provider, api_key: str,
     抛的（`resp.status_code != 200` 的检查在循环之前），所以天然安全；
     但**中途断流**（已经 yield 过 delta 再抛 UpstreamError/网络错）必须原样抛出。
     """
-    # 请求头编码校验放在重试循环之外：中文 Key 重试多少次都一样（retryable=False）。
-    _assert_ascii_key(api_key)
     attempts = _max_attempts(provider)
-    for attempt in range(attempts):
-        emitted = False
+    ring = KeyRing(_key_candidates(provider, api_key))
+    if not ring:
+        # 全部 Key 都在冷却：等价于「鉴权全挂」，再打上游也是白打
+        raise UpstreamError(401, "all api keys are cooling down after auth failures",
+                            getattr(provider, "model", None))
+    if ring.cooling:
+        logger.warning("模型 %s 有 %d 个 Key 处于鉴权冷却，本次跳过（%s）",
+                       _pkey(provider), len(ring.cooling),
+                       ",".join(fingerprint(k) for k in ring.cooling))
+
+    last_auth: UpstreamError | None = None
+    # 外层遍历 Key（鉴权失败就换下一把），内层做有限退避重试（临时故障）。
+    # 两者的等待语义不同：换 Key 立即进行，退避只发生在同一个 Key 的临时故障上。
+    for key in ring.keys:
         try:
-            async for item in _post_stream_once(client_http, provider, api_key,
-                                                messages, tools, temperature):
-                if item[0] in ("delta", "think"):
-                    emitted = True      # 已经吐过内容就不许重试（think 也算，否则会重复推理段）
-                yield item
-            return
-        except UpstreamError as exc:
-            if emitted or not exc.retryable or attempt == attempts - 1:
-                raise
-            logger.warning("上游模型 HTTP %s（第 %d/%d 次尝试）⇒ %.1fs 后重试：%s",
-                           exc.status, attempt + 1, attempts,
-                           _backoff_seconds(attempt), exc)
-        except (httpx.TransportError, httpx.TimeoutException) as exc:
-            # 连接层失败同理：只在没吐过正文时重试。
-            if emitted or attempt == attempts - 1:
-                raise
-            logger.warning("上游模型连接失败（第 %d/%d 次尝试）⇒ %.1fs 后重试：%s",
-                           attempt + 1, attempts, _backoff_seconds(attempt), exc)
-        await asyncio.sleep(_backoff_seconds(attempt))
+            _assert_ascii_key(key)
+        except UpstreamError as exc:      # 备用 Key 也可能是中文，按该 Key 鉴权失败处理
+            last_auth = exc
+            mark_key_bad(key, reason="non-ascii")
+            continue
+        for attempt in range(attempts):
+            emitted = False
+            try:
+                async for item in _post_stream_once(client_http, provider, key,
+                                                    messages, tools, temperature):
+                    if item[0] in ("delta", "think"):
+                        emitted = True      # 已经吐过内容就不许重试（think 也算，否则会重复推理段）
+                    yield item
+                mark_key_good(key)
+                BREAKER.record_success(_pkey(provider))
+                return
+            except UpstreamError as exc:
+                if auth_status(exc.status):
+                    last_auth = exc
+                    mark_key_bad(key, reason=f"HTTP {exc.status}")
+                    logger.warning("模型 %s 鉴权失败（status=%s, key=%s）：不重试，尝试备用 Key",
+                                   _pkey(provider), exc.status, fingerprint(key))
+                    break                   # 换 Key，不退避
+                transient = bool(exc.retryable) and not auth_status(exc.status)
+                # 已经吐过正文：换 Key/重试都会让同一段回答出现两次，比失败更糟
+                if emitted or not transient or attempt == attempts - 1:
+                    if transient:
+                        BREAKER.record_failure(_pkey(provider))
+                    raise
+                logger.warning("上游模型 HTTP %s（第 %d/%d 次尝试）⇒ %.1fs 后重试：%s",
+                               exc.status, attempt + 1, attempts,
+                               _backoff_seconds(attempt), exc)
+            except (httpx.TransportError, httpx.TimeoutException) as exc:
+                # 连接层失败同理：只在没吐过正文时重试。
+                if emitted or attempt == attempts - 1:
+                    BREAKER.record_failure(_pkey(provider))
+                    raise
+                logger.warning("上游模型连接失败（第 %d/%d 次尝试）⇒ %.1fs 后重试：%s",
+                               attempt + 1, attempts, _backoff_seconds(attempt), exc)
+            await asyncio.sleep(_backoff_seconds(attempt))
+
+    if last_auth is not None:
+        raise last_auth
+    raise UpstreamError(401, "no usable api key", getattr(provider, "model", None))
+
+
+async def _post_stream(client_http: httpx.AsyncClient, provider, api_key: str,
+                       messages: list[dict], tools: list[dict] | None,
+                       temperature: float = 0.3) -> AsyncIterator[tuple]:
+    """流式入口：熔断检查 → 主模型（多 Key + 有限重试）→ 失败按配置降级。
+
+    「只影响本次任务」的落地点就在这一层：任何上游异常都在这里被收敛成
+    `UpstreamError`（带统一载荷），由 facade 转成 error + run.failed 事件；
+    不会冒出未捕获异常，不会退出进程，也不会波及其他并发 run。
+    """
+    # 请求头编码校验最先做：中文 Key 重试多少次都一样（retryable=False）。
+    _assert_ascii_key(api_key)
+    ok, why = BREAKER.allow(_pkey(provider))
+    if not ok:
+        raise CircuitOpenError(_pkey(provider), why, getattr(provider, "model", None))
+
+    emitted = False
+    fb = None
+    try:
+        async for item in _stream_primary(client_http, provider, api_key,
+                                          messages, tools, temperature):
+            if item[0] in ("delta", "think"):
+                emitted = True
+            yield item
+        return
+    except UpstreamError as exc:
+        if emitted:
+            raise          # 已产出正文：换模型会把两段不同模型的回答拼在一起
+        fb = _fallback_provider(provider)
+        if fb is None:
+            raise
+        logger.warning("模型 %s 失败（%s）⇒ 按 AIOS_MODEL_FALLBACK_REF 降级到 %s",
+                       _pkey(provider), exc.error_code, _pkey(fb))
+
+    async for item in _stream_primary(client_http, fb, fb.api_key(),
+                                      messages, tools, temperature):
+        yield item
 
 
 async def _post_stream_once(client_http: httpx.AsyncClient, provider, api_key: str,
@@ -288,29 +443,83 @@ async def _post_stream_once(client_http: httpx.AsyncClient, provider, api_key: s
 async def _post_non_stream(client_http: httpx.AsyncClient, provider, api_key: str,
                            messages: list[dict], tools: list[dict] | None,
                            temperature: float = 0.3, max_tokens: int | None = None) -> tuple[dict, dict]:
-    """非流式推理一轮，返回 (assistant_message, usage)。非 200 抛 UpstreamError。
+    """非流式入口：熔断检查 → 主模型（多 Key + 有限重试）→ 失败按配置降级。
 
-    与流式同口径做瞬时重试（非流式天然幂等，重试没有重复输出的风险）。
+    与流式的差别只有「能不能重试中途」：非流式天然幂等，任何时候重试都安全。
     """
     # 与流式同口径：非 ASCII Key 在发请求前就拦下，映射 MODEL_AUTH_FAILED。
     _assert_ascii_key(api_key)
+    ok, why = BREAKER.allow(_pkey(provider))
+    if not ok:
+        raise CircuitOpenError(_pkey(provider), why, getattr(provider, "model", None))
+
+    fb = None
+    try:
+        return await _complete_primary(client_http, provider, api_key,
+                                       messages, tools, temperature, max_tokens)
+    except UpstreamError as exc:
+        fb = _fallback_provider(provider)
+        if fb is None:
+            raise
+        logger.warning("模型 %s 失败（%s）⇒ 按 AIOS_MODEL_FALLBACK_REF 降级到 %s",
+                       _pkey(provider), exc.error_code, _pkey(fb))
+    return await _complete_primary(client_http, fb, fb.api_key(),
+                                   messages, tools, temperature, max_tokens)
+
+
+async def _complete_primary(client_http: httpx.AsyncClient, provider, api_key: str,
+                            messages: list[dict], tools: list[dict] | None,
+                            temperature: float, max_tokens: int | None) -> tuple[dict, dict]:
+    """单模型非流式一轮，返回 (assistant_message, usage)。非 200 抛 UpstreamError。
+
+    多 Key 轮换 + 瞬时重试，语义与流式一致：鉴权失败立刻换 Key，临时故障才退避。
+    """
     attempts = _max_attempts(provider)
-    for attempt in range(attempts):
+    ring = KeyRing(_key_candidates(provider, api_key))
+    if not ring:
+        raise UpstreamError(401, "all api keys are cooling down after auth failures",
+                            getattr(provider, "model", None))
+
+    last_auth: UpstreamError | None = None
+    for key in ring.keys:
         try:
-            return await _post_non_stream_once(client_http, provider, api_key,
-                                               messages, tools, temperature, max_tokens)
+            _assert_ascii_key(key)
         except UpstreamError as exc:
-            if not exc.retryable or attempt == attempts - 1:
-                raise
-            logger.warning("上游模型 HTTP %s（第 %d/%d 次尝试）⇒ %.1fs 后重试：%s",
-                           exc.status, attempt + 1, attempts,
-                           _backoff_seconds(attempt), exc)
-        except (httpx.TransportError, httpx.TimeoutException) as exc:
-            if attempt == attempts - 1:
-                raise
-            logger.warning("上游模型连接失败（第 %d/%d 次尝试）⇒ %.1fs 后重试：%s",
-                           attempt + 1, attempts, _backoff_seconds(attempt), exc)
-        await asyncio.sleep(_backoff_seconds(attempt))
+            last_auth = exc
+            mark_key_bad(key, reason="non-ascii")
+            continue
+        for attempt in range(attempts):
+            try:
+                result = await _post_non_stream_once(client_http, provider, key,
+                                                     messages, tools, temperature, max_tokens)
+                mark_key_good(key)
+                BREAKER.record_success(_pkey(provider))
+                return result
+            except UpstreamError as exc:
+                if auth_status(exc.status):
+                    last_auth = exc
+                    mark_key_bad(key, reason=f"HTTP {exc.status}")
+                    logger.warning("模型 %s 鉴权失败（status=%s, key=%s）：不重试，尝试备用 Key",
+                                   _pkey(provider), exc.status, fingerprint(key))
+                    break
+                transient = bool(exc.retryable) and not auth_status(exc.status)
+                if not transient or attempt == attempts - 1:
+                    if transient:
+                        BREAKER.record_failure(_pkey(provider))
+                    raise
+                logger.warning("上游模型 HTTP %s（第 %d/%d 次尝试）⇒ %.1fs 后重试：%s",
+                               exc.status, attempt + 1, attempts,
+                               _backoff_seconds(attempt), exc)
+            except (httpx.TransportError, httpx.TimeoutException) as exc:
+                if attempt == attempts - 1:
+                    BREAKER.record_failure(_pkey(provider))
+                    raise
+                logger.warning("上游模型连接失败（第 %d/%d 次尝试）⇒ %.1fs 后重试：%s",
+                               attempt + 1, attempts, _backoff_seconds(attempt), exc)
+            await asyncio.sleep(_backoff_seconds(attempt))
+
+    if last_auth is not None:
+        raise last_auth
     raise UpstreamError(503, "retry exhausted")  # 理论不可达：循环内必 return 或 raise
 
 

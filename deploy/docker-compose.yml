@@ -359,6 +359,21 @@ services:
       DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}
+      # ---- 模型调用韧性（docs/102）----
+      # ⚠️ 下面这些键必须在此显式透传：本服务用 enumerate 方式写 environment，
+      #    .env 里没有对应行的键**进不了容器**（2026-11-28 502 事故就是同类缺陷）。
+      # 备用 Key：`<原变量名>_BACKUP`，逗号分隔。主 Key 鉴权失败（401/403）时自动切换，
+      #    而不是重试同一把。管理端新增的 provider 若要备用 Key，同样加一行 `<KEY>_API_KEY_BACKUP`。
+      DEEPSEEK_API_KEY_BACKUP: ${DEEPSEEK_API_KEY_BACKUP:-}
+      DASHSCOPE_API_KEY_BACKUP: ${DASHSCOPE_API_KEY_BACKUP:-}
+      MINIMAX_API_KEY_BACKUP: ${MINIMAX_API_KEY_BACKUP:-}
+      # 降级目标模型：主模型重试耗尽后换它再跑一次。留空 = 不降级（默认）。
+      AIOS_MODEL_FALLBACK_REF: ${AIOS_MODEL_FALLBACK_REF:-}
+      # 熔断：同一模型连续失败达到阈值即停止调用 cooldown 秒（期间快速失败，不打上游）。
+      AIOS_MODEL_BREAKER_THRESHOLD: ${AIOS_MODEL_BREAKER_THRESHOLD:-5}
+      AIOS_MODEL_BREAKER_COOLDOWN_SECONDS: ${AIOS_MODEL_BREAKER_COOLDOWN_SECONDS:-30}
+      # 鉴权失败的 Key 冷却时长（秒）：期间优先使用备用 Key。
+      AIOS_MODEL_KEY_COOLDOWN_SECONDS: ${AIOS_MODEL_KEY_COOLDOWN_SECONDS:-300}
       # 模型网关按 `{KEY}_BASE_URL` / `{KEY}_API_KEY` 读取
       # （key ∈ echo|minimax|deepseek|dashscope|vllm|ollama，管理端新增的模型按其 providerKey 读取）。
       # ⚠️ 本地 provider 的 API Key 必须给**非空占位**，否则网关判定「缺 key」并静默降级 echo。

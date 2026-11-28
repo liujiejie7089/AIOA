@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 
 from fastapi import FastAPI, Request
@@ -17,6 +18,7 @@ from aios_ai.config import settings
 from aios_ai.contracts import CompleteRequest, ResumeRequest, RunRequest, SseEvent, TaskPlanRequest
 from aios_ai.events import to_frame
 from aios_ai.guard import GuardError
+from aios_ai.llm import resilience
 from aios_ai.runtimes import multi_task
 from aios_ai.speech import engine as asr_engine
 from aios_ai.speech.router import router as asr_router
@@ -147,6 +149,22 @@ async def _close_hitl() -> None:
 async def health() -> dict:
     """健康检查：{"status": "UP"}。"""
     return {"status": "UP"}
+
+
+@app.get("/health/model")
+async def health_model() -> dict:
+    """模型调用韧性快照（运维观测用，**不含任何 Key 明文**）。
+
+    为什么单独开一个端点而不并进 `/health`：`/health` 的返回体是既有契约
+    （容器 healthcheck、探活脚本、单测都按 `{"status":"UP"}` 精确比对），
+    往里加字段会改变契约；观测信息另开一路，互不影响。
+    """
+    return {
+        "status": "UP",
+        "breaker": resilience.BREAKER.snapshot(),
+        "cooling_keys": resilience.cooling_count(),
+        "fallback_ref": (os.getenv("AIOS_MODEL_FALLBACK_REF", "") or "").strip() or None,
+    }
 
 
 @app.post("/internal/v1/runs")
