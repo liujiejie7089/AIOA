@@ -101,8 +101,9 @@
         >
           <!--
             ===== 一级平铺：日常高频，人人都有 =====
-            首页 / 审批中心 / 知识库 / 消息中心 —— 使用频次最高，不做折叠，
-            避免「点两次才能进」把最常用的入口藏进子菜单。
+            首页 / 我的应用 / 审批中心 / 知识库 / 消息中心 / 模型账号 / 组织与员工
+            —— 使用频次最高、且多数角色都要用，保持一级直达，避免「点两次才能进」。
+            其中「知识库」下的「主动缓存」是低频运维项，随本组一并展开即可，不再单占一级。
           -->
           <el-menu-item index="/home">
             <el-icon><HomeFilled /></el-icon>
@@ -146,15 +147,20 @@
               >{{ collapsed ? '' : todoCount > 99 ? '99+' : todoCount }}</span
             >
           </el-menu-item>
-          <el-menu-item index="/kb">
-            <el-icon><Collection /></el-icon>
-            <template #title>知识库</template>
-          </el-menu-item>
-          <!-- 主动缓存：三方应用接入后由平台主动拉取、增量同步进知识库（任务与落地状态可查）。 -->
-          <el-menu-item index="/kb/sync">
-            <el-icon><Refresh /></el-icon>
-            <template #title>主动缓存</template>
-          </el-menu-item>
+          <!--
+            知识库：原「知识库」+「主动缓存」两条一级项合并为一组。
+            主动缓存是知识库的三方接入同步任务，与知识库同域；平铺成两条一级项
+            既重复又多占一行。收进本组后默认展开，两个入口仍在一级视野内。
+            路由 index 不变（/kb、/kb/sync），深链 /kb 时本组自动展开。
+          -->
+          <el-sub-menu index="kb">
+            <template #title>
+              <el-icon><Collection /></el-icon>
+              <span>知识库</span>
+            </template>
+            <el-menu-item index="/kb">知识库</el-menu-item>
+            <el-menu-item index="/kb/sync">主动缓存</el-menu-item>
+          </el-sub-menu>
           <!--
             消息中心（V5x）：对所有已登录角色可见（人人都要看自己的通知），
             故不加 v-if 守卫。通道配置 / 投递记录两个页签由页内 isTenantAdmin 收起，
@@ -164,20 +170,33 @@
             <el-icon><Bell /></el-icon>
             <template #title>消息中心</template>
           </el-menu-item>
+          <!--
+            模型账号（docs/71）：路由 meta 无 allowRoles（人人都要管自己的模型 Key 与用量），
+            但原菜单挂在仅管理员可见的「运营管理」组里 —— 普通成员路由能进、菜单却找不到。
+            现提升为一级项、与「消息中心」同级，让「权限可达」与「入口可见」一致。
+            路由与后端权限一字未改。
+          -->
+          <el-menu-item index="/model-accounts">
+            <el-icon><Key /></el-icon>
+            <template #title>模型账号</template>
+          </el-menu-item>
 
           <!--
             ===== 以下按「功能相近程度」收进子菜单 =====
             原先是 21 个一级项平铺（含 2 个既有子菜单），菜单上下溢出 1074px、
-            必须整页滚动才能看到最后几项。现按域聚合为 8 个组：
+            必须整页滚动才能看到最后几项。现按域聚合为 7 个组：
 
-              · 智能服务   —— AI 能力载体的定义与接入（数字员工/专家/工具/业务系统）
-              · 成果与项目 —— 平台产出物（成果沉淀 + 代码仓库联动）
-              · 运营管理   —— 用量与成本（经营数据 / 配额）
+              · 知识库     —— 资料检索 + 主动缓存（原两条一级项，同域合并）
+              · 智能服务   —— AI 能力载体的定义与接入（数字员工/专家/表单/业务系统/连接器）
+              · 成果与项目 —— 平台产出物（成果沉淀 + 项目管理 + 代码入库）
+              · 运营管理   —— 用量与成本（经营数据 / 配额 / 计费）
               · 租户与机构 —— 租户级组织与费用（机构/入驻/授权/分摊）
-              · 组织与员工 —— 组织人事域（一级项：页内页签含组织与部门 / 人员管理）
-              · 权限与安全 —— 权限体系域（角色/权限点/审批流/审计/审核记录）
-              · 系统配置   —— 平台运行配置域（系统参数 / 功能管理 / 模型管理）
-              · 平台管理   —— 仅平台管理员（内容审核台 / 租户管理）
+              · 权限与安全 —— 权限与审核治理域（角色/审批流/审计/成员账号/审核记录/内容审核）
+              · 系统配置   —— 平台运行配置域（系统参数/仓库/机构参数/功能/模型）
+
+            「组织与员工」为一级项（页内页签含组织与部门 / 人员管理）；
+            「模型账号」为一级项（人人可见，管自己的模型 Key）；
+            原「平台管理」单子项组已撤销，「内容审核」并入「权限与安全」审核域。
 
             每个组的可见性 = 其子项可见性的「或」，子项各自仍带原来的 RBAC 守卫；
             路由 index 与 router/index.ts 完全不变（三层同源不受影响）。
@@ -201,6 +220,12 @@
             <el-menu-item v-if="showTenantMenu" index="/biz-systems">业务系统</el-menu-item>
             <!-- 表单设计器（docs/52 P1）：与路由 meta.allowRoles、后端 PermissionCatalog.FORM_MANAGE（form:manage）共用 FORM_MANAGER_ROLES。 -->
             <el-menu-item v-if="showFormMenu" index="/forms">表单设计器</el-menu-item>
+            <!--
+              连接器配置：租户接入外部能力（MCP）的开关与凭证，属「能力接入」域，
+              原挂在「运营管理」（经营数据/配额/计费）下归属错位，现移入本组。
+              守卫沿用 showTenantMenu，与路由 meta.allowRoles=TENANT_SCOPE_ROLES 同源，可见集合不变。
+            -->
+            <el-menu-item v-if="showTenantMenu" index="/connector-configs">连接器配置</el-menu-item>
           </el-sub-menu>
 
           <!-- 成果与项目：成果沉淀 + 项目管理 -->
@@ -239,10 +264,10 @@
             <el-menu-item index="/quotas">配额管理</el-menu-item>
             <!-- 计费与用量：计量明细 / 四维统计 / 配额与预警 -->
             <el-menu-item index="/billing">计费与用量</el-menu-item>
-            <!-- 模型账号：自己注册的 / 共享给我的 / 公司提供的，含「是否公司收费」标注（docs/71）。
-                 不加 v-if：人人都要管自己的账号；公司账号部分由页内按管理员身份收口。 -->
-            <el-menu-item index="/model-accounts">模型账号</el-menu-item>
-            <el-menu-item index="/connector-configs">连接器配置</el-menu-item>
+            <!--
+              模型账号已提升为一级项（人人可见）、连接器配置已移入「智能服务」；
+              本组收缩为纯粹的「经营数据 / 配额 / 计费」运营域，不再混入账号与能力接入。
+            -->
           </el-sub-menu>
 
           <!-- 租户与机构：仅平台管理员 / 租户管理员可见 -->
@@ -319,10 +344,20 @@
             -->
             <el-menu-item v-if="showTenantMenu" index="/approval-flows">审批流配置</el-menu-item>
             <el-menu-item v-if="showTenantMenu" index="/audit">操作审计</el-menu-item>
-            <!-- 账号管理：自有 / 共享 / 公司三类账号分开管，可见范围与人员管理同源 -->
-            <el-menu-item v-if="showOrgMenu" index="/accounts">账号管理</el-menu-item>
+            <!--
+              成员账号：自有 / 共享 / 公司三类**登录账号**分开管，可见范围与人员管理同源。
+              原「账号管理」与一级项「模型账号」（模型 API Key）名称相近易混，改为「成员账号」以区分。
+              路由 /accounts 与守卫不变。
+            -->
+            <el-menu-item v-if="showOrgMenu" index="/accounts">成员账号</el-menu-item>
             <!-- 审核记录（V36 需求④）：平台管理员看全量，租户管理员看本租户 -->
             <el-menu-item v-if="showReviewRecordMenu" index="/review-records">审核记录</el-menu-item>
+            <!--
+              内容审核（原「平台管理」组唯一子项）：与「审核记录」同属审核治理域
+              （前者待审、后者已审历史），并入本组以消除只有一个子项的冗余分组。
+              守卫沿用 isPlatformAdmin，与路由 meta.allowRoles=PLATFORM_ONLY_ROLES 同源。
+            -->
+            <el-menu-item v-if="isPlatformAdmin" index="/content-reviews">内容审核</el-menu-item>
           </el-sub-menu>
 
           <!--
@@ -359,17 +394,9 @@
           </el-sub-menu>
 
           <!--
-            平台管理：仅平台管理员。
-            「租户管理」已移入「租户与机构」组（同域聚合），本组只剩内容审核台；
-            保留本组是因为内容审核台是唯一的平台级运营入口，不宜再塞进其它域。
+            原「平台管理」组已撤销：其唯一子项「内容审核」并入「权限与安全」审核域，
+            避免为单个入口保留一整个分组。平台级入口的可达性由子项守卫保证，不依赖分组。
           -->
-          <el-sub-menu v-if="isPlatformAdmin" index="plat">
-            <template #title>
-              <el-icon><Stamp /></el-icon>
-              <span>平台管理</span>
-            </template>
-            <el-menu-item index="/content-reviews">内容审核</el-menu-item>
-          </el-sub-menu>
         </el-menu>
       </el-aside>
 
@@ -550,18 +577,25 @@ const menuActive = computed(() => MENU_ALIAS[route.path] || route.path)
  */
 /** 键是路由 path，值是该路由所属分组的 index（用于深链时把所属组默认展开）。 */
 const PATH_GROUP: Record<string, string> = {
-  // 智能服务
+  // 知识库（原两条一级项合并为子菜单，深链 /kb、/kb/sync 需展开本组）
+  '/kb': 'kb',
+  '/kb/sync': 'kb',
+  // 智能服务（连接器配置已从运营管理移入本组）
   '/workers': 'svc',
+  '/workers/grants': 'svc',
   '/experts': 'svc',
   '/tools': 'svc',
   '/biz-systems': 'svc',
+  '/connector-configs': 'svc',
   // 成果与项目
   '/results': 'output',
   '/pm/projects': 'output',
+  '/pm/code-sync': 'output',
   '/gitee/projects': 'output',
-  // 运营管理
+  // 运营管理（模型账号提升为一级项、连接器配置移出后，只剩经营/配额/计费）
   '/kpi': 'ops',
   '/quotas': 'ops',
+  '/billing': 'ops',
   // 租户与机构
   '/institutions': 'tenant',
   '/onboarding': 'tenant',
@@ -570,21 +604,23 @@ const PATH_GROUP: Record<string, string> = {
   '/tenants': 'tenant',
   // 组织与员工已改为**一级菜单项**（无子项），故不需要归组展开；
   // 其两个深链 /org-structure、/admin 由 MENU_ALIAS 高亮到同一条一级项上。
-  // 权限与安全
+  // 权限与安全（内容审核从已撤销的「平台管理」组移入审核域）
   '/sys-roles': 'gov',
   // 旧深链（现在会重定向到 /sys-roles），保留归组以免直达时菜单不展开
   '/sys-permissions': 'gov',
   '/approval-flows': 'gov',
-  // 表单设计器（docs/52 P1）：同组，深链直达时需展开「智能服务」
-  '/forms': 'svc',
+  '/accounts': 'gov',
   '/audit': 'gov',
   '/review-records': 'gov',
-  // 系统配置
+  '/content-reviews': 'gov',
+  // 表单设计器（docs/52 P1）：同组，深链直达时需展开「智能服务」
+  '/forms': 'svc',
+  // 系统配置（仓库配置 / 机构参数补齐，深链直达时需展开本组）
   '/settings': 'syscfg',
+  '/settings/repo-config': 'syscfg',
+  '/settings/org-config': 'syscfg',
   '/sys-apps': 'syscfg',
-  '/sys-models': 'syscfg',
-  // 平台管理
-  '/content-reviews': 'plat'
+  '/sys-models': 'syscfg'
 }
 
 const initialOpenedGroups = computed<string[]>(() => {
@@ -592,9 +628,10 @@ const initialOpenedGroups = computed<string[]>(() => {
   // 项目详情 `/gitee/projects/:id`、子应用 `/app/:code` 均按前缀归组
   // 项目详情 `/pm/projects/:id` 与 `/gitee/projects/:id` 均按前缀归「成果与项目」组，
   // 否则进入详情后菜单组会收起 —— 用户点进项目再想切回列表，得重新展开一次。
-  const g = PATH_GROUP[p] || (p.startsWith('/gitee/') ? 'output'
-    : p.startsWith('/pm/') ? 'output'
-      : p.startsWith('/app/') ? 'apps' : '')
+  const g = PATH_GROUP[p] || (p.startsWith('/kb/') ? 'kb'
+    : p.startsWith('/gitee/') ? 'output'
+      : p.startsWith('/pm/') ? 'output'
+        : p.startsWith('/app/') ? 'apps' : '')
   return g ? [g] : []
 })
 

@@ -77,7 +77,8 @@ def test_graph_streams_message(monkeypatch):
     assert completed["content"] == "你好"
     assert completed["citations"] == []
     assert completed["tool_calls"] == []
-    assert completed["usage"] == {"prompt_tokens": 3, "completion_tokens": 2}
+    assert completed["usage"] == {"prompt_tokens": 3, "completion_tokens": 2,
+                                   "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 0}
     assert events[0][2]["model"] == "fake-1" and events[0][2]["gateway_key"] == "fake"
 
 
@@ -139,7 +140,8 @@ def test_graph_tool_round(monkeypatch):
     assert _no_digest(completed["tool_calls"]) == [
         {"name": "get_my_quota", "arguments": {}, "ok": True}]
     assert completed["tool_calls"][0]["digest"], "工具结果摘要不能为空（否则跨轮拿不到句柄）"
-    assert completed["usage"] == {"prompt_tokens": 13, "completion_tokens": 3}
+    assert completed["usage"] == {"prompt_tokens": 13, "completion_tokens": 3,
+                                   "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 0}
 
     # 第二轮模型调用必须能看到回注的工具结果（role=tool）
     assert calls["n"] == 2

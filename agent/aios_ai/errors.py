@@ -48,6 +48,11 @@ CATALOG: dict[str, tuple[str, str, str]] = {
     # 「模型服务本次没有返回结果」，完全不知道是**账户没钱了**（2026-11-07 真机实测）。
     "MODEL_BALANCE_INSUFFICIENT": (CATEGORY_UPSTREAM, "模型账号余额不足，本次没有生成结果",
                                   "请管理员在「模型配置」里给该账号充值，或切换为其他可用模型"),
+    # 2026-11-27 真机：火山方舟账号没开通模型时回 HTTP 404 + code=ModelNotOpen。
+    # 旧逻辑只看 404 就报「模型已下线或不存在」，管理员会去改模型名（白忙）——
+    # 实际要做的是到供应商控制台**开通模型**，或换一个已开通的模型。
+    "MODEL_NOT_ACTIVATED": (CATEGORY_UPSTREAM, "该账号尚未开通这个模型",
+                            "到供应商控制台开通该模型（或换成已开通的模型名）后重新校验"),
     "MODEL_NOT_FOUND": (CATEGORY_UPSTREAM, "配置的模型已下线或不存在",
                         # 不给 `/models` 这类接口路径：用户看到的是「下一步做什么」，
                         # 而不是去调哪个端点（接口细节只进日志）。
@@ -82,11 +87,21 @@ _REQUEST_ID = re.compile(r'"?request_id"?\s*[:=]\s*"?([A-Za-z0-9\-]{8,})"?')
 MODEL_NOT_FOUND_HINTS = ("no longer available", "not found", "does not exist",
                          "model_not_found", "unknown model")
 
+# 「账号未开通模型」：火山方舟回 404 + code=ModelNotOpen；其他家措辞类似。
+# 必须**先于** 404/not found 判断，否则会被误报成「模型名写错了」。
+_NOT_ACTIVATED_HINTS = ("modelnotopen", "model_not_open", "not activated",
+                        "please activate", "has not been activated",
+                        "未开通", "尚未开通")
+
 # 上游「余额不足」措辞：DeepSeek 用 402 + Insufficient Balance，其余供应商用
 # quota/credit/arrears。命中即给管理员一个可执行的下一步，而不是泛化的「没返回结果」。
 _BALANCE_HINTS = ("insufficient balance", "insufficient_balance", "balance is not enough",
                   "余额不足", "额度已用完", "quota exceeded", "no credit", "arrears",
-                  "account has no balance")
+                  "account has no balance",
+                  # Kimi（月之暗面）账号被停用时返回 429 + "account has been suspended"：
+                  # 状态码看着像「限流」，实际是永久故障，重试 3 次只会把报错从 1s 拖到几十秒
+                  # （2026-11-27 现场实测）。同类措辞一并收进来，统一走不可重试的余额/停用分支。
+                  "suspended", "account suspended", "account disabled", "账号已被停用")
 
 # 图内未分类异常的归类（只看异常类名，不 import httpx/asyncio，保持本模块零依赖）。
 _TIMEOUT_EXC_HINTS = ("timeout", "timedout")
@@ -148,6 +163,15 @@ def upstream_payload(status: int, raw: str | None, model: str | None = None) -> 
     rid = error_id_of(raw)
     if status in (401, 403):
         return error_payload("MODEL_AUTH_FAILED", None, None, retryable=False, error_id=rid)
+    # 未开通优先于「模型不存在」：两者都可能是 404，但下一步动作完全不同
+    # （开通模型 vs 改模型名）。火山方舟的 ModelNotOpen 就是这一类。
+    if any(h in text for h in _NOT_ACTIVATED_HINTS):
+        name = f"「{model}」" if model else ""
+        return error_payload(
+            "MODEL_NOT_ACTIVATED",
+            f"该账号尚未开通模型{name}",
+            f"到供应商控制台开通模型{name}（或换成已开通的模型名）后重新校验",
+            retryable=False, error_id=rid)
     # **模型下线优先于余额**：MiniMax 的 404 响应体里同时带
     # `insufficient_balance` 与 `no longer available`（2026-11-07 管理端截图），
     # 先判余额会把「换个当前有效的模型名」误报成「去充值」，管理员白忙一场。

@@ -29,15 +29,28 @@
             <span class="access-code">{{ a.code }}</span>
           </div>
           <el-tag :type="statusTag(a.status)" effect="plain">{{ statusText(a.status) }}</el-tag>
+          <el-tag v-if="a.platformAllowed === false" type="danger" effect="plain">
+            平台未授权
+          </el-tag>
           <span class="access-switch">
             <span>启用</span>
             <el-switch
               :model-value="a.enabled"
               :loading="!!busy[a.code]"
+              :disabled="a.platformAllowed === false"
               @change="(v: boolean) => toggleAccess(a, v)"
             />
           </span>
         </div>
+
+        <el-alert
+          v-if="a.platformAllowed === false"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="该连接器为专项能力，仅对平台授权名单内的租户开放。本租户不在名单内，无法启用或配置；如需开通请联系平台管理员。"
+          style="margin: 10px 0"
+        />
 
         <div v-if="summaryOf(a.code)" class="access-desc">{{ summaryOf(a.code) }}</div>
 
@@ -95,6 +108,7 @@
               type="primary"
               size="small"
               :loading="!!busy[a.code]"
+              :disabled="a.platformAllowed === false"
               @click="saveAccess(a)"
             >保存配置</el-button>
             <span class="access-hint">

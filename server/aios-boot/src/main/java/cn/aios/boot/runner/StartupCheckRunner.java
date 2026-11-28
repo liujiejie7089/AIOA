@@ -44,15 +44,55 @@ public class StartupCheckRunner implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         checkSecrets();
+        checkPaymentMock();
+        checkConnectorAllowAll();
         checkSeed();
     }
 
     /**
-     * 密钥强度自检（C-1）。
+     * 连接器白名单逃生开关自检（RESTRICTED，2026-11-28）。
      *
-     * <p><b>门控</b>：只有显式 {@code prod} profile 才以异常拒绝启动；其它 profile
-     * （本仓默认回退为 {@code dev}，以及 local/test/default）一律只打 WARN —— 本地开发
-     * 通常未注入 {@code .env} 环境变量，若在 default 上也 fail-closed 会把本地后端打挂。</p>
+     * <p>{@code aios.connector.allow-all-tenants=true} 会让非遗等专项能力跳过平台白名单，
+     * 只对 dev/local/test 放行；其余 profile 打开直接拒绝启动 —— 避免生产误配把
+     * 「只能非遗租户用」的能力暴露给全部租户。</p>
+     */
+    private void checkConnectorAllowAll() {
+        boolean enabled = Boolean.parseBoolean(
+                environment.getProperty("aios.connector.allow-all-tenants", "false"));
+        if (enabled && !SecretStrengthValidator.isDevProfile(environment.getActiveProfiles())) {
+            throw new IllegalStateException(
+                    "非开发 profile 不允许开启连接器白名单逃生开关"
+                            + "（aios.connector.allow-all-tenants=true）："
+                            + "专项能力（如非遗 scfy）会跳过平台白名单对所有租户放行。"
+                            + "请移除该配置，或在 connector_allowed_tenant 中显式授权目标租户。");
+        }
+    }
+
+    /**
+     * 模拟支付通道自检（C4）。
+     *
+     * <p>Mock 通道的 {@code verifyNotify} 恒 true ⇒ 只要能调通那个端点就等于「免费充值」。
+     * 因此非开发 profile 若把 {@code aios.payment.mock-enabled} 打开，直接拒绝启动 ——
+     * 配置能改，口径不能忘。</p>
+     */
+    private void checkPaymentMock() {
+        boolean enabled = Boolean.parseBoolean(
+                environment.getProperty("aios.payment.mock-enabled", "false"));
+        if (enabled && !SecretStrengthValidator.isDevProfile(environment.getActiveProfiles())) {
+            throw new IllegalStateException(
+                    "非开发 profile 不允许开启模拟支付通道（aios.payment.mock-enabled=true）："
+                            + "Mock 通道验签恒通过，开启等于允许任何登录用户免费充值词元。"
+                            + "请改为接入真实支付通道。");
+        }
+    }
+
+    /**
+     * 密钥强度自检（C-1，2026-11-28 按 H8 收紧）。
+     *
+     * <p><b>门控</b>：默认拒绝 —— 只有明确的开发 profile（{@code dev/local/test/default}，
+     * 或无激活 profile）才只打 WARN；{@code prod} 与任何未知 profile（{@code staging}、
+     * 拼错的名字）都以异常拒绝启动。旧实现「只在 prod 拒绝」让漏配 profile 的部署
+     * 带着源码里公开的占位 JWT 密钥上线，等于把签发任意管理员 token 的能力公开。</p>
      */
     private void checkSecrets() {
         List<NamedSecret> secrets = new ArrayList<>();

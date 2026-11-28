@@ -399,7 +399,11 @@ async def complete(req: CompleteRequest) -> dict:
         "content": str(message.get("content") or ""),
         "model": provider.model,
         "usage": {"prompt_tokens": int(usage.get("prompt_tokens") or 0),
-                  "completion_tokens": int(usage.get("completion_tokens") or 0)},
+                  "completion_tokens": int(usage.get("completion_tokens") or 0),
+                  "prompt_cache_hit_tokens": int(usage.get("prompt_cache_hit_tokens")
+                                                 or usage.get("cache_hit_tokens") or 0),
+                  "prompt_cache_miss_tokens": int(usage.get("prompt_cache_miss_tokens")
+                                                  or usage.get("cache_miss_tokens") or 0)},
     }
 
 

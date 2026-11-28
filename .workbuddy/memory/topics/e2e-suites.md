@@ -725,3 +725,73 @@ delta / 完成帧 / 落库三者同源（含真实换行）。
 - 回归面：agent 全量 **414 passed** · `scripts/_check_answer_table_render.js` `[STATUS] PASS` ·
   管理端 `pnpm typecheck` `TSC_EXIT=0` + `vite build` `BUILD_EXIT=0`（产物同步 webroot `REF_OK=True`）·
   用户端内联 JS `scripts=2 ok=2 bad=0`。
+
+## 回答前思路预览（2026-11-27）
+- `scripts/_verify_think_before_answer.py`：**10/10 PASS**（OA 5 + 经典 5）。
+  前置：Java :8080 / agent :8000 / hub :8099 / H5 :5181 同时在线；admin/Admin@123。
+  判据：T1 思路块三角度 · T2 真实模型名（页面内包装 `thinkSetModel` 同步留痕，规避同帧移除）
+  · T3 正文到达思路块消失 · T3b 正文非空 · T4 模板文字不泄漏。
+  经典形态须先点 `.tab[data-page="page-chat"]` 才可见 `#chatInput`。
+  截图 `docs/screenshots/think-before-answer-2026-11-27/`。
+
+## 词元单价修正（2026-11-27）
+- agent 全量 **418 passed**（含 `test_mcp_tool_intent_filter.py` 4 项）；
+  后端 `aios-resource` + `aios-chat` `-am test` **98 tests** 通过；
+  管理端 `pnpm typecheck` `TSC_EXIT=0`、`pnpm build` 成功并同步 webroot。
+- 真机口径：非遗问答 agent 日志 `tools=93→33`（`keep=scfy/scfy:project`）；
+  SSE usage `prompt=28556 / cache_hit=14080 / cache_miss=14476 / completion=327`；
+  `token_ledger.amount_yuan=0.032131`、`price_source=MODEL`。
+  `GET /prices/default` 返回 2/8/0.04（元/百万）；`PUT /admin/model-prices/1` 同值更新成功。
+
+## 已校验模型置顶（2026-11-27）
+- `scripts/_verify_verified_model_first.py`：**12/12 PASS**。前置 Java :8080（V117 迁移）+
+  agent :8000 + H5 :5181；管理端 `admin/Admin@123` 仅用于校验/读列表，
+  真 run 必须用有额度的 `zhangsan/User@123`。
+- 判据：A0 至少一个启用模型校验通过 · A1 `lastCheckOk/lastCheckAt` 落库 ·
+  A2 管理端列表已校验优先 · B1 用户端目录已校验全排未校验前 · B1b 目标模型标记 `verified` ·
+  B2 H5 首组「已校验平台模型」 · B2b/c/d 目标行可见+徽标+首位 ·
+  B3 点击后 `aios_model` 与顶栏 chip 同步 · C0 run 创建成功 · C1 SSE `run.started.model`
+  等于配置 `modelName`。截图 `docs/screenshots/verified-model-first-2026-11-27/`。
+- 本轮真机：`dashscope` 校验 533ms，`deepseek` 标「校验未通过」，`minimax` 未校验；
+  `run.started.model=qwen-plus`，与 `model_config.model_name` 一致。
+
+## 新增模型表单（2026-11-27）
+- `scripts/_verify_add_model_form.py`：**13/13 PASS**。前置 Java :8080 + 管理端 dev :5173，
+  admin/Admin@123；用 pymysql 直查 `model_config.api_key`。
+- 判据：A1 默认厂商带出 Base URL/模型/标识/名称/环境变量 · A2 切厂商刷新四项+清旧 Key+
+  候选列表随厂商变 · B1/B2 两类必填错误 · C0 新行出现 · C1 接口只回掩码且 source=DB ·
+  C1b 响应无明文 · C2 DB 里 `ENC1:` 密文且 Base URL/modelName 正确 · C3 重复 key code=400。
+- 截图 `docs/screenshots/add-model-form-2026-11-27/`；测试模型脚本末尾自动删除恢复现场。
+
+## 生成失败保留思路 + 上游重试哨兵（2026-11-27）
+- `scripts/_verify_think_on_error.py`：**6/6 PASS**。前置 Java :8080 + H5 :5181；
+  真实 H5 + 真实建 run，route 拦截 SSE 注入 `error` 帧。
+  判据：OA/经典各验 T1 `.think.failed` 标题「分析已完成，但本次生成中断」·
+  T2 三角度原文未被覆盖 · T2b 错误原因独立行。截图 `docs/screenshots/think-on-error-2026-11-27/`。
+- `scripts/_check_model_upstream_retry.py`：**28/28 PASS**（纯本地桩，不花 token）。
+  R1 500,500,200 重试成功 · R2 持久 500 试满 3 次 · R3 401 只 1 次 ·
+  R4 中途断流不重试 · R5 HTTP200+base_resp 错误 · R6 文案可读 · R7 次数可配 ·
+  **R8 新增：429+suspended 只 1 次且码为 MODEL_BALANCE_INSUFFICIENT** ·
+  S1 静态契约（统一载荷整包外发、原始串只进日志、无 `detail`）。
+- `agent/.venv/Scripts/python.exe -m pytest agent/tests/test_error_reporting.py -q`：10 passed。
+- 速度口径：非遗问题工具定义 `92→32`（keep=scfy/scfy:project），有效模型 dashscope 约 7.3s；
+  47.4s 那条是旧会话 `model_ref=minimax` 的失效路由，agent 重启后已回落。
+
+## 模型配置全预设化 + 历史无回答（2026-11-27 收口）
+- `scripts/_verify_add_model_form.py`：**26/26 PASS**（原 13 项扩到 26，实测数）。
+  前置 Java :8080 + 管理端 dev :5173，admin/Admin@123；pymysql 直查 `model_config.api_key`。
+  判据：A1/A1b 五项都是 combobox · A2 候选 ≥8 · A3 六个数值下拉 + A3b 3 个 radio-group ·
+  **A4 无独立文本框（按来源判，不按 readonly 属性）** · **A4b 手输不生效（值不变 + 关掉清空）** ·
+  B1 默认厂商带出五项 · B2/B2b 切厂商联动 · B3/B3b 火山方舟地址+`ARK_API_KEY`+豆包候选 ·
+  B4 清旧 Key · C1-C4 加密落库/只回掩码/判重 · D1 自建网关可手输模型名 · D2 云厂商仍不能手输。
+- `scripts/_verify_h5_model_form_preset.py`：**8/8 PASS**。前置 Java :8080 + H5 :5181，
+  `zhangsan/User@123`。判据：H1 高级参数内无文本输入框 · H2 地址下拉含自建网关候选 ·
+  H3 模型候选来自当前供应商 · H4 切 Kimi 后地址/模型联动且无旧厂家模型 ·
+  H4b 私有部署(custom)可手输模型名、切回云厂商又变纯下拉 · H5 五个调优项都是下拉 ·
+  H6 档位真落库（temp 0.70 / topP 0.900 / 2048 / 60 / 3）· H6b 密钥加密。
+  末尾按 `name` 查回 id 删除，恢复现场。
+- `scripts/_verify_history_no_answer.py`：**4/4 PASS**（历史「只有提问没有回答」提示）。
+- `scripts/_e2e_model_account.py`：**46/46 PASS**——但**必须先确认作者与邀请者额度都有余量**
+  （坑 126），否则前 6 项会因准入闸 403 级联失败。
+- 诊断脚本（只读，可留）：`_diag_history.py`、`_diag_dialog_inputs.py`、
+  `_diag_select_typing.py`、`_diag_select_residue.py`。

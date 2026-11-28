@@ -2,6 +2,7 @@ package cn.aios.resource.controller;
 
 import cn.aios.common.resp.ApiResponse;
 import cn.aios.resource.service.BillingService;
+import cn.aios.resource.service.ModelPriceService;
 import cn.aios.security.AuthUser;
 import cn.aios.security.AuthUserContext;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +26,15 @@ import java.util.List;
 public class BillingController {
 
     private final BillingService billingService;
+    private final ModelPriceService modelPriceService;
+
+    /**
+     * 默认单价（元/百万词元 + 元/词元），供前端展示。金额本身由账本快照返回，不靠前端乘。
+     */
+    @GetMapping("/prices/default")
+    public ApiResponse<java.util.Map<String, Object>> defaultPrice() {
+        return ApiResponse.ok(modelPriceService.defaultView());
+    }
 
     @GetMapping("/quota")
     public ApiResponse<BillingService.QuotaView> quota() {

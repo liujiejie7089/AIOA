@@ -118,7 +118,9 @@ _REGISTRY_SPEC: dict[str, dict[str, object]] = {
     # 留空就取**这里的默认值**。只在 H5 下拉里加名字、注册表没有 ⇒ 留空时用的是
     # 平台默认 provider 的 base_url（选了 Kimi 却打到 DeepSeek 域名，报一个看不懂的 401）。
     # 与 user-client 的 PROVIDER_CATALOG、ModelConfigService.PRESETS 三处同源。
-    "moonshot": {"base_url": "https://api.moonshot.cn/v1", "model": "kimi-k2-0905-preview",
+    # 2026-11-27：该账号 /v1/models 实际只返回 kimi-k3 / kimi-k3.1-pro；
+    # 旧的 kimi-k2-0905-preview 已不可用，留着会让新建账号默认打一个不存在的模型。
+    "moonshot": {"base_url": "https://api.moonshot.cn/v1", "model": "kimi-k3",
                  "api_key_env": "MOONSHOT_API_KEY"},
     "zhipu": {"base_url": "https://open.bigmodel.cn/api/paas/v4", "model": "glm-4.6",
               "api_key_env": "ZHIPU_API_KEY"},

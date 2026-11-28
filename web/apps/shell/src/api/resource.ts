@@ -488,6 +488,11 @@ export interface ModelItem {
   streamEnabled?: boolean
   /** SYNCED=已热更新到 agent；PENDING=已落库但 agent 未确认 */
   syncState?: string
+  /** 最近一次连通性校验：true=通过 / false=未通过 / null=从未校验（V117） */
+  lastCheckOk?: boolean | null
+  lastCheckAt?: string | null
+  lastCheckLatencyMs?: number | null
+  lastCheckMessage?: string | null
   /** 提交专用：留空或原样回传掩码 = 不修改密钥 */
   apiKey?: string
   [key: string]: unknown

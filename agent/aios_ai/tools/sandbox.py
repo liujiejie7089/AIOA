@@ -14,6 +14,8 @@ from __future__ import annotations
 import ast
 import json
 import logging
+import os
+import re
 import subprocess
 import sys
 import time
@@ -43,7 +45,21 @@ BLOCKED_NAMES = {"open", "eval", "exec", "compile", "__import__", "globals", "lo
                  "getattr", "hasattr",
                  # 补齐：对象方法 / 属性形态的危险名
                  "read_pickle", "to_pickle", "pickle", "popen", "system", "spawn",
-                 "importlib", "os", "sys", "subprocess", "socket", "ctypes"}
+                 "importlib", "os", "sys", "subprocess", "socket", "ctypes",
+                 # ★ C5（2026-11-28）：pandas / numpy 自己的读盘入口。
+                 #   原来只堵了内置 open 与 pickle，于是 `pandas.read_csv("/proc/self/environ")`
+                 #   一行就把进程环境变量（DB 口令、AIOS_JWT_SECRET、上游 key）读成表格返回。
+                 #   pandas≈10 个 read_* + numpy 的 fromfile/load/memmap 就够逃逸，故整族封掉。
+                 "read_csv", "read_table", "read_fwf", "read_clipboard", "read_excel",
+                 "read_json", "read_html", "read_xml", "read_hdf", "read_parquet",
+                 "read_feather", "read_orc", "read_sas", "read_spss", "read_stata",
+                 "read_sql", "read_sql_query", "read_sql_table", "read_gbq",
+                 "ExcelFile", "HDFStore",
+                 "fromfile", "load", "loadtxt", "genfromtxt", "memmap", "fromregex",
+                 # 写盘同样封掉（RLIMIT_FSIZE=0 是第二道，这里先给出可读的报错）
+                 "to_csv", "to_excel", "to_json", "to_hdf", "to_parquet", "to_feather",
+                 "to_orc", "to_stata", "to_sql", "to_clipboard", "save", "savez",
+                 "savez_compressed", "savetxt", "tofile"}
 
 # 明确禁止的 dunder 属性（防 __subclasses__ / __globals__ / __builtins__ 等 RCE 链）。
 # 不按「所有 dunder」一刀切，以免误伤合法脚本里的 __init__ / __len__ 等；
@@ -147,6 +163,73 @@ _SERIALIZE_FN = (
 )
 
 
+#: 环境变量里「绝对不能进沙箱子进程」的名字特征（C5）。
+#: 用**特征匹配**而不是白名单：Windows 上 python 少了 SYSTEMROOT/APPDATA/TEMP 之类
+#: 结构性变量会从 0.8s 变成 4.5s（实测），白名单太窄会把正常脚本拖到超时。
+_SENSITIVE_ENV = re.compile(
+    r"(SECRET|TOKEN|PASSWORD|PASSWD|APIKEY|API_KEY|_KEY$|CREDENTIAL|MYSQL|MARIADB|"
+    r"DATABASE|DB_URL|DB_HOST|DB_USER|DB_PASS|REDIS|MILVUS|SPRING_|AIOS_|"
+    r"OPENAI|DASHSCOPE|ARK_|DOUBAO|HUNYUAN|QWEN|ZHIPU|MOONSHOT|GITEE|GITEA|AUTH)",
+    re.IGNORECASE)
+
+
+def _minimal_env() -> dict:
+    """子进程环境变量（C5）：保留结构性变量，剥掉一切像密钥/连接串的项。
+
+    <p>原来的实现是「显式白名单 7 个键」：安全，但把 ``SYSTEMROOT`` / ``APPDATA``
+    这类 Windows 结构性变量也剥掉了，实测 ``import pandas`` 从 0.8s 变成 4.5s ——
+    直接撞上 5s 超时，正常脚本被误判成「跑飞」。改成**特征黑名单**：名字里带
+    SECRET/TOKEN/PASSWORD/KEY/MYSQL/REDIS/SPRING_/AIOS_ 等一律不带过去。</p>
+    """
+    env = {k: v for k, v in os.environ.items() if not _SENSITIVE_ENV.search(k)}
+    # 双保险：无论特征怎么写漏，这几个平台密钥一律显式剔除
+    for name in ("AIOS_JWT_SECRET", "AIOS_SERVICE_JWT_SECRET", "AIOS_GITEE_TOKEN_ENC_KEY",
+                 "AIOS_GITEA_TOKEN_ENC_KEY", "AIOS_MODEL_KEY_ENC_KEY"):
+        env.pop(name, None)
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    env.setdefault("PYTHONUTF8", "1")
+    return env
+
+
+def _limit_resources(timeout: float):
+    """返回 preexec_fn：给子进程钉死内存/CPU/写盘上限（H9）。仅 POSIX 可用。"""
+
+    def _apply():
+        try:
+            import resource
+
+            mem = 1024 * 1024 * 1024  # 1 GiB：pandas 自身约 200MB，留够一次正常分析
+            resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
+            cpu = max(1, int(timeout) + 1)
+            resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu + 1))
+            # 不允许写任何文件（含 tofile / to_csv 残留）——写盘已由 BLOCKED_NAMES 先拦，
+            # 这里是万一绕过去的兜底：超出即 SIGXFSZ。
+            resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+        except Exception:  # noqa: BLE001 - 限制失败不能阻断脚本执行，超时仍兜底
+            pass
+
+    return _apply
+
+
+def _brief_error(stderr: str) -> str:
+    """把子进程 stderr 压成「异常类型：最后一行的消息」，不外泄主机路径/版本（L3）。"""
+    lines = [ln.strip() for ln in (stderr or "").splitlines() if ln.strip()]
+    if not lines:
+        return "脚本执行出错"
+    last = lines[-1]
+    kind = "脚本执行出错"
+    for ln in reversed(lines):
+        if ln.startswith(("Traceback", "  File ")):
+            continue
+        if ":" in ln:
+            kind = ln.split(":", 1)[0].strip() or kind
+            last = ln.split(":", 1)[1].strip() or last
+            break
+    # 去掉可能出现的绝对路径（/home/xxx、C:\xxx），保留可读信息
+    last = re.sub(r"([A-Za-z]:\\[^\s'\"]+|/(?:[^\s'\"]+/)+)", "<path>", last)
+    return f"{kind}：{last[:200]}"
+
+
 def run_script(source: str, data: dict, timeout: float = 5.0) -> SandboxResult:
     """在子进程里执行白名单脚本，data 注入为 DATA 全局变量。
 
@@ -156,7 +239,6 @@ def run_script(source: str, data: dict, timeout: float = 5.0) -> SandboxResult:
     err = _validate_ast(source)
     if err:
         return SandboxResult(ok=False, error=err)
-
     data_json = json.dumps(data, default=str, ensure_ascii=False)
     # ★ 2026-11-01 加固：data 走 **stdin**，不再拼进源码。
     #   旧写法是 `DATA = json.loads(r'''<data>''')` + `data.replace("'", "\\'")`。
@@ -185,6 +267,15 @@ def run_script(source: str, data: dict, timeout: float = 5.0) -> SandboxResult:
             # —— 典型的「本地炸、线上好」反过来那一种。
             input=data_json, capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=timeout,
+            # ★ C5（2026-11-28）：不传 env 时子进程**继承父进程全部环境变量**，
+            #   里面有 AIOS_JWT_SECRET / AIOS_SERVICE_JWT_SECRET / DB 口令 / 上游模型 key。
+            #   配合「pandas.read_csv 能读 /proc/self/environ」就是一条
+            #   沙箱 → 伪造任意租户管理员 token 的完整链路。这里只给最小集合。
+            env=_minimal_env(),
+            # ★ H9（2026-11-28）：docstring 一直写着「内存限制」，实际只有 timeout。
+            #   timeout 拦不住「瞬间吃光内存」。POSIX 下用 rlimit；Windows 无 preexec_fn，
+            #   由上层超时兜底（见 _limit_resources 的注释）。
+            preexec_fn=_limit_resources(timeout) if os.name == "posix" else None,
         )
     except subprocess.TimeoutExpired:
         return SandboxResult(ok=False, error=f"脚本执行超时（>{timeout}s）",
@@ -192,8 +283,12 @@ def run_script(source: str, data: dict, timeout: float = 5.0) -> SandboxResult:
     duration_ms = int((time.monotonic() - start) * 1000)
 
     if proc.returncode != 0:
+        # ★ L3：stderr 原文含主机路径、Python/库版本、被读文件的绝对路径。
+        #   旧实现把它前 500 字直接回给模型（进而可能出现在回答里）。
+        #   现在只回「异常类型 + 最后一行」，完整内容进日志。
         err_msg = (proc.stderr or proc.stdout or "").strip()
-        return SandboxResult(ok=False, error=err_msg[:500], duration_ms=duration_ms)
+        logger.warning("sandbox child failed rc=%s stderr=%s", proc.returncode, err_msg[:2000])
+        return SandboxResult(ok=False, error=_brief_error(err_msg), duration_ms=duration_ms)
 
     out = proc.stdout or ""
     marker = "__SANDBOX_RESULT__"

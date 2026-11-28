@@ -175,6 +175,12 @@ public class KbController {
     @PostMapping("/documents")
     public ApiResponse<DocView> upload(@RequestBody(required = false) UploadRequest body) {
         AuthUser user = AuthUserContext.require();
+        // 三级层级（普通观众 / 普通员工 / 管理员）：上传资料是写动作，观众只读。
+        // 判据只走 PermissionCatalog —— 前端按 /auth/me 的 accessLevel 隐入口，
+        // 后端在这里兜底，否则「界面藏了、接口能过」等于没做。
+        if (PermissionCatalog.isViewer(user)) {
+            throw BizException.forbidden(PermissionCatalog.viewerDenied("上传资料"));
+        }
         if (body == null || body.name() == null || body.name().isBlank()) {
             throw BizException.badRequest("资料名称不能为空");
         }
@@ -193,6 +199,9 @@ public class KbController {
     public ApiResponse<DocView> uploadFile(@RequestPart("file") MultipartFile file,
                                            @RequestParam(name = "scope", required = false) String scope) {
         AuthUser user = AuthUserContext.require();
+        if (PermissionCatalog.isViewer(user)) {
+            throw BizException.forbidden(PermissionCatalog.viewerDenied("上传资料"));
+        }
         if (file == null || file.isEmpty()) {
             throw BizException.badRequest("请选择要上传的文件");
         }

@@ -67,7 +67,10 @@ public class ModelConfigController {
     @PostMapping
     public ApiResponse<ModelConfigView> create(@RequestBody ModelConfig body) {
         AuthUser user = requireAdmin();
-        validate(body);
+        validate(body, true);
+        if (service.exists(body.getProviderKey())) {
+            throw BizException.badRequest("模型标识已存在：" + body.getProviderKey());
+        }
         if (service.defaultKey().equals(body.getProviderKey()) || Boolean.TRUE.equals(body.getIsDefault())) {
             body.setIsDefault(true);
         }
@@ -78,7 +81,7 @@ public class ModelConfigController {
     public ApiResponse<ModelConfigView> update(@PathVariable String key, @RequestBody ModelConfig body) {
         requireAdmin();
         body.setProviderKey(key);
-        validate(body);
+        validate(body, false);
         return ApiResponse.ok(service.upsert(body, null));
     }
 
@@ -139,9 +142,12 @@ public class ModelConfigController {
         return ApiResponse.ok(Map.of("synced", ok, "total", service.list().size()));
     }
 
-    private void validate(ModelConfig body) {
+    private void validate(ModelConfig body, boolean creating) {
         if (isBlank(body.getProviderKey())) {
             throw BizException.badRequest("模型标识不能为空");
+        }
+        if (!body.getProviderKey().matches("[A-Za-z0-9_-]+")) {
+            throw BizException.badRequest("模型标识只能包含字母、数字、下划线和连字符");
         }
         if (isBlank(body.getName())) {
             throw BizException.badRequest("模型名称不能为空");
@@ -149,11 +155,22 @@ public class ModelConfigController {
         if (isBlank(body.getBaseUrl())) {
             throw BizException.badRequest("API Base URL 不能为空");
         }
+        String base = body.getBaseUrl().trim();
+        if (!base.startsWith("http://") && !base.startsWith("https://") && !base.startsWith("internal://")) {
+            throw BizException.badRequest("API Base URL 需以 http://、https:// 或 internal:// 开头");
+        }
+        body.setBaseUrl(base);
         if (isBlank(body.getModelName())) {
             throw BizException.badRequest("模型名不能为空");
         }
+        body.setModelName(body.getModelName().trim());
+        // API Key 与环境变量名至少有一个，否则 agent 侧无从取 Key。
+        // 编辑时 key 是掩码（含 ****），同样视为「已配置」。
+        if (creating && isBlank(body.getApiKey()) && isBlank(body.getApiKeyEnv())) {
+            throw BizException.badRequest("请填写 API Key 或密钥环境变量名（至少一项）");
+        }
         if (isBlank(body.getApiKeyEnv())) {
-            // 没有环境变量名也要有兜底，否则 agent 侧无从读取
+            // 只填了 Key：保留一个占位环境变量名，agent 侧 effective key 仍优先取库里的明文。
             body.setApiKeyEnv("API_KEY_PLACEHOLDER");
         }
         BigDecimal temp = body.getTemperature();

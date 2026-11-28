@@ -5,7 +5,7 @@
       :closable="false"
       show-icon
       title="计费与用量"
-      description="计量明细逐笔可查（词元 × 单价 = 金额，与平台账本同源）；四维统计把同一批账本按个人 / 团队 / 部门 / 岗位重新聚合，口径一律回账本、不在页面另算；配额与预警管的是「下个月能不能继续用」。"
+      description="计量明细逐笔可查（金额由后端按模型单价快照算出并落账，页面只展示不改算）；四维统计把同一批账本按个人 / 团队 / 部门 / 岗位重新聚合，口径一律回账本；配额与预警管的是「下个月能不能继续用」。"
       style="margin-bottom: 12px"
     />
 
@@ -40,7 +40,7 @@
           <el-input v-model="kw" size="small" style="width: 200px" placeholder="按业务标题筛选" clearable />
           <el-button text type="primary" size="small" :loading="loading" @click="loadLedger">刷新</el-button>
           <el-button size="small" :disabled="!rows.length">导出对账单</el-button>
-          <span class="hint">单价 {{ unitPrice }} 元/词元（资源池合同价，{{ poolExpire }} 前不变）</span>
+          <span class="hint">{{ priceHint }}</span>
         </div>
 
         <el-table v-loading="loading" :data="rows" stripe size="small" height="444">
@@ -62,11 +62,11 @@
           <el-table-column label="合计" width="100" align="right">
             <template #default="{ row }">{{ fmt(row.totalTokens) }}</template>
           </el-table-column>
-          <el-table-column label="单价（元/千词元）" width="150" align="right">
-            <template #default>0.120</template>
+          <el-table-column label="输入单价（元/千词元）" width="150" align="right">
+            <template #default="{ row }">{{ perThousand(row.inputPricePerMillion) }}</template>
           </el-table-column>
           <el-table-column label="金额（¥）" width="110" align="right">
-            <template #default="{ row }">{{ ((row.totalTokens || 0) * unitPrice).toFixed(3) }}</template>
+            <template #default="{ row }">{{ Number(row.amountYuan || 0).toFixed(4) }}</template>
           </el-table-column>
           <el-table-column label="流水号" width="100">
             <template #default="{ row }"><span class="src">#{{ row.id }}</span></template>
@@ -166,7 +166,7 @@
             <el-descriptions-item label="预警阈值">
               <el-tag type="warning" size="small" effect="plain">使用率 ≥ {{ pool.warnThreshold ?? 20 }}%</el-tag>
             </el-descriptions-item>
-            <el-descriptions-item label="结算单价">{{ unitPrice }} 元/词元</el-descriptions-item>
+            <el-descriptions-item label="默认结算单价">{{ unitPrice }} 元/词元（输入）</el-descriptions-item>
             <el-descriptions-item label="专家座席">{{ pool.expertUsed ?? 0 }} / {{ pool.expertSeats ?? 0 }}</el-descriptions-item>
             <el-descriptions-item label="技能座席">{{ pool.skillUsed ?? 0 }} / {{ pool.skillSeats ?? 0 }}</el-descriptions-item>
           </el-descriptions>
@@ -268,8 +268,21 @@ function bizLabel(v?: string) {
   return BIZ_TYPES.find((b) => b.value === v)?.label || v || '—'
 }
 
-/** 结算单价：资源池合同价，本页所有金额都由它乘出来，不另设口径。 */
-const unitPrice = 0.00012
+/** 默认单价从后端 /prices/default 读取；逐笔金额以账本快照为准，页面不再写死单价。 */
+const unitPrice = ref(0)
+const priceHint = ref('单价加载中…')
+async function loadDefaultPrice() {
+  try {
+    const p = await http.get('/prices/default').then((r) => unwrap<Record<string, any>>(r))
+    unitPrice.value = Number(p?.perToken || 0)
+    priceHint.value = `默认单价 ${p?.inputPerMillion ?? '—'} / ${p?.outputPerMillion ?? '—'} 元每百万词元（输入/输出），来源 ${p?.source ?? '—'}`
+  } catch {
+    priceHint.value = '单价读取失败：以账本快照金额为准'
+  }
+}
+function perThousand(perMillion?: number | null) {
+  return perMillion == null ? '—' : (Number(perMillion) / 1000).toFixed(3)
+}
 const poolExpire = '2027-12-31'
 
 const tab = ref('ledger')
@@ -295,6 +308,12 @@ interface LedgerRow {
   promptTokens?: number
   completionTokens?: number
   totalTokens?: number
+  cacheHitTokens?: number
+  cacheMissTokens?: number
+  inputPricePerMillion?: number | null
+  outputPricePerMillion?: number | null
+  amountYuan?: number | string | null
+  priceSource?: string | null
   createdAt?: string
 }
 
@@ -311,7 +330,7 @@ const rows = computed(() =>
   )
 )
 const ledgerTokens = computed(() => rows.value.reduce((s, r) => s + (r.totalTokens || 0), 0))
-const ledgerAmount = computed(() => ledgerTokens.value * unitPrice)
+const ledgerAmount = computed(() => rows.value.reduce((s, r) => s + Number(r.amountYuan || 0), 0))
 const avgPrice = computed(() => (rows.value.length ? ledgerAmount.value / rows.value.length : 0))
 
 
@@ -449,7 +468,7 @@ async function loadQuota() {
 }
 
 onMounted(async () => {
-  await Promise.all([loadLedger(), loadStats(), loadQuota()])
+  await Promise.all([loadDefaultPrice(), loadLedger(), loadStats(), loadQuota()])
 })
 </script>
 

@@ -25,6 +25,8 @@
       不能「成功」收口成空回答（MiniMax 的错会藏在 200 的 body 里）。
   R6  `user_message` 不含 JSON 花括号 / request_id，且按状态码给出可执行建议。
   R7  `AIOS_MODEL_RETRY_ATTEMPTS=1` ⇒ 只尝试 1 次（开关真的生效）。
+  R8  429 + `account has been suspended`（永久故障）⇒ 只请求 1 次，
+      且错误码为 MODEL_BALANCE_INSUFFICIENT（2026-11-27 现场提速）。
   S1  静态：facade 用 `exc.user_message` 而非 `str(exc)`，且把原始串放进 `detail`。
 
 跑法：
@@ -84,6 +86,7 @@ SCENARIOS = {
     '/s2': {'codes': [500, 500, 500, 500, 500], 'count': 0},
     '/s3': {'codes': [401], 'count': 0},
     '/s5': {'codes': [200], 'count': 0},
+    '/s6': {'codes': [429], 'count': 0},  # 429 + suspended：永久故障，不得重试
 }
 
 
@@ -141,6 +144,10 @@ class Server:
             elif code == 200:
                 body = SSE_OK
                 ctype = b'text/event-stream'
+            elif prefix == '/s6':
+                body = json.dumps({"error": {"message":
+                                   "Your account has been suspended. Please top up your account."}}).encode()
+                ctype = b'application/json'
             else:
                 body = json.dumps({"type": "error",
                                    "error": {"type": "server_error",
@@ -232,7 +239,8 @@ async def main():
         msg500 = upstream.UpstreamError(500, '{"code":"MODEL_UPSTREAM_ERROR",'
                                              '"request_id":"073505e67e7655cf97df508dd3e45523"}')
         um = msg500.user_message
-        chk('R6 含「模型服务暂时不可用」', '模型服务暂时不可用' in um, um)
+        chk('R6 含「模型服务本次没有返回结果」',
+            '模型服务本次没有返回结果' in um, um)
         chk('R6 不含花括号/request_id（不是裸 JSON）',
             ('{' not in um) and ('request_id' not in um), um)
         chk('R6 429 给出「频繁」提示',
@@ -260,6 +268,17 @@ async def main():
         chk('R7 抛 UpstreamError', isinstance(err7, upstream.UpstreamError), repr(err7))
         chk('R7 只请求 1 次（开关生效）', srv.counts.get('/s2') == 1,
             'count=%s' % srv.counts.get('/s2'))
+
+        # ================= R8：429 + 永久故障不重试 =================
+        print('\n=== R8：429 + account suspended 应快速失败（不重试）===')
+        d8, done8, err8 = await call_stream(srv.base('/s6'))
+        chk('R8 抛 UpstreamError', isinstance(err8, upstream.UpstreamError), repr(err8))
+        chk('R8 只请求 1 次（永久故障重试只会拖慢报错）', srv.counts.get('/s6') == 1,
+            'count=%s' % srv.counts.get('/s6'))
+        chk('R8 错误码为 MODEL_BALANCE_INSUFFICIENT（不是限流）',
+            getattr(err8, 'error_code', None) == 'MODEL_BALANCE_INSUFFICIENT',
+            getattr(err8, 'error_code', None))
+        chk('R8 无 delta 泄漏', d8 == [], d8)
     finally:
         await srv.stop()
 
@@ -268,11 +287,17 @@ async def main():
     facade = os.path.join(AGENT_DIR, 'aios_ai', 'graph', 'facade.py')
     with open(facade, encoding='utf-8') as f:
         fsrc = f.read()
-    chk('S1 facade 用 exc.user_message', 'exc.user_message' in fsrc)
+    # docs/73 §5 之后对外只发统一载荷：原始 JSON **只进日志**，不再外发 detail
+    # （2026-11-04 用户截图就是 detail 泄漏裸 JSON）。断言按当前契约核对。
+    chk('S1 facade 用统一载荷 exc.payload', 'payload = exc.payload' in fsrc)
     chk('S1 facade 不再把 str(exc) 当用户文案',
         '"message": str(exc)[:200]' not in fsrc)
-    chk('S1 原始串仍留档（detail 字段）', '"detail": str(exc)[:200]' in fsrc)
-    chk('S1 retryable 跟随实际可重试性', '"retryable": exc.retryable' in fsrc)
+    code_only = '\n'.join(line.split('#', 1)[0] for line in fsrc.splitlines())
+    chk('S1 原始串只进日志、不外发 detail',
+        'exc.text[:500]' in code_only and '"detail"' not in code_only)
+    chk('S1 错误帧整包外发统一载荷（retryable 由载荷携带）',
+        'SseEvent(seq=seq, type="error", data=payload)' in fsrc
+        and 'error_code": payload["code"]' in fsrc)
 
     print('\n' + ('=' * 60))
     if fails:

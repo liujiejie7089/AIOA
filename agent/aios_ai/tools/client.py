@@ -8,6 +8,8 @@ Agent 侧不做二次授权，只负责把模型输出的 tool_calls 转发给�
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 from dataclasses import dataclass
 
@@ -25,6 +27,33 @@ logger = logging.getLogger("aios.agent.tools")
 
 # 单次 run 允许的最大工具执行轮数（防模型死循环）
 MAX_TOOL_ROUNDS = 4
+
+
+def _payload_failed(text: str) -> "str | None":
+    """连接器工具载荷自带 `ok=false` 时返回错误文案，否则 None。
+
+    为什么需要单独判：hub 按 docs/92 的契约，把「接入受控 / 未开通 / 上游业务错误」这类
+    **预期内的业务失败**当作正常返回值（`{"ok": false, "accessDenied": true, "errors": "…"}`），
+    而不是 isError。FastMCP 客户端再把 CallToolResult 归一成纯 text block 时又会丢掉所有标记，
+    于是外层只看得到一段 JSON 文本 —— 不解析它，`ok` 就永远是 true（2026-11-27 实测：
+    租户停用后模型仍把结果当成功，继续照常作答）。
+
+    只认**明确的布尔 false**：缺失 / 字符串 "false" / 其它值都不算失败，避免把宽松载荷误判。
+    """
+    s = (text or "").strip()
+    if not s or not s.startswith("{"):
+        return None
+    try:
+        obj = json.loads(s)
+    except Exception:
+        return None
+    if not isinstance(obj, dict) or obj.get("ok") is not False:
+        return None
+    for key in ("errors", "error", "message", "reason"):
+        val = obj.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
 
 
 @dataclass
@@ -53,7 +82,29 @@ class ToolClient:
     # 只存在于拉清单的那个实例上 ⇒ 执行节点的新实例查不到 —— 模型明明看到了工具，
     # invoke 却报「MCP 工具不存在或服务器未就绪」（实测复现）。故镜像一份按 token 键
     # （与 from_request 的配对键一致）挂在类上；同 token 每次 list 覆盖，不跨用户泄漏。
+    #
+    # ★ M3（2026-11-28）：键从「原始 token」改成「sha256 前 16 位」。
+    #   原来 token 明文当 dict key：① 进 repr/dump 就是凭据外泄；② 每个用户一份且永不清理，
+    #   长跑进程内存只增不减。这里同时加容量上限（超出淘汰最早写入的）。
     _MCP_TOOLS_BY_TOKEN: dict[str, dict[str, tuple[object, str]]] = {}
+    _MCP_CACHE_LIMIT = 256
+
+    @staticmethod
+    def _cache_key(token: str | None) -> str:
+        t = (token or "").strip()
+        if not t:
+            return ""
+        return hashlib.sha256(t.encode("utf-8")).hexdigest()[:16]
+
+    @classmethod
+    def _cache_put(cls, token: str | None, tools: dict) -> None:
+        key = cls._cache_key(token)
+        if not key:
+            return
+        cls._MCP_TOOLS_BY_TOKEN[key] = tools
+        while len(cls._MCP_TOOLS_BY_TOKEN) > cls._MCP_CACHE_LIMIT:
+            # dict 3.7+ 保序 ⇒ popitem(last=False) 等价于 FIFO 淘汰
+            cls._MCP_TOOLS_BY_TOKEN.pop(next(iter(cls._MCP_TOOLS_BY_TOKEN)))
 
     def __init__(self, base_url: str, user_token: str | None, timeout: float = 10.0,
                  mcp_manifest: list[dict] | None = None):
@@ -131,7 +182,7 @@ class ToolClient:
         self._mcp_tools = {}
         # 任何一次 list 都先作废该 token 的跨节点缓存：开关关闭/清单拉取失败时，
         # 执行节点不得回落到上一轮的旧工具（W6 负向判据）。
-        ToolClient._MCP_TOOLS_BY_TOKEN.pop(self._token, None)
+        ToolClient._MCP_TOOLS_BY_TOKEN.pop(ToolClient._cache_key(self._token), None)
         # 关闭开关或无 token ⇒ 与改造前逐字节一致：不连 hub、不发 manifest 请求、不注入任何 mcp__* 工具。
         if not settings.mcp_hub_enabled or not self.enabled:
             return []
@@ -172,7 +223,12 @@ class ToolClient:
                 },
                 handle_tool_errors=False,
             )
-            raw_tools = await mcp_client.get_tools()     # list[BaseTool]
+            # ★ H6（2026-11-28）：get_tools 没有任何超时。某个连接器「TCP 通但不响应」时
+            #   这里会一直挂着，gather 也跟着挂（return_exceptions 不会救一个永不返回的协程），
+            #   整轮 run 卡到外层看门狗才收 —— 用户看到的是「一直转圈」。
+            raw_tools = await asyncio.wait_for(
+                mcp_client.get_tools(),  # list[BaseTool]
+                timeout=settings.mcp_hub_timeout)
             out: list[dict] = []
             for t in raw_tools:
                 oai = convert_to_openai_tool(t)
@@ -194,7 +250,7 @@ class ToolClient:
         if reasons:
             self.mcp_error = "; ".join(reasons)[:300]
         if self._token:
-            ToolClient._MCP_TOOLS_BY_TOKEN[self._token] = self._mcp_tools
+            ToolClient._cache_put(self._token, self._mcp_tools)
         return merged
 
     async def invoke(self, name: str, arguments: dict | None = None) -> ToolOutcome:
@@ -215,13 +271,19 @@ class ToolClient:
         #   找不到映射是负向判据（必须显式报错，不能回落 Java 网关）。
         if name.startswith("mcp__"):
             entry = self._mcp_tools.get(name) or \
-                ToolClient._MCP_TOOLS_BY_TOKEN.get(self._token, {}).get(name)
+                ToolClient._MCP_TOOLS_BY_TOKEN.get(
+                    ToolClient._cache_key(self._token), {}).get(name)
             if entry is None:
                 return ToolOutcome(name=name, arguments=args, ok=False,
                                    error="MCP 工具不存在或服务器未就绪：" + name)
             tool_obj = entry[0]
             try:
-                resp = await tool_obj.ainvoke(args)     # BaseTool：内部完成 MCP tools/call
+                # H6：工具调用同样必须设上限。连接器挂住时 ainvoke 不返回，
+                # 上层（plan.py 的 wait_for / run 看门狗）只能整轮作废；
+                # 这里 3 倍 hub 超时（≥24s）留给真正慢的工具，超了就是失败。
+                resp = await asyncio.wait_for(
+                    tool_obj.ainvoke(args),     # BaseTool：内部完成 MCP tools/call
+                    timeout=max(30.0, settings.mcp_hub_timeout * 3))
                 # ① ToolMessage 形态：适配器（handle_tool_errors=True 时）把 MCP 执行错误
                 #    包成 ToolMessage(status="error") 返回。必须判失败 —— 否则又是「失败报成功」。
                 #    本类已改用 handle_tool_errors=False 让它抛异常，这里是对旧/新适配器的兜底。
@@ -251,6 +313,17 @@ class ToolClient:
                     if is_error:
                         return ToolOutcome(name=name, arguments=args, ok=False,
                                            error=data or "MCP 工具返回错误")
+                    # ③ 业务失败标记（2026-11-27 实测缺陷）：hub 的连接器工具按契约返回
+                    #    `{"ok": false, "accessDenied": true, "errors": "接入受控：…"}` 这种
+                    #    **正常 text block**，既没有 isError 也没有 FastMCP 错误前缀。
+                    #    上面的判据全落空 ⇒ 返回 ok=True，模型看到「工具成功」就照着往下写；
+                    #    而 data 里明明写着 ok=false / accessDenied=true。
+                    #    这里按载荷自身的 ok 字段收口：只有**明确的 false** 才判失败，
+                    #    缺失/其它值维持成功（不能把 {"ok":"true"} 之类的宽松写法误判）。
+                    payload_ok = _payload_failed(data)
+                    if payload_ok is not None:
+                        return ToolOutcome(name=name, arguments=args, ok=False,
+                                           error=payload_ok[:1000] or "连接器返回失败", data=data)
                     return ToolOutcome(name=name, arguments=args, ok=True, data=data)
                 return ToolOutcome(name=name, arguments=args, ok=True, data=resp)
             except Exception as exc:

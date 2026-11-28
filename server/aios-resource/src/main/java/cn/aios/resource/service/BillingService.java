@@ -37,6 +37,7 @@ public class BillingService {
 
     private final TenantQuotaMapper quotaMapper;
     private final TokenLedgerMapper ledgerMapper;
+    private final ModelPriceService modelPriceService;
 
     public record QuotaView(long quota, long used, long free, long left, int percent, boolean exhausted) {
     }
@@ -72,6 +73,11 @@ public class BillingService {
 
     public record LedgerRow(Long id, String runId, String bizType, String bizTitle,
                             int promptTokens, int completionTokens, int totalTokens,
+                            int cacheHitTokens, int cacheMissTokens,
+                            java.math.BigDecimal inputPricePerMillion,
+                            java.math.BigDecimal outputPricePerMillion,
+                            java.math.BigDecimal cacheHitPricePerMillion,
+                            java.math.BigDecimal amountYuan, String priceSource,
                             long balanceAfter, LocalDateTime createdAt,
                             Long credentialId, Long bearerUserId, Long chargeUserId,
                             String chargeOwnerType, Integer companyCharged,
@@ -80,6 +86,9 @@ public class BillingService {
         static LedgerRow from(TokenLedger t) {
             return new LedgerRow(t.getId(), t.getRunId(), t.getBizType(), t.getBizTitle(),
                     nz(t.getPromptTokens()), nz(t.getCompletionTokens()), nz(t.getTotalTokens()),
+                    nz(t.getCacheHitTokens()), nz(t.getCacheMissTokens()),
+                    t.getInputPricePerMillion(), t.getOutputPricePerMillion(),
+                    t.getCacheHitPricePerMillion(), t.getAmountYuan(), t.getPriceSource(),
                     t.getBalanceAfter() == null ? 0L : t.getBalanceAfter(), t.getCreatedAt(),
                     t.getCredentialId(), t.getBearerUserId(), t.getChargeUserId(),
                     t.getChargeOwnerType(), t.getCompanyCharged(),
@@ -132,19 +141,26 @@ public class BillingService {
         return recordUsage(runId, tenantId, userId, bizType, bizTitle, promptTokens, completionTokens, null);
     }
 
+    public boolean recordUsage(String runId, Long tenantId, Long userId, String bizType, String bizTitle,
+                               int promptTokens, int completionTokens, ChargeContext charge) {
+        return recordUsage(runId, tenantId, userId, bizType, bizTitle,
+                promptTokens, completionTokens, 0, 0, charge);
+    }
+
     /**
-     * 记一笔消耗（带归属）。{@code charge == null} 等价于「未标注」的历史口径。
+     * 记一笔消耗（带归属与缓存命中口径）。{@code charge == null} 等价于「未标注」的历史口径。
      *
      * <p><b>扣减的行与记账的名不是同一行</b>：账本 {@code user_id} 记<b>使用者</b>（可追人），
      * 额度行扣<b>承担者</b>（谁付钱）。被邀请同事用别人的账号时，
      * 这两者必然不同 —— 这正是本方法存在的理由。</p>
      *
-     * <p>{@code balanceAfter} 取<b>承担者</b>的余额：账单上「这笔之后还剩多少」
-     * 指的永远是付钱那一方的余额，不是使用者的。</p>
+     * <p>{@code balanceAfter} 取<b>承担者</b>的余额；单价与金额按当时的 model_price
+     * 快照写入账本，后续改价不改历史流水。</p>
      */
     @Transactional(rollbackFor = Exception.class)
     public boolean recordUsage(String runId, Long tenantId, Long userId, String bizType, String bizTitle,
-                               int promptTokens, int completionTokens, ChargeContext charge) {
+                               int promptTokens, int completionTokens,
+                               int cacheHitTokens, int cacheMissTokens, ChargeContext charge) {
         if (runId == null || runId.isBlank()) {
             return false;
         }
@@ -173,6 +189,10 @@ public class BillingService {
         TenantQuota after = quotaMapper.selectById(quota.getId());
         long left = Math.max(0L, nz(after.getQuotaTokens()) + nz(after.getFreeTokens()) - nz(after.getUsedTokens()));
 
+        ModelPriceService.Price price = modelPriceService.resolve(
+                charge == null ? null : charge.providerKey(),
+                charge == null ? null : charge.modelName());
+
         TokenLedger row = new TokenLedger();
         row.setTenantId(tenantId);
         row.setUserId(bearerId);
@@ -188,7 +208,16 @@ public class BillingService {
         row.setBizTitle(bizTitle);
         row.setPromptTokens(prompt);
         row.setCompletionTokens(completion);
+        row.setCacheHitTokens(Math.max(0, cacheHitTokens));
+        row.setCacheMissTokens(cacheMissTokens > 0 ? Math.max(0, cacheMissTokens)
+                : Math.max(0, prompt - Math.max(0, cacheHitTokens)));
         row.setTotalTokens((int) Math.min(total, Integer.MAX_VALUE));
+        row.setInputPricePerMillion(price.input());
+        row.setOutputPricePerMillion(price.output());
+        row.setCacheHitPricePerMillion(price.cacheHit());
+        row.setAmountYuan(modelPriceService.amount(price, cacheHitTokens, cacheMissTokens,
+                completion, prompt));
+        row.setPriceSource(price.source());
         row.setBalanceAfter(left);
         row.setCreatedAt(LocalDateTime.now());
         row.setCreatedBy(bearerId);

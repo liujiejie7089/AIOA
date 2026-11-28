@@ -25,6 +25,7 @@ from aios_ai import aggregate as aggregate_tool
 from aios_ai.config import settings
 from aios_ai.contracts import RunRequest
 from aios_ai.graph import delivery
+from aios_ai.graph.dsml_sieve import DsmlThinkSieve, strip_dsml
 from aios_ai.guard import WallClock, check_text_len
 from aios_ai.intent import intake as worker_intake
 from aios_ai.intent import leave_apply as leave_apply_tool
@@ -38,6 +39,7 @@ from aios_ai.tools import entity_clarify as entity_clarify_tool
 from aios_ai.tools import request_confirm as request_confirm_tool
 from aios_ai.tools import request_form as request_form_tool
 from aios_ai.tools import web_search as web_search_tool
+from aios_ai.tools.intent_filter import filter_mcp_tools_by_intent
 from aios_ai.tools.client import MAX_TOOL_ROUNDS, ToolClient, ToolOutcome
 from aios_ai.tools.orchestrator import SubTask, stream_run
 
@@ -304,6 +306,29 @@ def _hitl_enabled() -> bool:
     return bool(getattr(settings, "agent_hitl", False))
 
 
+def _clamp_float(value, *, default: float, low: float, high: float) -> float:
+    """把配置值转成浮点并夹在 [low, high]（M2，2026-11-28）。
+
+    <p>三个都要过：``None``/空串 → 默认值；非数字（"hot"）→ 默认值 + WARN；
+    越界（topK=100000、temperature=99）→ 夹到边界 + WARN。
+    原来直接 ``float()``/``int()``，非数字会让整轮 500，越界则把检索拖死。</p>
+    """
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        logger.warning("配置值不是数字，按默认值处理：%r -> %s", value, default)
+        return default
+    if v != v:  # NaN
+        return default
+    if v < low or v > high:
+        clamped = min(max(v, low), high)
+        logger.warning("配置值越界，已夹逼到 [%s, %s]：%r -> %s", low, high, value, clamped)
+        return clamped
+    return v
+
+
 def _emit(type_: str, data: dict) -> None:
     """把事件写进 custom 流（facade 负责编号 seq）。非流式上下文下静默降级。"""
     try:
@@ -374,9 +399,14 @@ _PROMISE_RE = re.compile(r"请稍等|稍候|正在(为你|为您)?(查询|检索
 # 救援逻辑（_rescue_textual_calls）只负责「让调用真的执行」，**不会**把这段原文收回去 ——
 # 于是用户既收到了原始调用文本、又真的查了一遍。判据放这里，两者才闭环。
 # 只认「调用形态」而不认裸 ``` ：正常回答里的代码块必须照常显示。
+# DSML 工具调用（豆包 Seed / DeepSeek）：模型把整段调用块写进正文，语法变体见
+# aios_ai/graph/dsml_sieve.py（紧凑 / 空格 / 全角双竖线）。命中后整轮正文一律不外发，
+# 否则光删标记也会残留参数值（10、URL、查询词），用户看到的仍是「格式有问题」。
+_DSML_SIG_RE = re.compile(r"<\s*/?\s*[|｜][^<>]{0,40}\bDSML\b|[|｜]\s*DSML", re.I | re.S)
 _CALL_TEXT_SIG_RE = re.compile(
-    r"<function_call|<tool_call|\bfunctions\.[A-Za-z_]\w*\s*\(|\bmcp__\w+\s*\(|\b[A-Za-z_]\w*__\w[\w.]*\s*\(",
-    re.I)
+    r"<function_call|<tool_call|\bfunctions\.[A-Za-z_]\w*\s*\(|\bmcp__\w+\s*\(|\b[A-Za-z_]\w*__\w[\w.]*\s*\("
+    r"|<\s*/?\s*[|｜][^<>]{0,40}\bDSML\b|[|｜]\s*DSML",
+    re.I | re.S)
 _TAG_CALL_RE = re.compile(r"<function_call>.*?</function_call>", re.S | re.I)
 # 流式期间先攒够这么多字符再决定发不发（够看出是不是调用文本，又不至于让用户等太久）
 _STREAM_HOLD = 40
@@ -391,6 +421,35 @@ def _looks_like_call_start(text: str) -> bool:
     if not t:
         return True                      # 只有空白，再等等
     return bool(_CALL_START_RE.match(t))
+
+
+def _drop_dsml_blocks(text: str) -> str:
+    """把正文里**成对的 DSML 工具调用块**整段删除（含标记之间的参数值）。
+
+   为什么不能只删标记：真机原文里 `<｜｜DSML｜｜ parameter ...>10</｜｜DSML｜｜ parameter>`
+    逐标记删会留下 `10`、URL、查询词，用户看到的仍是一屏「格式有问题」的碎片。
+    做法：收集全部 `<...>` 片段，用与 dsml_sieve 同源的判据认出 DSML 标记；
+    若同时存在「开标记」与「闭合标记」，把从第一个开标记起点到最后一个闭合标记
+    终点整段拿掉。块前/块后的正常叙述原样保留。
+    """
+    if "DSML" not in text.upper():
+        return text
+    tags = list(re.finditer(r"<[^<>]{0,400}>", text, re.S))
+    opens, closes = [], []
+    for m in tags:
+        inner = m.group(0)[1:-1]
+        if not re.match(r"^\s*/?\s*[|｜]", inner, re.S):
+            continue
+        if not re.search(r"DSML|calls|invoke|parameter", inner, re.I):
+            continue
+        (closes if re.match(r"^\s*/", inner) else opens).append(m)
+    if not opens or not closes:
+        return text
+    start = opens[0].start()
+    end = max(m.end() for m in closes)
+    if end <= start:
+        return text
+    return text[:start] + text[end:]
 
 
 def _strip_call_text(text: str) -> str:
@@ -418,6 +477,13 @@ def _strip_call_text(text: str) -> str:
     # 裸写一行的调用表达式（没有代码块包裹）：整行删掉，别留在答案里
     out = re.sub(r"(?m)^[ \t]*(?:functions\.)?[A-Za-z_][\w]*(?:__|\.)[\w.]*\s*\(.*\)[ \t]*;?[ \t]*$",
                  "", out)
+    # DSML 工具调用块（2026-11-28 用户截图「数据返回格式问题」）：
+    # 模型把整段调用写进正文，语法变体见 dsml_sieve.py。逐标记删会残留参数值
+    # （10、URL、查询词），仍是一屏乱码。这里把「从第一个 DSML 标记到最后一个
+    # 闭合标记」整段拿掉；若正文里另有正常叙述（在块前/块后），原样保留。
+    out = _drop_dsml_blocks(out)
+    # 兜底：孤立的 DSML 标记（块不成对时）也清掉，避免半截标记留在答案里。
+    out = strip_dsml(out)
     return out.strip()
 
 
@@ -493,13 +559,19 @@ async def prepare(state: dict) -> dict:
     # 温度/topK/threshold/检索模式/知识库范围/工具开关全部从这里取，不再硬编码。
     es = req.expert_settings or {}
     # 温度优先级：专家配置（会话级）> 模型配置（管理端）> 默认值 0.3
-    temperature = float(es.get("temperature") or getattr(provider, "temperature", 0.3) or 0.3)
-    top_k = int(es.get("topK") or 5)
+    # ★ M2（2026-11-28）：必须夹逼 + 容错。原来 `float(es.get("temperature") or ...)`
+    #   遇到 "hot" 直接 ValueError ⇒ 整轮 500（用户看到「服务内部错误」，不是参数错误）；
+    #   `int(es.get("topK") or 5)` 遇到 100000 会把向量检索拖死（正是「检索慢」的一个来源）。
+    temperature = _clamp_float(
+        es.get("temperature") if es.get("temperature") is not None
+        else getattr(provider, "temperature", None),
+        default=0.3, low=0.0, high=2.0)
+    top_k = int(_clamp_float(es.get("topK"), default=5, low=1, high=50))
     # 阈值：显式配置优先（含显式 0——运营在管理端配了就尊重），未配置时用保守默认
     # （docs/60 P0-3a）。旧实现 `or 0.0` 把「没配」和「配了 0」混为一谈，问候语都能
     # 拖出 0 分命中。
     _raw_threshold = es.get("threshold")
-    threshold = (float(_raw_threshold)
+    threshold = (_clamp_float(_raw_threshold, default=retrieval.DEFAULT_KB_THRESHOLD, low=0.0, high=1.0)
                  if _raw_threshold is not None and str(_raw_threshold).strip() != ""
                  else retrieval.DEFAULT_KB_THRESHOLD)
     retrieval_mode = str(es.get("retrievalMode") or "hybrid")
@@ -689,6 +761,15 @@ async def prepare(state: dict) -> dict:
         else:
             logger.info("run %s: 请假发起但可用表单清单里没有请假表单 ⇒ 交回模型", req.run_id)
 
+    # 工具按需注入（2026-11-27）：预取/聚都已经完成，这里才收窄交给模型的清单。
+    # 非遗问答不再把企微 25 个 + 邮箱 6 个工具定义塞进每轮请求（实测基线 38k 输入词元的主因）。
+    _tools_before = len(tools)
+    tools, mcp_filter = filter_mcp_tools_by_intent(tools, req.text)
+    if _tools_before != len(tools):
+        effective["mcpToolFilter"] = {"before": _tools_before, "after": len(tools), "keep": mcp_filter}
+        logger.info("run %s: MCP 工具按意图收窄 %d→%d（keep=%s）",
+                    req.run_id, _tools_before, len(tools), mcp_filter)
+
     # 观测（docs/60 P2-12）：附件注入量与检索参数进同一条 run 日志，线上排查
     # 「模型为什么看不见附件」不再靠猜。
     _att_count = len(req.attachment_docs or [])
@@ -711,7 +792,8 @@ async def prepare(state: dict) -> dict:
         "agent_rounds": 0,
         "content_parts": [],
         "tool_calls_log": [],
-        "usage": {"prompt_tokens": 0, "completion_tokens": 0},
+        "usage": {"prompt_tokens": 0, "completion_tokens": 0,
+                  "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 0},
         "fatal": None,
         "entity_candidates": entity_candidates,
         "entity_source": entity_source,
@@ -741,7 +823,8 @@ async def agent(state: dict) -> dict:
     # 流式开关：全局设置打开，且**该模型配置允许流式**（管理端/用户端可关，兼容不支持 SSE 的网关）
     stream = bool(settings.agent_stream) and bool(getattr(provider, "stream_enabled", True))
     content_parts = list(state.get("content_parts") or [])
-    usage = dict(state.get("usage") or {"prompt_tokens": 0, "completion_tokens": 0})
+    usage = dict(state.get("usage") or {"prompt_tokens": 0, "completion_tokens": 0,
+                                        "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 0})
 
     # —— 确定性短路①：请假发起（2026-11-03，2026-11-06 改为开后端表单）——
     # 已在 prepare 阶段挑好表单码（`request_form{form_code}`），这里直接作为本轮
@@ -811,13 +894,26 @@ async def agent(state: dict) -> dict:
         message: dict = {}
         u: dict = {}
         round_text = ""
+        suppressed_body = False   # 本轮正文因「模型把调用写成正文」被抑制，不能直接算交付
         if stream:
             round_parts: list[str] = []
+            round_reason: list[str] = []   # 本轮思维链全文（仅供日志/排障，不外发聚合版）
             buf = ""            # 已收但尚未决定可见性的正文
             emitted = 0         # buf 里已经发出去的长度
             suppress = False    # 命中「调用文本」特征后，本轮正文不再外发
+            think_sieve = DsmlThinkSieve()  # 流式筛掉 DSML 工具调用标记，只留真推理文字
             async for item in _post_stream(http, provider, api_key, messages, use_tools, temperature):
-                if item[0] == "delta":
+                if item[0] == "think":
+                    # 上游思维链供 H5「思考模式」展示。豆包/DeepSeek 把 DSML 工具调用块
+                    # 塞进 reasoning_content，原样透传会在「思考过程」里显示 <|DSM|> 乱码
+                    # （2026-11-28 用户截图）——过流式筛后再发，块内文字不外泄。
+                    # 不并入正文、不落 assistant 内容 —— 正文口径/引用抽取/计费都不受影响。
+                    clock.check()
+                    visible = think_sieve.feed(item[1])
+                    if visible:
+                        _emit("think.delta", {"text": visible})
+                    round_reason.append(item[1])
+                elif item[0] == "delta":
                     clock.check()
                     t = item[1]
                     round_parts.append(t)
@@ -828,21 +924,50 @@ async def agent(state: dict) -> dict:
                         # 模型把工具调用写成了正文：这段文字不该出现在回答里。
                         # 已经发出去的前缀（promise 句之类）收不回来，但后续一律压住。
                         suppress = True
+                        suppressed_body = True
                         logger.warning("正文里出现工具调用文本，本轮正文停止外发（等救援）")
                         continue
                     # 开头可能是调用表达式时先扣住，攒够 _STREAM_HOLD 再判；否则照常下发
                     if emitted == 0 and len(buf) < _STREAM_HOLD and _looks_like_call_start(buf):
                         continue
-                    _emit("message.delta", {"text": buf[emitted:]})
-                    emitted = len(buf)
+                    # 兜底：即便调用文本抑制没命中，也不让任何 DSML 标记直发前端。
+                    # 上游分片很碎（真机 117 片 / 479 字），一个 <｜｜DSML｜｜ calls>
+                    # 常被切成好几片；无状态 strip_dsml 对「没有 > 的半截」无能为力。
+                    # 因此末尾未闭合的 `<...` 先扣住不发，等下一片拼完整再判定：
+                    # 拼出完整标记时 _CALL_TEXT_SIG_RE 会命中 suppress，或直接被
+                    # strip_dsml 删掉。正常 HTML / 比较符只是延迟一片，不会丢字。
+                    pending = buf[emitted:]
+                    cut = pending.rfind("<")
+                    if cut >= 0 and ">" not in pending[cut:]:
+                        pending = pending[:cut]
+                    if pending:
+                        chunk = strip_dsml(pending)
+                        if chunk:
+                            _emit("message.delta", {"text": chunk})
+                        emitted += len(pending)
                 else:  # ("done", message, usage)
                     message, u = item[1], item[2]
+            # 流结束：把筛里残余（未闭合 DSML 块会被丢弃）放出，避免末尾丢字
+            _tail = think_sieve.finish()
+            if _tail:
+                _emit("think.delta", {"text": _tail})
             round_text = "".join(round_parts)
         else:
             message, u = await _post_non_stream(http, provider, api_key, messages, use_tools, temperature)
+            # 非流式路径同样把思维链透出（否则「关掉流式就没有思考过程」，两形态不一致）
+            _reason = message.get("reasoning_content") or message.get("reasoning")
+            if _reason:
+                _clean_reason = strip_dsml(_reason)
+                if _clean_reason:
+                    _emit("think.delta", {"text": _clean_reason})
 
     usage["prompt_tokens"] += int(u.get("prompt_tokens") or 0)
     usage["completion_tokens"] += int(u.get("completion_tokens") or 0)
+    # 缓存命中/未命中同样跨工具轮累加；上游没给就留 0，Java 侧按「全部未命中」保守计价。
+    usage["prompt_cache_hit_tokens"] = int(usage.get("prompt_cache_hit_tokens") or 0) + int(
+        u.get("prompt_cache_hit_tokens") or u.get("cache_hit_tokens") or 0)
+    usage["prompt_cache_miss_tokens"] = int(usage.get("prompt_cache_miss_tokens") or 0) + int(
+        u.get("prompt_cache_miss_tokens") or u.get("cache_miss_tokens") or 0)
 
     calls = _parse_tool_calls(message)
     assistant_calls = message.get("tool_calls")
@@ -881,15 +1006,26 @@ async def agent(state: dict) -> dict:
     if stream:
         # 流式分支的正文统一在这里收口：清理掉调用文本，再把「还没发出去的部分」补发。
         # 这样界面看到的、落库的、以及后续上下文里的正文三者同源。
-        cleaned = _strip_call_text(round_text) if calls else round_text
-        if calls and cleaned != round_text:
+        # DSML 整块删除**无条件执行**：真机实证模型会把整段调用写进正文且可能不带
+        # 真正的 tool_calls（calls 为空），只在 `if calls` 分支里清就会漏（用户二次截图）。
+        cleaned = _drop_dsml_blocks(round_text)
+        cleaned = _strip_call_text(cleaned) if calls else cleaned
+        cleaned = strip_dsml(cleaned)          # 兜底：孤立/半截标记
+        if cleaned != round_text:
             round_text = cleaned
         if len(round_text) > emitted:
-            _emit("message.delta", {"text": round_text[emitted:]})
+            # 补发段与收口同口径：先整块删、再逐标记删，避免把 suppress 扣住后
+            # 残留的半截标记或参数值碎片补回前端（用户二次截图「数据返回格式问题」）。
+            tail = strip_dsml(_drop_dsml_blocks(round_text[emitted:]))
+            if tail:
+                _emit("message.delta", {"text": tail})
         content_parts.append(round_text)
     elif not calls:
-        # 非流式：该 message 即最终回答，本地切片为 delta（保持事件契约）
+        # 非流式：该 message 即最终回答，本地切片为 delta（保持事件契约）。
+        # 与流式收口同口径先清 DSML 整块/调用文本再下发：模型把整段 DSML 调用
+        # 写进正文时，非流式路径裸透传同样会让用户看到一屏乱码。
         content = str(message.get("content") or "")
+        content = strip_dsml(_drop_dsml_blocks(_strip_call_text(content)))
         for ch in content:
             clock.check()
             _emit("message.delta", {"text": ch})
@@ -978,6 +1114,12 @@ async def agent(state: dict) -> dict:
     aggregated = bool((state.get("effective") or {}).get("aggregate"))
     is_delivery = delivery.is_delivery_request(req.text, aggregated)
     complete, reason = delivery.assess_delivery(full_text, is_delivery)
+    if suppressed_body:
+        # 本轮剩下的只是「我先联网检索一下。」这类导语 —— 真正的正文是 DSML /
+        # function_call 调用块，已被抑制。若按普通短回答判定为「达标」，界面就会
+        # 停在导语上（2026-11-28 真机实测）。只在这种情形下强制回 agent 补齐，
+        # 不改 assess_delivery 的全局口径；有 MAX_DELIVERY_RETRIES 兜住不会自环。
+        complete, reason = False, "本轮正文为工具调用文本（DSML/function_call），已抑制"
     retries = int(state.get("delivery_retries") or 0)
     delivery_pending = (
         not calls and not complete and retries < delivery.MAX_DELIVERY_RETRIES
@@ -1327,7 +1469,7 @@ async def finalize(state: dict) -> dict:
         # 工具轮数用尽仍未产出正文：汇总已获取的数据（保留信息量，但不许冒充成稿）
         fallback_only = True
         content = "已完成的工具查询结果：\n" + "\n".join(
-            f"· {c['name']}：{'成功' if c['ok'] else '失败'}" for c in tool_calls_log)
+            f"· {c.get('name')}：{'成功' if c.get('ok') else '失败'}" for c in tool_calls_log)
         for ch in content:
             _emit("message.delta", {"text": ch})
     elif not content:

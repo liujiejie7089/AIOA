@@ -17,6 +17,8 @@ export type ConnectorAccessStatus =
 export interface ConnectorAccessView {
   code: string
   requiresTenantAccess: boolean
+  /** RESTRICTED 专项能力：当前租户是否在平台白名单内（false 时不可启用/配置） */
+  platformAllowed?: boolean
   status: ConnectorAccessStatus
   enabled: boolean
   scopeInstitutions: number[]

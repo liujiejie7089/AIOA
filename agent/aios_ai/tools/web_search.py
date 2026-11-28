@@ -134,22 +134,45 @@ def _parse_bing(page: str, limit: int) -> list[dict]:
 
 
 def _assert_public_url(url: str) -> None:
-    """拒绝非公网地址（SSRF 防护）：回环 / 私网 / 链路本地 / 元数据 / 非 http(s)。"""
+    """拒绝非公网地址（SSRF 防护）：回环 / 私网 / 链路本地 / 元数据 / 非 http(s)。
+
+    2026-11-28（H5）：原实现只判**字面量** IP，域名一律直接放行（注释还写着
+    「避免把 DNS 解析变成新的攻击面」）。问题是这层判定必然被 DNS 绕过 ——
+    ``127.0.0.1.nip.io`` / ``10.0.0.1.sslip.io`` / 攻击者自己的域名解析到内网，
+    字面都不是 IP，于是直接放行，httpx 拿到的是内网连接。
+    正确的顺序是**先解析、再判解析结果**：这里用 getaddrinfo 逐地址检查。
+    """
     p = urlparse(url)
     if p.scheme not in ("http", "https") or not p.hostname:
         raise RuntimeError("只支持 http/https 公网地址")
     host = p.hostname
     try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        # 域名：显式挡掉常见本地名；DNS 解析在 trust_env=False 下由系统完成，
-        # 这里只做字面量判定，避免把 DNS 解析变成新的攻击面。
-        if host.lower() in ("localhost", "localhost.localdomain") or host.lower().endswith(".localhost"):
-            raise RuntimeError("不允许访问本地主机")
+        _reject_private(ipaddress.ip_address(host), host)
         return
+    except ValueError:
+        pass  # 不是字面 IP，继续走解析
+    if host.lower() in ("localhost", "localhost.localdomain") or host.lower().endswith(".localhost"):
+        raise RuntimeError("不允许访问本地主机")
+    try:
+        infos = socket.getaddrinfo(host, p.port or (443 if p.scheme == "https" else 80),
+                                   proto=socket.IPPROTO_TCP)
+    except OSError as e:
+        # 解析不了 ⇒ 现在也连不上，交给后续请求报错（这里报错会把「域名打错」说成 SSRF）
+        raise RuntimeError(f"域名无法解析：{host}（{e}）") from e
+    seen: set[str] = set()
+    for info in infos:
+        addr = info[4][0]
+        if addr in seen:
+            continue
+        seen.add(addr)
+        _reject_private(ipaddress.ip_address(addr), f"{host} -> {addr}")
+
+
+def _reject_private(ip, shown: str) -> None:
+    """字面 IP 或 DNS 解析结果落在这几类网段就拒绝。"""
     if (ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved
             or ip.is_multicast or ip.is_unspecified):
-        raise RuntimeError("不允许访问内网 / 本地 / 云元数据地址")
+        raise RuntimeError(f"不允许访问内网 / 本地 / 云元数据地址（{shown}）")
 
 
 async def _get(url: str, timeout: float, *, follow_redirects: bool = True) -> str:

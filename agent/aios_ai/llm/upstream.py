@@ -104,7 +104,17 @@ class UpstreamError(RuntimeError):
 
     @property
     def retryable(self) -> bool:
-        return self.status in _RETRYABLE_STATUS
+        """是否值得退避重试：**状态码只是候选，最终以统一载荷为准**。
+
+        2026-11-27 现场：Kimi 账号被 suspended 后上游回 429，旧逻辑只看状态码就
+        连试 3 次（每次都等上游完整返回 + 0.8s/1.6s 退避），用户要多等几十秒才拿到
+        「账号不可用」。`errors.upstream_payload()` 已经能从响应体认出 suspended /
+        余额不足并标 `retryable=False`，这里必须跟着它走 —— 否则「文案说去充值、
+        后台却还在重试」，口径分裂。
+
+        500 + 瞬时错误仍按原样重试（MiniMax 的 `unknown error, 999` 隔几秒重发即 200）。
+        """
+        return self.status in _RETRYABLE_STATUS and bool(self.payload.get("retryable"))
 
     @property
     def payload(self) -> dict:
@@ -159,8 +169,8 @@ async def _post_stream(client_http: httpx.AsyncClient, provider, api_key: str,
         try:
             async for item in _post_stream_once(client_http, provider, api_key,
                                                 messages, tools, temperature):
-                if item[0] == "delta":
-                    emitted = True
+                if item[0] in ("delta", "think"):
+                    emitted = True      # 已经吐过内容就不许重试（think 也算，否则会重复推理段）
                 yield item
             return
         except UpstreamError as exc:
@@ -225,6 +235,14 @@ async def _post_stream_once(client_http: httpx.AsyncClient, provider, api_key: s
                 usage = chunk["usage"]
             for choice in chunk.get("choices") or []:
                 delta = choice.get("delta") or {}
+                # 思维链：DeepSeek reasoner / Qwen3 thinking 等模型把推理过程放在
+                # reasoning_content（部分网关只叫 reasoning）。2026-11-27 之前这里直接丢掉，
+                # 于是「思考模式」在用户端永远无内容可显示 —— 属于数据在、展示链路断。
+                # 单独作为 "think" 通道下发，**不进正文**：正文有字数统计、落库、引用抽取，
+                # 把推理混进去会污染回答与计费口径。
+                think = delta.get("reasoning_content") or delta.get("reasoning")
+                if think:
+                    yield ("think", think)
                 piece = delta.get("content")
                 if piece:
                     content_parts.append(piece)

@@ -201,9 +201,19 @@ public class RunService {
         if (quota.exhausted()) {
             // 额度用完走 QUOTA_EXCEEDED（分类 RATE_LIMIT）：回 PERMISSION_DENIED 会让用户
             // 以为「自己没权限」，而实际要做的是充值/等发放/找管理员扩容。
+            //
+            // ★ 2026-11-27（「AI 问答检索报错」的真因，见 docs/96）：
+            //   原文案是「今日免费额度已用完，请购买词元套餐或明日再试」。但额度口径只有
+            //   `quota_tokens + free_tokens - used_tokens` 一处（BillingService#current），
+            //   **不存在任何按日 / 按月重置**，「明日再试」等于让用户去撞同一堵墙 ——
+            //   而界面上这句话长得像「功能出错」，于是被当成「检索报错」反复重试。
+            //   现在把两侧数字写进文案：用户一眼能分清「额度用尽」与「功能坏了」，
+            //   也不会被告知一个不存在的重试时机。
+            long cap = quota.quota() + quota.free();
+            String detail = String.format("额度 %d、已用 %d", cap, quota.used());
             throw BizException.quotaExceeded(resolved != null && resolved.companyCharged()
-                    ? "公司词元额度已用完，请联系管理员分配额度"
-                    : "今日免费额度已用完，请购买词元套餐或明日再试");
+                    ? "公司词元额度已用完（" + detail + "），请联系管理员分配额度"
+                    : "可用词元额度已用完（" + detail + "），请购买词元套餐或联系管理员扩容");
         }
         // FR-H3 输入侧内容审核：命中即中止
         String inputHit = contentGuard.findHit(text);
@@ -347,7 +357,7 @@ public class RunService {
         userMessage.setCreatedAt(LocalDateTime.now());
         userMessage.setCreatedBy(user.getUserId());
         // 对话内上传文档（不进知识库）：解析为参考快照，与本轮 user 消息同一次 insert 落库。
-        userMessage.setAttachments(toObjectList(resolveAttachments(attachments)));
+        userMessage.setAttachments(toObjectList(resolveAttachments(attachments, user)));
         messageMapper.insert(userMessage);
 
         AgentRun run = new AgentRun();
@@ -590,6 +600,7 @@ public class RunService {
         }
         StringBuilder assistant = new StringBuilder();
         AtomicReference<Usage> usageRef = new AtomicReference<>(Usage.ZERO);
+        AtomicReference<StartedInfo> startedRef = new AtomicReference<>(null);
         AtomicReference<String> lastId = new AtomicReference<>(lastEventId);
         AtomicReference<List<Object>> citationsRef = new AtomicReference<>(List.of());
         AtomicReference<List<Object>> toolCallsRef = new AtomicReference<>(List.of());
@@ -606,6 +617,11 @@ public class RunService {
             if (subscription[0] != null) {
                 subscription[0].dispose();
             }
+            // 客户端中途断开（刷新 / 关页 / 切网）时，agent 流不会走到 completeRun，
+            // run 会永远停在 RUNNING —— 历史里这条会话就只剩用户提问，看着像「消息丢了」
+            // （2026-11-27 现场：85 条 RUNNING，最早到 11-07）。
+            // 这里做终态兜底：仍 RUNNING 才改，已收口的 run 由 completeRun/markFailed 决定。
+            markInterruptedIfRunning(run);
         };
         emitter.onCompletion(cleanup);
         emitter.onTimeout(cleanup);
@@ -621,7 +637,7 @@ public class RunService {
                     .retrieve()
                     .bodyToFlux(SSE_TYPE)
                     .subscribe(
-                            event -> forward(emitter, event, assistant, lastId, usageRef,
+                            event -> forward(emitter, event, assistant, lastId, usageRef, startedRef,
                                     citationsRef, toolCallsRef, failureRef, clarificationRef,
                                     run.getTenantId(), originWorkerId, originWorkerName),
                             error -> {
@@ -633,7 +649,7 @@ public class RunService {
                             },
                             () -> {
                                 try {
-                                    completeRun(run, emitter, lastId, assistant, usageRef,
+                                    completeRun(run, emitter, lastId, assistant, usageRef, startedRef,
                                             citationsRef, toolCallsRef, failureRef, clarificationRef,
                                             originWorkerId);
                                 } catch (Exception e) {
@@ -998,10 +1014,11 @@ public class RunService {
      *   {file_id, name, text, truncated}。失败（文件不存在 / 解析异常）产出 text:"" + error，记 warn，
      *   且不得让整轮对话 500（铁律 2：不得静默，但也不上抛）。
      */
-    private List<Map<String, Object>> resolveAttachments(List<Long> ids) {
+    private List<Map<String, Object>> resolveAttachments(List<Long> ids, AuthUser user) {
         if (ids == null || ids.isEmpty()) {
             return null;
         }
+        long tenantId = user == null || user.getTenantId() == null ? 0L : user.getTenantId();
         // 与 FileController.init() 同源：Paths.get(uploadDir).toAbsolutePath().normalize()
         Path root = Paths.get(uploadDir).toAbsolutePath().normalize();
         List<Map<String, Object>> out = new ArrayList<>(ids.size());
@@ -1012,6 +1029,20 @@ public class RunService {
                 SysFile rec = fileMapper.selectById(id);
                 if (rec == null || rec.getStoredName() == null) {
                     log.warn("resolve attachment: file not found id={}", id);
+                    entry.put("name", "");
+                    entry.put("text", "");
+                    entry.put("truncated", false);
+                    entry.put("error", "文件不存在");
+                    out.add(entry);
+                    continue;
+                }
+                // ★ H2（2026-11-28）：fileId 是自增整型，原来裸查之后直接读盘 ⇒ 遍历 id
+                //   就能读到别的租户上传的合同/名单正文，而且这些正文会被塞进 prompt、
+                //   可能被模型复述出来。跨租户一律当作「文件不存在」，不暴露存在性。
+                long fileTenant = rec.getTenantId() == null ? 0L : rec.getTenantId();
+                if (fileTenant != tenantId) {
+                    log.warn("resolve attachment: cross-tenant access blocked id={} fileTenant={} actorTenant={}",
+                            id, fileTenant, tenantId);
                     entry.put("name", "");
                     entry.put("text", "");
                     entry.put("truncated", false);
@@ -1493,6 +1524,7 @@ public class RunService {
                          StringBuilder assistant,
                          AtomicReference<String> lastId,
                          AtomicReference<Usage> usageRef,
+                         AtomicReference<StartedInfo> startedRef,
                          AtomicReference<List<Object>> citationsRef,
                          AtomicReference<List<Object>> toolCallsRef,
                          AtomicReference<String> failureRef,
@@ -1516,6 +1548,10 @@ public class RunService {
         } catch (IOException e) {
             log.debug("forward sse frame failed: {}", e.getMessage());
             return;
+        }
+        if ("run.started".equals(name)) {
+            // 真实模型身份来自 agent 首帧：平台默认通道也要按实际模型查单价。
+            startedRef.set(readStartedInfo(data));
         }
         if (EVENT_MESSAGE_DELTA.equals(name)) {
             String piece = readField(data, "text");
@@ -2091,6 +2127,7 @@ public class RunService {
      */
     private void completeRun(AgentRun run, SseEmitter emitter, AtomicReference<String> lastId,
                              StringBuilder assistant, AtomicReference<Usage> usageRef,
+                             AtomicReference<StartedInfo> startedRef,
                              AtomicReference<List<Object>> citationsRef,
                              AtomicReference<List<Object>> toolCallsRef,
                              AtomicReference<String> failureRef,
@@ -2102,10 +2139,12 @@ public class RunService {
             markWaitingInput(run);
             return;
         }
-        // Agent 侧已宣告失败（模型未配置/上游报错等）：按 FAILED 收口，不落正文不计费
+        // Agent 侧已宣告失败（模型未配置/上游报错等）：按 FAILED 收口，不落正文；
+        // 但 token 若已花掉（跑完才失败、上游只回半截）必须照记（H7）。
         String failure = failureRef.get();
         if (failure != null && !failure.isBlank()) {
             log.warn("run {} ended with agent failure: {}", run.getRunId(), failure);
+            billOnly(run, usageRef.get(), startedRef.get());
             markFailed(run, failure);
             return;
         }
@@ -2115,6 +2154,8 @@ public class RunService {
             String tip = contentGuard.outputBlockMessage(hit);
             log.warn("run {} output blocked by content guard (hit={})", run.getRunId(), hit);
             safeSend(emitter, EVENT_ERROR, lastId.get(), blockedJson(tip));
+            // 正文已经生成完才被拦下 ⇒ 上游 token 全额花掉，同样要记账（H7）
+            billOnly(run, usageRef.get(), startedRef.get());
             finishBlocked(run, tip);
             return;
         }
@@ -2122,7 +2163,7 @@ public class RunService {
         // 把这句话变成一个**可点的跳转**。放在落库之前发，是为了让卡片随本轮回答一起出现；
         // 帧只是建议、不改绑会话（用户点了才跳，见 ConversationController#handoff）。
         suggestWorkerIfOutOfScope(run, emitter, lastId, content, currentWorkerId);
-        finish(run, content, citationsRef.get(), toolCallsRef.get(), usageRef.get());
+        finish(run, content, citationsRef.get(), toolCallsRef.get(), usageRef.get(), startedRef.get());
     }
 
     /**
@@ -2179,7 +2220,7 @@ public class RunService {
     }
 
     private void finish(AgentRun run, String content, List<Object> citations, List<Object> toolCalls,
-                        Usage usage) {
+                        Usage usage, StartedInfo started) {
         LocalDateTime endedAt = LocalDateTime.now();
         if (content != null && !content.isBlank()) {
             // 幂等：同一 run 只落一条回答（并发双订阅时后到者跳过，避免重复消息与重复计数）
@@ -2225,16 +2266,48 @@ public class RunService {
         agentRunMapper.updateById(patch);
 
         // 词元计费：一次 run 只记一笔（run_id 唯一），失败不影响会话结果
-        //
+        billOnly(run, u, started);
+    }
+
+    /**
+     * 落一笔词元账（成功、失败两条收口路径共用）。
+     *
+     * <p><b>H7（2026-11-28）</b>：原来只有 SUCCEEDED 分支记账，注释还写着「失败不计费」。
+     * 但「失败」发生在**模型已经跑完**之后（内容审核命中、收尾异常、上游只回了半截），
+     * 上游 token 是真的花掉了 —— 不记账的结果是 {@code quota.used} 系统性偏低，
+     * 平台实亏、用户看到的「已用」也比真实用量少。这里改成失败也记，用同一套口径。</p>
+     *
+     * <p>「零用量」直接跳过：模型未配置 / 401 秒失败这类情况根本没花 token，
+     * 记一笔 0 会在账单里造出无数空行。</p>
+     */
+    private void billOnly(AgentRun run, Usage usage, StartedInfo started) {
+        Usage u = usage == null ? Usage.ZERO : usage;
+        if (u.prompt() <= 0 && u.completion() <= 0) {
+            return;
+        }
         // 归属取<b>run 启动时快照</b>的 charge_ctx（见 start）：
         //   · 被邀请同事用别人的账号 ⇒ bearer = 被邀请人、charge = 邀请者；
         //   · 公司账号 ⇒ charge = 0（公司池），并标注 company_charged = 1。
         // 取不到快照（历史 run / 未绑定账号）时按老口径记账：使用者即承担者、未标注。
         try {
             BillingService.ChargeContext charge = chargeContextOf(run);
+            // 平台默认通道没有 charge_ctx 快照：用 run.started 的真实模型补一份「归属未标注、
+            // 但模型身份明确」的上下文，否则单价只能走代码兜底，model_price 配置形同虚设。
+            if (started != null && (charge == null || charge.providerKey() == null
+                    || charge.providerKey().isBlank() || charge.modelName() == null)) {
+                charge = new BillingService.ChargeContext(
+                        charge == null ? null : charge.credentialId(),
+                        charge == null ? run.getUserId() : charge.bearerUserId(),
+                        charge == null ? run.getUserId() : charge.chargeUserId(),
+                        charge == null ? null : charge.ownerType(),
+                        charge != null && charge.providerKey() != null && !charge.providerKey().isBlank()
+                                ? charge.providerKey() : started.providerKey(),
+                        charge != null && charge.modelName() != null
+                                ? charge.modelName() : started.model());
+            }
             billingService.recordUsage(run.getRunId(), run.getTenantId(), run.getUserId(),
                     TokenLedger.BIZ_CHAT, conversationTitle(run.getConversationId()),
-                    u.prompt(), u.completion(), charge);
+                    u.prompt(), u.completion(), u.cacheHit(), u.cacheMiss(), charge);
         } catch (Exception e) {
             log.warn("record token usage failed for run {}: {}", run.getRunId(), e.getMessage());
         }
@@ -2563,6 +2636,41 @@ public class RunService {
     }
 
     /**
+     * 客户端断连兜底：把仍处于 RUNNING 的 run 收口成 CANCELLED。
+     *
+     * <p>为什么需要：H5 用 {@code fetch + ReadableStream} 读 SSE（不能带 Authorization 头，
+     * 所以用不了 EventSource），**不会自动重连**。用户刷新页面 / 关掉标签 / 切网时，
+     * 连接直接断开，agent 侧的流被 dispose，`completeRun` 永远不会执行 ——
+     * run 就永远停在 RUNNING，AI 回答也不落库，历史记录里只剩用户那一句提问。</p>
+     *
+     * <p><b>必须带 {@code status = RUNNING} 条件</b>：`emitter.complete()` 也会触发
+     * onCompletion，此时 completeRun 已写好 SUCCEEDED/WAITING_INPUT，
+     * 无条件更新会把正常的 run 误标成取消。</p>
+     */
+    private void markInterruptedIfRunning(AgentRun run) {
+        if (run == null || run.getId() == null) {
+            return;
+        }
+        try {
+            AgentRun patch = new AgentRun();
+            patch.setStatus(AgentRun.STATUS_CANCELLED);
+            patch.setError("CLIENT_DISCONNECTED: 客户端中途断开，本轮未生成回答");
+            patch.setEndedAt(LocalDateTime.now());
+            patch.setDurationMs(elapsedMillis(run.getStartedAt()));
+            int updated = agentRunMapper.update(patch,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<AgentRun>()
+                            .eq(AgentRun::getId, run.getId())
+                            .eq(AgentRun::getStatus, AgentRun.STATUS_RUNNING));
+            if (updated > 0) {
+                log.warn("run {} 客户端中途断开，已置 CANCELLED（避免永远停在 RUNNING）", run.getRunId());
+            }
+        } catch (Exception e) {
+            // 兜底失败绝不能影响连接清理
+            log.warn("run {} 中断兜底失败：{}", run == null ? null : run.getRunId(), e.getMessage());
+        }
+    }
+
+    /**
      * ask_user 暂停：把 run 置 WAITING_INPUT 挂起。
      * 有意不写 endedAt/durationMs——本轮尚未结束，resume 后仍是同一条 run（同一条 agent_run 记录）。
      * MyBatis-Plus updateById 默认 FieldStrategy.NOT_NULL，null 字段不参与 SET，
@@ -2666,10 +2774,14 @@ public class RunService {
         }
     }
 
-    /** 词元用量快照：SSE 帧中的 usage{prompt_tokens, completion_tokens}。 */
-    private record Usage(int prompt, int completion) {
+    /** 词元用量快照：SSE 帧中的 usage，含官方返回的缓存命中/未命中字段。 */
+    private record Usage(int prompt, int completion, int cacheHit, int cacheMiss) {
 
-        static final Usage ZERO = new Usage(0, 0);
+        static final Usage ZERO = new Usage(0, 0, 0, 0);
+    }
+
+    /** run.started 的真实模型身份：平台默认通道也要按实际模型查单价。 */
+    private record StartedInfo(String providerKey, String model) {
     }
 
     /** 从 SSE data 中读取用量，兼容 {usage:{}} 与 {data:{usage:{}}} 两种形态。 */
@@ -2684,10 +2796,26 @@ public class RunService {
                 return Usage.ZERO;
             }
             return new Usage(toInt(usage.get("prompt_tokens"), usage.get("input_tokens")),
-                    toInt(usage.get("completion_tokens"), usage.get("output_tokens")));
+                    toInt(usage.get("completion_tokens"), usage.get("output_tokens")),
+                    toInt(usage.get("prompt_cache_hit_tokens"), usage.get("cache_hit_tokens")),
+                    toInt(usage.get("prompt_cache_miss_tokens"), usage.get("cache_miss_tokens")));
         } catch (Exception e) {
             log.debug("unable to read usage from sse data: {}", data);
             return Usage.ZERO;
+        }
+    }
+
+    /** 解析 run.started 的 model / gateway_key，供记账按实际模型解析单价。 */
+    private StartedInfo readStartedInfo(String data) {
+        if (data == null || data.isBlank()) {
+            return null;
+        }
+        try {
+            Map<?, ?> map = objectMapper.readValue(data, Map.class);
+            return new StartedInfo(strOf(map.get("gateway_key")), strOf(map.get("model")));
+        } catch (Exception e) {
+            log.debug("unable to read run.started model: {}", data);
+            return null;
         }
     }
 

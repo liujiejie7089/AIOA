@@ -7,10 +7,11 @@ import java.util.List;
  * 密钥强度自检（C-1）：占位默认值 / 空 / 过短，一律视为不安全。
  *
  * <p><b>门控纪律</b>：本类是纯逻辑、不依赖 Spring，便于单元测试直接调用。是否「拒绝启动」
- * 由调用方按激活 profile 决定 —— <b>只有显式 {@code prod} 才 fail-closed 抛异常</b>；
- * {@code default/dev/local/test} 一律只返回违规项，由调用方打 WARN。理由：本地
- * {@code default}（本仓实际回退为 {@code dev}）profile + {@code .env} 未必注入环境变量，
- * 若在 default 上也 fail-closed，会把用户本地后端直接打挂，违背「任何改动都不能打断本地开发」。</p>
+ * 由调用方按激活 profile 决定 —— <b>默认拒绝，只有明确的开发 profile（{@code dev} /
+ * {@code local} / {@code test} / {@code default} / 无 profile）才只 WARN</b>。
+ * 理由：本地开发通常未注入 {@code .env}，若在 dev 上也 fail-closed 会把本地后端打挂；
+ * 但反过来「只在 prod 拒绝」等于任何漏配 profile 的部署都带着公开占位密钥上线
+ * （2026-11-28 按 H8 收紧）。</p>
  *
  * <p>判据：{@code null / blank / 等于已知占位串 / 长度 < 32（字符）} 任一即违规。</p>
  */
@@ -69,8 +70,33 @@ public final class SecretStrengthValidator {
     }
 
     /**
-     * 执行门控：违规非空且处于生产 profile 时抛 {@link IllegalStateException} 拒绝启动；
-     * 否则仅返回违规列表（调用方应打 WARN）。本方法本身不写日志。
+     * 激活 profile 是否代表「可以带弱密钥运行」的本地开发形态。
+     *
+     * <p>{@code dev / local / test / default} 视为开发；其余（含 {@code prod}、拼错的
+     * profile、以及 {@code staging} 这类自定义名）一律不放行。</p>
+     */
+    public static boolean isDevProfile(String[] activeProfiles) {
+        if (activeProfiles == null || activeProfiles.length == 0) {
+            // 无激活 profile：Spring 会用 "default"，而本仓 application.yml 把 default 回退成 dev
+            return true;
+        }
+        for (String p : activeProfiles) {
+            String n = p == null ? "" : p.trim().toLowerCase(java.util.Locale.ROOT);
+            if ("dev".equals(n) || "local".equals(n) || "test".equals(n) || "default".equals(n)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 执行门控：违规非空时**除本地开发 profile 外**一律抛 {@link IllegalStateException} 拒绝启动。
+     *
+     * <p><b>2026-11-28 收紧（H8）</b>：旧口径是「只有 {@code prod} 才拒绝启动」，于是
+     * 任何没设 {@code SPRING_PROFILES_ACTIVE} 或设成 {@code staging} / 拼错名字的部署，
+     * 都会带着源码里公开的占位密钥 {@code aios-dev-jwt-secret-please-change-in-production}
+     * 正常跑起来 —— 谁都能签名出一个 {@code ROLE_ADMIN} 的 token。
+     * 改成「默认拒绝、显式放行」：只有明确的开发 profile 才只 WARN。</p>
      *
      * @param violations 已计算出的违规列表（来自 {@link #validate} 或调用方手工追加）
      * @param activeProfiles 当前激活的 profile 数组
@@ -80,9 +106,10 @@ public final class SecretStrengthValidator {
         if (violations == null || violations.isEmpty()) {
             return List.of();
         }
-        if (isProdProfile(activeProfiles)) {
+        if (!isDevProfile(activeProfiles)) {
             throw new IllegalStateException(
-                    "生产环境拒绝以弱密钥/占位密钥启动，请通过环境变量覆盖以下项：\n"
+                    "当前 profile 下拒绝以弱密钥/占位密钥启动（只有 dev/local/test 允许），"
+                            + "请通过环境变量覆盖以下项：\n"
                             + String.join("\n", violations));
         }
         return violations;

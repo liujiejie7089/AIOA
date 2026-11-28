@@ -32,9 +32,11 @@ public class ModelCatalogController {
     public ApiResponse<Map<String, Object>> catalog() {
         AuthUserContext.require();
         List<Map<String, Object>> models = jdbc.query(
-                "SELECT provider_key, name, model_name, provider_type, is_default "
+                "SELECT provider_key, name, model_name, provider_type, is_default, "
+                        + "last_check_ok, last_check_at, last_check_latency_ms "
                         + "FROM model_config WHERE enabled = 1 "
-                        + "ORDER BY is_default DESC, sort ASC, id ASC",
+                        + "ORDER BY CASE WHEN last_check_ok = 1 THEN 0 ELSE 1 END, "
+                        + "is_default DESC, sort ASC, id ASC",
                 (rs, i) -> {
                     Map<String, Object> o = new LinkedHashMap<>();
                     o.put("key", rs.getString("provider_key"));
@@ -42,6 +44,19 @@ public class ModelCatalogController {
                     o.put("model", rs.getString("model_name"));
                     o.put("providerType", rs.getString("provider_type"));
                     o.put("isDefault", rs.getBoolean("is_default"));
+
+                    // V117：NULL = 从未校验，不能当成 false；用户端据此只给真通过的模型贴「已校验」。
+                    Object raw = rs.getObject("last_check_ok");
+                    Boolean lastCheckOk = raw == null ? null
+                            : (raw instanceof Boolean ? (Boolean) raw : ((Number) raw).intValue() == 1);
+                    o.put("lastCheckOk", lastCheckOk);
+                    o.put("verified", Boolean.TRUE.equals(lastCheckOk));
+                    o.put("checkLabel", lastCheckOk == null ? "未校验"
+                            : (lastCheckOk ? "已校验" : "校验未通过"));
+                    java.sql.Timestamp checkedAt = rs.getTimestamp("last_check_at");
+                    o.put("lastCheckAt", checkedAt == null ? null : checkedAt.toLocalDateTime().toString());
+                    long latency = rs.getLong("last_check_latency_ms");
+                    o.put("lastCheckLatencyMs", rs.wasNull() ? null : latency);
                     return o;
                 });
         String defaultKey = "";

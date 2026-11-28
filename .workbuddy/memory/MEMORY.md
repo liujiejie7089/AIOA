@@ -27,6 +27,13 @@
 | **错误上报/模型校验/回答排版** | `docs/87`·`errors.py`·`_verify_error_reporting.py`(22)·pitfalls 111–116 |
 | **spec-kit/全项目审查** | `specify-cli`+bug 扩展·`.codebuddy/commands/speckit.bug.*`·`.workbuddy/skills/speckit-bugfix`·报告 `.specify/bugs/full-audit-2026-11-17/`（18 项，fix+test 全 verified；C1 沙箱绕过实跑确认）·`2026-11-17` |
 | **非遗 MCP/按租户接入** | `docs/89–93` · V113–V115 · scfy 69 工具 · `connector_tenant_access` · `_verify_scfy_access_gate(28)` · `_verify_scfy_tenant_access(28)` · `2026-11-20/21` |
+| **回答前思路预览** | `user-client/index.html` · `docs/91 §10` · `_verify_think_before_answer.py`(10) · `2026-11-27` |
+| **词元单价/缓存计量** | `docs/71 §12` · V116 · `model_price` · `intent_filter.py` · `2026-11-27` |
+| **已校验模型置顶** | `docs/72 §8` · V117 · `last_check_ok` · `_verify_verified_model_first.py`(12) · `2026-11-27` |
+| **新增模型表单** | `docs/72 §9` · `applyPreset` 整组联动 |
+| **配置界面全预设化（管理端+H5）** | `docs/94` · `PlatformConfigView.vue` · `modelCreateHtml()` · `_verify_add_model_form(24)` · `_verify_h5_model_form_preset(7)` · `2026-11-27` |
+| **历史只有提问没有回答** | `docs/95` · `RunService.markInterruptedIfRunning` · `_verify_history_no_answer(4)` · `2026-11-27` |
+| **门控/菜单/思考三问题/正文 DSML** | `docs/96`–`100` · V119 RESTRICTED · 菜单 60/60 · `_verify_think_scroll_and_clar.py`(11) · `dsml_sieve.py` 函数式判据 · `_drop_dsml_blocks` · `_verify_dsml_body_clean.py`(9) · `_verify_dsml_body_screenshot.py`(5) · pytest 443 · `2026-11-28` |
 
 ## 最常踩（全文见 iron-rules）
 
@@ -42,4 +49,5 @@
 - **31 / 32**：起后端加 `-Dspring.flyway.validate-on-migrate=false`；e2e 期望值按真实 uid 动态算。
 - **33–41**：对话级开关同 `kb_on` · `.cbtn` 写全 `flex:0 0 auto` · `--hd` 渐隐在 scroll 监听器（容器 `#oaDockList`）· 遮罩让位只移 `.dock` 视口 · 中文提交信息禁用 `-m "中文"`（argv 编码坏）⇒ heredoc/`-F`。
 - **80–87**：软删复活只能裸 SQL（wrapper 也够不到）· MCP 适配器默认吞 isError · `sitecustomize` 不自动加载 · `503` 落 502 · `java -jar` 必带 `--aios.web.h5-dir` · hub 缺密钥 `/health` 503 · `nohup &` 被 SIGTERM 带走 · 守卫计扫描行。
+- **125 / 126**：`el-select` 内部 input 无 `readonly` 属性（判「自由输入」看来源+行为）· e2e 大片失败先看 `tenant_quota`（额度耗尽 ⇒ 403 ⇒ 级联）。
 - 散项：哨兵快照复位 · trust V104 · mock 掩盖真机差异 · H5 生效 `user-client/index.html` · 禁编禁外发。

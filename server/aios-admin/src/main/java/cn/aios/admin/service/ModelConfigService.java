@@ -70,9 +70,11 @@ public class ModelConfigService {
                本地化厂家（方舟/混元/星火/百川/零一/阶跃）与聚合网关（硅基/OpenRouter/Groq）
                都提供兼容端点，故一并列出。与 user-client 的 PROVIDER_CATALOG、
                agent 的 _REGISTRY_SPEC 三处同源，改一处要顺手改另两处。 */
-            new ModelPreset("moonshot", "月之暗面 Kimi", "https://api.moonshot.cn/v1", "kimi-k2-0905-preview",
+            // 2026-11-27：用户账号 /v1/models 实测只剩 kimi-k3 / kimi-k3.1-pro，
+            // 旧的 kimi-k2-0905-preview 与 moonshot-v1-* 候选已不可用，避免新建后第一次调用就 404。
+            new ModelPreset("moonshot", "月之暗面 Kimi", "https://api.moonshot.cn/v1", "kimi-k3",
                     "MOONSHOT_API_KEY", new BigDecimal("0.30"), 131072,
-                    List.of("kimi-k2-0905-preview", "moonshot-v1-128k", "moonshot-v1-32k", "moonshot-v1-8k")),
+                    List.of("kimi-k3", "kimi-k3.1-pro")),
             new ModelPreset("zhipu", "智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4.6",
                     "ZHIPU_API_KEY", new BigDecimal("0.30"), 131072,
                     List.of("glm-4.6", "glm-4-plus", "glm-4-air", "glm-4-flash")),
@@ -158,7 +160,10 @@ public class ModelConfigService {
     // ---------- 读取 ----------
 
     public List<ModelConfig> list() {
+        // V117：校验通过的排前面（null 在 DESC 下排最后），其余仍按默认/手排顺序。
+        // 管理端与用户端同一口径，避免「管理端看着已验，用户端还埋在下面」。
         return mapper.selectList(new LambdaQueryWrapper<ModelConfig>()
+                .orderByDesc(ModelConfig::getLastCheckOk)
                 .orderByDesc(ModelConfig::getIsDefault)
                 .orderByAsc(ModelConfig::getSort));
     }
@@ -171,6 +176,12 @@ public class ModelConfigService {
 
     public List<ModelPreset> presets() {
         return PRESETS;
+    }
+
+    /** 新增前判重：create 与 update 共用 upsert，若不拦住会把别人的模型静默覆盖。 */
+    public boolean exists(String providerKey) {
+        return mapper.selectCount(new LambdaQueryWrapper<ModelConfig>()
+                .eq(ModelConfig::getProviderKey, providerKey)) > 0;
     }
 
     public String defaultKey() {
@@ -272,6 +283,13 @@ public class ModelConfigService {
         }
         // 未填的参数补默认值：库里不留 NULL，两端读到的结构才一致
         applyParamDefaults(cfg, existing);
+        // 校验结果是服务端的实测事实，不能让管理端回传的旧对象覆盖（也不该因改参数而丢失）。
+        if (existing != null) {
+            cfg.setLastCheckOk(existing.getLastCheckOk());
+            cfg.setLastCheckAt(existing.getLastCheckAt());
+            cfg.setLastCheckLatencyMs(existing.getLastCheckLatencyMs());
+            cfg.setLastCheckMessage(existing.getLastCheckMessage());
+        }
 
         // 写库前先快照：这是「一键回滚到上一版」的数据来源，也是审计痕迹
         snapshot("SAVE", operatorId);
@@ -415,36 +433,69 @@ public class ModelConfigService {
      */
     public CheckResult check(String providerKey) {
         ModelConfig cfg = require(providerKey);
+        CheckResult result;
         if (isInternal(cfg)) {
-            return new CheckResult(providerKey, true, "回声模型为本地兜底实现，无需联网校验", 0L);
-        }
-        push();
-        long start = System.currentTimeMillis();
-        try {
-            String body = "{\"key\":" + quote(providerKey) + "}";
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(agentBaseUrl + "/internal/v1/models/check"))
-                    .header("Authorization", serviceAuthHeader())
-                    .header("Content-Type", "application/json")
-                    .timeout(CHECK_TIMEOUT)
-                    .POST(HttpRequest.BodyPublishers.ofString(body))
-                    .build();
-            HttpResponse<String> resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            long cost = System.currentTimeMillis() - start;
-            if (resp.statusCode() != 200) {
-                return new CheckResult(providerKey, false,
-                        "连通性校验失败：agent 返回 HTTP " + resp.statusCode(), cost);
+            result = new CheckResult(providerKey, true, "回声模型为本地兜底实现，无需联网校验", 0L);
+        } else {
+            push();
+            long start = System.currentTimeMillis();
+            try {
+                String body = "{\"key\":" + quote(providerKey) + "}";
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(agentBaseUrl + "/internal/v1/models/check"))
+                        .header("Authorization", serviceAuthHeader())
+                        .header("Content-Type", "application/json")
+                        .timeout(CHECK_TIMEOUT)
+                        .POST(HttpRequest.BodyPublishers.ofString(body))
+                        .build();
+                HttpResponse<String> resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                long cost = System.currentTimeMillis() - start;
+                if (resp.statusCode() != 200) {
+                    result = new CheckResult(providerKey, false,
+                            "连通性校验失败：agent 返回 HTTP " + resp.statusCode(), cost);
+                } else {
+                    JsonNode data = objectMapper.readTree(resp.body());
+                    boolean ok = data.path("ok").asBoolean(false);
+                    long latency = data.path("latency_ms").asLong(cost);
+                    String message = data.path("message").asText("");
+                    result = new CheckResult(providerKey, ok, message, latency);
+                }
+            } catch (Exception e) {
+                result = new CheckResult(providerKey, false,
+                        "连通性校验未执行：agent 不可达（" + agentBaseUrl + "）——" + nullToEmpty(e.getMessage()),
+                        System.currentTimeMillis() - start);
             }
-            JsonNode data = objectMapper.readTree(resp.body());
-            boolean ok = data.path("ok").asBoolean(false);
-            long latency = data.path("latency_ms").asLong(cost);
-            String message = data.path("message").asText("");
-            return new CheckResult(providerKey, ok, message, latency);
-        } catch (Exception e) {
-            return new CheckResult(providerKey, false,
-                    "连通性校验未执行：agent 不可达（" + agentBaseUrl + "）——" + nullToEmpty(e.getMessage()),
-                    System.currentTimeMillis() - start);
         }
+        persistCheck(cfg, result);
+        return result;
+    }
+
+    /**
+     * V117：把校验结果落到 model_config，作为用户端「已校验模型置顶」的唯一依据。
+     * 只更新校验列，不动密钥/参数/启停状态；快照不记校验（高频操作，避免污染配置历史）。
+     */
+    private void persistCheck(ModelConfig cfg, CheckResult result) {
+        LocalDateTime now = LocalDateTime.now();
+        ModelConfig patch = new ModelConfig();
+        patch.setId(cfg.getId());
+        patch.setLastCheckOk(result.ok());
+        patch.setLastCheckAt(now);
+        patch.setLastCheckLatencyMs(result.latencyMs());
+        patch.setLastCheckMessage(clip(result.message(), 512));
+        patch.setUpdatedAt(now);
+        mapper.updateById(patch);
+
+        cfg.setLastCheckOk(result.ok());
+        cfg.setLastCheckAt(now);
+        cfg.setLastCheckLatencyMs(result.latencyMs());
+        cfg.setLastCheckMessage(patch.getLastCheckMessage());
+    }
+
+    private static String clip(String s, int max) {
+        if (s == null) {
+            return null;
+        }
+        return s.length() <= max ? s : s.substring(0, max);
     }
 
     private static boolean isInternal(ModelConfig cfg) {
@@ -476,6 +527,27 @@ public class ModelConfigService {
      * agent 还在用旧配置（docs/72 §4 一致性）。现在保存在库 + 推送两条腿分开记账，
      * 未同步成功的记录在列表里显示 PENDING，可再次保存或调 /sync 补推。
      */
+    /**
+     * 按需补推（agent 重启自愈）。
+     *
+     * <p>2026-11-28 现场：agent 重启后内存注册表退回内置 echo + .env，管理端库里
+     * 「已校验」的 deepseek-reasoner 仍在，但请求里点名它会被判成 unknown model_ref
+     * 回落默认模型 ⇒ 思考模式永远等不到 think.delta。原来只能靠人去管理端点「补推」，
+     * 用户不会知道要这么做。这里由定时任务兜底：发现 agent 缺了任何一个「库里有 Key」
+     * 的已启用模型就补推一次；配置一致时不推，避免每分钟刷 INFO 日志。</p>
+     */
+    public boolean ensureAgentSynced() {
+        Set<String> agentKeys = agentConfiguredKeys();
+        boolean missing = list().stream().anyMatch(c -> Boolean.TRUE.equals(c.getEnabled())
+                && c.getApiKey() != null && !c.getApiKey().isBlank()
+                && !agentKeys.contains(c.getProviderKey()));
+        if (!missing) {
+            return false;  // 没变化，不打扰
+        }
+        log.warn("agent 模型注册表与库不一致（agent keys={}），自动补推", agentKeys);
+        return push();
+    }
+
     public boolean push() {
         try {
             List<ModelConfig> all = list();

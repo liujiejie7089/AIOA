@@ -39,7 +39,11 @@ public record ModelConfigView(
         Boolean streamEnabled,
         LocalDateTime createdAt,
         LocalDateTime updatedAt,
-        String syncState
+        String syncState,
+        Boolean lastCheckOk,
+        LocalDateTime lastCheckAt,
+        Long lastCheckLatencyMs,
+        String lastCheckMessage
 ) {
 
     public static final String SOURCE_DB = "DB";
@@ -87,6 +91,10 @@ public record ModelConfigView(
                 cfg.getStreamEnabled(),
                 cfg.getCreatedAt(),
                 cfg.getUpdatedAt(),
-                syncState);
+                syncState,
+                cfg.getLastCheckOk(),
+                cfg.getLastCheckAt(),
+                cfg.getLastCheckLatencyMs(),
+                cfg.getLastCheckMessage());
     }
 }

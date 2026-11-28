@@ -19,6 +19,7 @@ import cn.aios.common.exception.BizException;
 import cn.aios.security.AuthUser;
 import cn.aios.security.AuthUserContext;
 import cn.aios.security.JwtTokenProvider;
+import cn.aios.security.PermissionCatalog;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import io.jsonwebtoken.Claims;
 import org.slf4j.Logger;
@@ -88,7 +89,10 @@ public class AuthService {
      * 一并下发主体归属，前端不再另行反查。</p>
      */
     public record UserBrief(long id, String username, String nickname, List<String> roles,
-                            long tenantId, String tenantName, Long institutionId, String institutionName) {
+                            long tenantId, String tenantName, Long institutionId, String institutionName,
+                            /* 三级层级（VIEWER / STAFF / ADMIN）：前端按它做入口显隐，
+                               后端按 PermissionCatalog.isViewer 做拦截 —— 同一口径。 */
+                            String accessLevel) {
     }
 
     /**
@@ -132,7 +136,8 @@ public class AuthService {
                 new UserBrief(user.getId(), user.getUsername(), user.getNickname(), roles,
                         user.getTenantId() == null ? 0L : user.getTenantId(),
                         tenantNameOf(user.getTenantId()),
-                        institutionIdOf(user.getId()), institutionNameOf(user.getId())));
+                        institutionIdOf(user.getId()), institutionNameOf(user.getId()),
+                        PermissionCatalog.accessLevel(auth).name()));
     }
 
     /**
@@ -285,7 +290,9 @@ public class AuthService {
 
     public record MeData(long id, String username, String nickname, List<String> roles,
                          List<String> permissions, long tenantId, String tenantName,
-                         Long institutionId, String institutionName) {
+                         Long institutionId, String institutionName,
+                         /* 三级层级，见 PermissionCatalog#accessLevel。 */
+                         String accessLevel) {
     }
 
     public MeData me() {
@@ -298,7 +305,7 @@ public class AuthService {
         long tenantId = auth.getTenantId() == null ? 0L : auth.getTenantId();
         return new MeData(auth.getUserId(), auth.getUsername(), auth.getNickname(), roles, permissions,
                 tenantId, tenantNameOf(tenantId), institutionIdOf(auth.getUserId()),
-                institutionNameOf(auth.getUserId()));
+                institutionNameOf(auth.getUserId()), PermissionCatalog.accessLevel(auth).name());
     }
 
     private String tenantNameOf(Long tenantId) {

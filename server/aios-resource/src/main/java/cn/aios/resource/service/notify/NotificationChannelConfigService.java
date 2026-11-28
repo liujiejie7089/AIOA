@@ -190,6 +190,12 @@ public class NotificationChannelConfigService {
                 throw BizException.badRequest(
                         "通道 " + code + " 配置项 url 必须以 http:// 或 https:// 开头，当前值：" + url);
             }
+            // H4（2026-11-28）：前缀合法 ≠ 可以访问。通知通道是「服务端代发请求」，
+            // 填内网地址就是一个可读响应的 SSRF（内网探测 + 云元数据）。这里解析 DNS 后判私网。
+            String reason = cn.aios.common.security.PublicUrlGuard.check(url);
+            if (reason != null) {
+                throw BizException.badRequest("通道 " + code + " 配置项 url " + reason);
+            }
         }
         Object tplObj = config.get("titleTemplate");
         if (tplObj != null) {

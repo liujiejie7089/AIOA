@@ -367,6 +367,15 @@ public interface OrgStatMapper {
     List<Map<String, Object>> selectTasksOfOrder(@Param("orderId") Long orderId);
 
     /**
+     * 单据归属（租户 + 发起人）—— 用于 {@code /workflow/orders/{id}/timeline} 的越权校验（H3）。
+     *
+     * <p>原来时间线端点只判「你是不是审批人角色」，不判这单是不是你租户的 ⇒ 顺序遍历
+     * {@code orderId} 就能读别的租户的审批意见（请假事由、报销明细）。</p>
+     */
+    @Select("SELECT o.tenant_id AS tenantId, o.user_id AS userId FROM approval_order o WHERE o.id = #{orderId}")
+    Map<String, Object> selectOrderOwner(@Param("orderId") Long orderId);
+
+    /**
      * 单据审批评级数（不含知会节点）——「共 N 级」。
      *
      * <p>按 <b>distinct seq</b> 计而非任务条数：五期的会签 / 抢占会把一个节点展开成同 seq 的

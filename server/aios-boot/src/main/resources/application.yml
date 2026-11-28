@@ -125,6 +125,14 @@ aios:
       login-enabled: false
       # username: ${AIOS_SCFY_USERNAME:}
       # password: ${AIOS_SCFY_PASSWORD:}
+  # ─── 支付（C4，2026-11-28）────────────────────────────────────────────────
+  # 模拟支付回调 POST /api/v1/payments/notify/mock/{orderNo} 的显式开关。
+  # 默认 false：Mock 通道的 verifyNotify 恒 true，开着等于「登录即可免费充值词元」。
+  # 开发 profile（dev/local/test；本仓 spring.profiles.active 回退 dev）不受此项影响、
+  # 始终可用，所以本地「去支付」演示链路照旧。非开发 profile 打开它会启动失败（见
+  # StartupCheckRunner#checkPaymentMock）。
+  payment:
+    mock-enabled: ${AIOS_PAYMENT_MOCK_ENABLED:false}
   kb:
     # ─── 知识库存储与嵌入（docs/32「向量库重建为 Milvus」）───────────────────────
     # 存储实现：mysql（默认，切片 + 向量 BLOB + 应用层余弦）/ milvus（向量库 + 原生混合检索）。
@@ -256,6 +264,11 @@ aios:
   connector:
     # 连接器用户凭据加密密钥（AES-256-GCM，与 GiteeCrypto 同口径）。生产必须通过环境变量覆盖
     secret-key: ${AIOS_CONNECTOR_SECRET_KEY:aios-dev-connector-secret-key-please-change}
+    # ─── 专项能力白名单逃生开关（RESTRICTED，2026-11-28）─────────────────────
+    # 非遗等 RESTRICTED 连接器必须在 connector_allowed_tenant 命中才可用。
+    # 此开关仅 dev/local/test 生效（本地无 tenant 5 时验证租户层逻辑用）；
+    # 非 dev profile 打开会被 StartupCheckRunner 拒绝启动（fail-closed）。
+    allow-all-tenants: ${AIOS_CONNECTOR_ALLOW_ALL_TENANTS:false}
     # ★ 2026-10-30 移除：public-base（OAuth 回调基址）与 wechat-work（企业微信自建应用平台级
     #   凭据 corp-id / agent-id / corp-secret）。它们唯一的使用者是 wechat_work 连接器，
     #   该连接器已下线并物码删除（docs/64 §9.7）。若在生产环境仍设了

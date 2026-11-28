@@ -505,6 +505,28 @@
   .typing{display:inline-flex;gap:3px;align-items:center}
   .typing i{width:4px;height:4px;border-radius:50%;background:var(--text-3);animation:blink 1.2s infinite}
   .typing i:nth-child(2){animation-delay:.2s}.typing i:nth-child(3){animation-delay:.4s}
+  /* 回答前的「分析思路」：两形态共用。正文一到整块摘掉，不留半成品。 */
+  .think{font-size:12px;line-height:1.7;color:var(--text-2);white-space:normal}
+  .think-h{display:flex;align-items:center;gap:6px;font-weight:600;color:var(--text);margin-bottom:4px}
+  .think-dots{display:inline-flex;gap:3px;align-items:center;margin-left:2px}
+  .think-dots i{width:4px;height:4px;border-radius:50%;background:var(--text-3);animation:blink 1.2s infinite}
+  .think-dots i:nth-child(2){animation-delay:.2s}.think-dots i:nth-child(3){animation-delay:.4s}
+  .think-row{padding-left:12px;position:relative}
+  .think-row:before{content:'';position:absolute;left:3px;top:.72em;width:4px;height:4px;border-radius:50%;background:var(--brand)}
+  .think-m{margin-top:5px;padding-top:5px;border-top:1px dashed var(--border);font-size:11px;color:var(--text-3)}
+  /* 生成失败时保留思路：用户要看到「AI 已经分析到哪一步」，不能只剩一行红字。 */
+  .think.failed .think-h{color:var(--red)}
+  .think.failed .think-dots{display:none}
+  .think-err{margin-top:5px;padding:6px 8px;border-radius:var(--r);background:rgba(239,68,68,.08);color:var(--red);font-size:11.5px;white-space:normal}
+  /* 思考模式的「思考过程」块：details/summary 自带折叠，正文限高避免把回答挤出屏幕 */
+  .think.think-live{margin-bottom:8px}
+  .think.think-live>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;font-weight:600;color:var(--text);font-size:12px}
+  .think.think-live>summary::-webkit-details-marker{display:none}
+  .think.think-live>summary::after{content:'收起';font-weight:400;color:var(--text-3);font-size:11px;margin-left:auto}
+  .think.think-live:not([open])>summary::after{content:'展开'}
+  .think-live .think-body{margin-top:5px;padding-left:10px;border-left:2px solid var(--border);
+    white-space:pre-wrap;font-size:12px;line-height:1.7;color:var(--text-2);max-height:200px;overflow:auto}
+  .think-live.done .think-body{color:var(--text-3)}
 
   /* HITL 澄清单选卡（经典 + OA 两形态共用，故放经典样式区；只用 :root 令牌，不写死色值） */
   .clar-card{
@@ -2488,6 +2510,7 @@ body.kb-on .tabbar{display:none !important}
 .oa .mod-row .mr-main{flex:1; min-width:0; display:flex; flex-direction:column; gap:2px}
 .oa .mod-row .mr-name{font-size:13.5px; font-weight:600; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .oa .mod-row .mr-sub{font-size:11.5px; color:var(--text-3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.oa .mod-row .mr-badge{display:inline-block; margin-left:6px; padding:1px 5px; border-radius:999px; font-size:10px; line-height:1.5; font-weight:600; color:var(--brand); background:var(--brand-soft); vertical-align:1px}
 .oa .mod-row .mr-check{color:var(--brand); flex-shrink:0}
 .oa .mod-acts{display:flex; gap:8px; padding-top:10px; flex-shrink:0}
 .oa .mod-act{flex:1; min-height:40px; border-radius:var(--r-full); border:1px solid var(--border); background:var(--surface);
@@ -2610,6 +2633,138 @@ body.kb-on .tabbar{display:none !important}
   background:var(--surface); color:var(--text-2); font:inherit; font-size:11.5px; font-weight:600; cursor:pointer}
 .oa .mod-account-acts .mini.danger{color:var(--red); border-color:var(--red)}
 
+/* ============================================================================
+   非遗主题层（2026-11-27，需求「用户端小助手 UI 优化，体现非遗特色」）
+   ----------------------------------------------------------------------------
+   为什么单独成一层、且只做「叠加」：本文件同时承载通用企业工作台与四川非遗
+   平台两种用法，改基样式等于把通用形态一起染掉。这里只加装饰层与文案，
+   不改布局与交互；想回退只需删掉本段 + 首页那几处 .feiyi-* 节点。
+   配色取自非遗器物：朱砂（#B23A2E）、靛蓝（#1F4E79）、织金（#C9A227）、
+   宣纸（#FBF6EC）。全部低饱和，正文对比度不变。
+============================================================================ */
+/* ★ 2026-11-28 租户门控：非遗主题只在「四川非遗」租户（tenantId=5）出现。
+   做法是在 body 上挂 .feiyi-tenant，所有非遗选择器都带这个前缀；
+   通用租户看到的仍是原来的 .assist 基础样式 + 通用标题。 */
+.feiyi-tenant .oa{
+  --feiyi-red:#B23A2E; --feiyi-blue:#1F4E79; --feiyi-gold:#C9A227; --feiyi-paper:#FBF6EC;
+}
+/* 非遗专属 DOM（眉标 / 快捷问）默认不存在，命中租户才显示。
+   用 CSS 控制而不是 JS 插删节点：节点本身被 bind() 绑定一次，后面切账号不用重绑。 */
+.oa .feiyi-eyebrow, .oa .feiyi-chips{display:none}
+.feiyi-tenant .oa .feiyi-eyebrow{display:inline-flex}
+.feiyi-tenant .oa .feiyi-chips{display:flex}
+/* ① 背景：回纹（云雷纹）暗纹。用 repeating-linear-gradient 画，不引入图片资源，
+   避免 base64 拖大单文件；对比度 3% 以内，只做「摸得到」的质感。 */
+.feiyi-tenant .oa .assist{
+  position:relative; overflow:hidden; border-radius:var(--r-lg);
+  background:
+    linear-gradient(180deg, rgba(251,246,236,.92), rgba(251,246,236,0)),
+    repeating-linear-gradient(90deg, rgba(178,58,46,.05) 0 1px, transparent 1px 12px),
+    repeating-linear-gradient(0deg, rgba(31,78,121,.045) 0 1px, transparent 1px 12px);
+}
+/* 右下角的朱砂印：一枚方印（印文「非」），非遗文书的视觉锚点。
+   ★ 这里刻意用**字符**而不是两条对角渐变拼图形：上一版用 linear-gradient 拼出来的
+     斜十字在真实渲染里就是一枚「打叉的空框」，看起来像加载失败的图片
+     （2026-11-27 手机/PC 截图都复现）。字符印章成本更低、也认得出来。 */
+.feiyi-tenant .oa .assist::after{
+  content:'非'; position:absolute; right:14px; bottom:12px; width:32px; height:32px;
+  display:grid; place-items:center;
+  border-radius:4px; border:1.5px solid rgba(178,58,46,.42);
+  background:rgba(178,58,46,.05);
+  color:rgba(178,58,46,.66); font-size:17px; font-weight:700; line-height:1;
+  font-family:"Songti SC","STSong",serif;
+  pointer-events:none;
+}
+/* ② 标题：眉标（织金细线 + 朱砂字）体现「非遗名录」的文书感 */
+.feiyi-tenant .oa .feiyi-eyebrow{
+  display:inline-flex; align-items:center; gap:6px;
+  font-size:11px; font-weight:700; letter-spacing:.14em; color:var(--feiyi-red);
+  margin-bottom:6px;
+}
+.feiyi-tenant .oa .feiyi-eyebrow::before{content:''; width:16px; height:2px; background:var(--feiyi-gold); border-radius:2px}
+.feiyi-tenant .oa .feiyi-eyebrow::after{content:''; width:16px; height:2px; background:var(--feiyi-gold); border-radius:2px}
+/* ③ 图标：脸谱/蜀绣/竹编/年画四枚线性图标，与既有 .ic 同尺寸，可直接 <use> */
+.feiyi-tenant .oa .feiyi-ic{width:15px; height:15px; flex:0 0 auto}
+/* ④ 快捷问（把「非遗特色」做成**能用**的入口，而不是只换个皮肤）：四类高频问法 */
+.feiyi-tenant .oa .feiyi-chips{display:flex; gap:7px; overflow-x:auto; padding:2px 2px 4px; margin:8px 0 2px;
+  scrollbar-width:none}
+.feiyi-tenant .oa .feiyi-chips::-webkit-scrollbar{display:none}
+.feiyi-tenant .oa .feiyi-chip{
+  flex:0 0 auto; display:inline-flex; align-items:center; gap:5px;
+  height:30px; padding:0 11px; border-radius:var(--r-full);
+  border:1px solid rgba(178,58,46,.22); background:#fff;
+  color:var(--text); font:inherit; font-size:12px; font-weight:600; cursor:pointer;
+  transition:background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.feiyi-tenant .oa .feiyi-chip:hover{border-color:rgba(178,58,46,.5); background:rgba(251,246,236,.9)}
+.feiyi-tenant .oa .feiyi-chip .ic{width:14px; height:14px; color:var(--feiyi-red)}
+
+/* 窄屏（≤420px，覆盖主流手机宽度）：输入栏里两个 chip（思考 / 知识库）会把
+   textarea 挤成一条缝 —— 实测 390px 下「发消息…」被压成一字一行。
+   这里只留图标，状态靠 `.off` 的配色与 title 提示区分；输入框留一个可读的最小宽度。
+   为什么不用 media query 藏整块：chip 是对话级开关，藏了整个功能就没了。 */
+@media (max-width:420px){
+  .oa .kb-chip span{display:none}
+  .oa .kb-chip{padding-inline:7px}
+}
+.oa #oaInput{min-width:64px}
+
+/* ============================================================================
+   PC 端适配（2026-11-27，需求「用户端只有移动端适配，需适配 PC 端」）
+   ----------------------------------------------------------------------------
+   原状：≥720px 时把整台「手机」收成 560px 居中一列 —— 在 1440 宽的桌面上两侧
+   各留 440px 空白，看起来像没做完。
+   这里按「宽屏就是另一种形态」处理，而不是把小屏放大：
+     · 外壳不再画手机壳（无圆角/无阴影/无描边），铺满视口；
+     · OA 形态把底部 Tab 竖起来变成左侧导航（图标在上、文字在下，宽 96px），
+       主内容区占其余宽度 —— 这是桌面工作台的通行结构，不改任何 DOM；
+     · 内容列收在 920px 内居中，避免气泡与卡片横贯整屏导致一行上百字；
+     · 经典形态没有侧栏（底栏是它的骨架），只放宽到 760px 并保留居中列。
+   为什么用 1024 而不是 720：720~1023 多是平板/分屏窗口，竖导航会把内容挤得太窄。
+============================================================================ */
+@media (min-width: 1024px){
+  /* ① 外壳去壳，铺满视口 */
+  .phone.oa-mode{ max-width:none; width:100%; border-radius:0; box-shadow:none; border:0; }
+  /* ② OA：左导航 + 主内容两列（grid 重排，DOM 不变）
+     ★ 选择器必须写成 `.phone.oa-mode .oa`：基样式里 `.phone.oa-mode .oa{display:flex}`
+       的特异性 (0,3,0) 高于 `.oa`(0,1,0)，只写 .oa 会被它压住 —— 实测第一次就是这样，
+       手机壳去掉了、两列却没生效（页面看着「宽了但底栏还在下面」）。 */
+  .phone.oa-mode .oa{
+    display:grid; grid-template-columns:96px minmax(0,1fr);
+    grid-template-rows:var(--ab-h) minmax(0,1fr);
+  }
+  .oa .appbar{ grid-column:1 / 3; grid-row:1; }
+  .oa .screen{ grid-column:2; grid-row:2; min-width:0; }
+  .oa .tabbar{
+    grid-column:1; grid-row:2; height:auto; padding:8px 0 12px;
+    border-top:0; border-right:1px solid var(--border);
+    flex-direction:column; justify-content:flex-start; gap:2px;
+    box-shadow:none; background:var(--surface-2);
+  }
+  .oa .tab{ flex:0 0 auto; width:100%; height:66px; gap:4px; font-size:11px; border-radius:10px; }
+  .oa .tab.on{ background:var(--surface); }
+  /* 中间那颗悬浮「＋」在竖栏里不再上浮 —— 留着会盖住上一个 Tab */
+  .oa .tab.fab .icw{ width:42px; height:42px; margin-top:0; border-width:0; box-shadow:none; }
+  .oa .tab .cnt{ top:8px; margin-left:8px; }
+
+  /* ③ 内容列：居中 + 限宽（读起来是「一页」，不是「一条」） */
+  .oa .view{ padding-inline:max(16px, calc((100% - 920px) / 2)); }
+  .oa .dock-list, .oa .composer, .oa .assist{ max-width:920px; margin-inline:auto; width:100%; }
+  /* 首页舞台也要限宽：不限的话四个 KPI 浮卡会被钉到 1440px 视口的两端，
+     中间留一大片空白，看起来像「内容没加载出来」。 */
+  .oa #v-home .stage{ min-height:240px; max-width:920px; margin-inline:auto; width:100%; }
+  /* 快捷问在宽屏居中（手机上仍靠左横向滚动，居中会把第一颗推出可点区域） */
+  .feiyi-tenant .oa .feiyi-chips{ justify-content:center; }
+
+  /* ④ 经典形态：只放宽居中列（它的骨架就是底部 Tab，不改成侧栏） */
+  .phone:not(.oa-mode){ max-width:760px; }
+}
+/* 更宽的桌面（≥1440）：内容列再放宽一点，避免长表格被迫折行 */
+@media (min-width: 1440px){
+  .oa .view{ padding-inline:max(24px, calc((100% - 1040px) / 2)); }
+  .oa .dock-list, .oa .composer, .oa .assist{ max-width:1040px; }
+}
+
 </style>
 
 </head>
@@ -2663,6 +2818,23 @@ body.kb-on .tabbar{display:none !important}
     <symbol id="i-logout" viewBox="0 0 24 24"><path d="M14 4H6.5A1.5 1.5 0 0 0 5 5.5v13A1.5 1.5 0 0 0 6.5 20H14"/><path d="M11 12h9M17 9l3 3-3 3"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6.5h16M4 12h16M4 17.5h10"/></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5"/></symbol>
+    <!-- 非遗主题图标（需求「体现非遗特色」）：脸谱 / 绣针 / 竹编 / 卷轴。
+         全部线条式，+ stroke=currentColor 与既有 .ic 同规格，可直接 <use>。 -->
+    <symbol id="i-feiyi-mask" viewBox="0 0 24 24">
+      <path d="M12 3c4.2 0 7 2.1 7 5.6 0 4.3-2.9 8-5.1 10.4a2.6 2.6 0 0 1-3.8 0C7.9 16.6 5 12.9 5 8.6 5 5.1 7.8 3 12 3Z"/>
+      <path d="M9 9.5h1.8M13.2 9.5H15M9.6 14c1.5 1 3.3 1 4.8 0"/>
+    </symbol>
+    <symbol id="i-feiyi-needle" viewBox="0 0 24 24">
+      <path d="M20 4 9.5 14.5"/><path d="m7.2 16.8 2.3-2.3 1.6 1.6-2.3 2.3a1.6 1.6 0 0 1-2.3 0 1.6 1.6 0 0 1 0-2.3Z"/>
+      <path d="M4 20c1.6-.6 2.4-1.4 3-2.6"/>
+    </symbol>
+    <symbol id="i-feiyi-bamboo" viewBox="0 0 24 24">
+      <path d="M8 3v18M16 3v18M4 8h16M4 15h16"/><path d="M8 3c0 3 8 3 8 6"/>
+    </symbol>
+    <symbol id="i-feiyi-scroll" viewBox="0 0 24 24">
+      <path d="M6 4h11a2 2 0 0 1 2 2v12a2 2 0 0 0 2 2H8a2 2 0 0 1-2-2V4Z"/>
+      <path d="M6 4a2 2 0 0 0-2 2v0a2 2 0 0 0 2 2h2M10 9h6M10 12.5h6M10 16h4"/>
+    </symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
     <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="10" rx="3"/><path d="M6 11.5a6 6 0 0 0 12 0M12 17.5V21"/></symbol>
@@ -2822,6 +2994,10 @@ body.kb-on .tabbar{display:none !important}
               <span class="scope-badge" id="scopeBadge" style="display:none"></span>
             </div>
           </div>
+          <span class="kb-chip off" id="thinkChip" onclick="toggleThinkMode()"
+                title="思考模式：保留回答思路；模型支持思维链时实时展示">
+            <svg class="ic"><use href="#i-bulb"/></svg><span id="thinkChipText">思考 关</span>
+          </span>
           <span class="kb-chip" id="kbChip" onclick="toggleKB()">
             <svg class="ic"><use href="#i-db"/></svg><span id="kbChipText">知识库 开</span>
           </span>
@@ -2972,6 +3148,8 @@ body.kb-on .tabbar{display:none !important}
       <div class="sec-title reveal">用量账单</div>
       <div class="card reveal" id="billList"></div>
       <button class="btn ghost small" onclick="exportBill()">导出明细</button>
+      <!-- 计费口径（词元 → 元）：与 OA 形态同源，避免两处说法分叉 -->
+      <div class="reveal" id="billBasis"></div>
     </div>
 
     <!-- ========== 词元包 ========== -->
@@ -3156,7 +3334,7 @@ body.kb-on .tabbar{display:none !important}
 <div class="oa" id="oaRoot">
   <header class="appbar">
     <button class="ab-btn" id="oaLeft" aria-label="打开目录"></button>
-    <div class="ab-title" id="oaTitle">工作助手</div>
+    <div class="ab-title" id="oaTitle">智能小助手</div>
     <button type="button" class="ab-model" id="oaModelChip" aria-label="选择模型账号" title="选择模型账号">
       <svg class="ic" style="width:14px;height:14px"><use href="#i-db"/></svg>
       <span class="mm-txt" id="oaModelChipText">自动模型</span>
@@ -3169,8 +3347,11 @@ body.kb-on .tabbar{display:none !important}
     <!-- ① 首页 = 工作助手：数字人为锚点，对话就在本页完成，不跳转 -->
     <section class="view on" id="v-home">
       <div class="assist">
-        <h1>工作助手</h1>
-        <p class="sub">智能整理日程、审批、任务与文档</p>
+        <!-- 非遗主题（2026-11-27）：眉标 + 标题 + 副标题三层，文字直接体现平台定位。
+             布局与层级沿用原 .assist，只加内容，不动尺寸。 -->
+        <div class="feiyi-eyebrow">四川非遗 · 智能体平台</div>
+        <h1 id="oaHomeTitle">智能小助手</h1>
+        <p class="sub" id="oaHomeSub">你的 AI 工作助手：查资料、问制度、办流程</p>
         <div class="oa-proj-slot" id="oaProjSlot" style="display:none"></div>
       </div>
 
@@ -3194,12 +3375,29 @@ body.kb-on .tabbar{display:none !important}
         <svg class="ic" style="width:13px;height:13px"><use href="#i-info"/></svg>点击数字人，选择「数字员工」或「专家」
       </div>
 
+      <!-- 非遗快捷问（2026-11-27）：四类高频问法一键发起。
+           问题文案对齐连接器真实能力（scfy 的 项目/传承人/工坊/保护区 四组只读工具），
+           不写「政策问答」这类连接器没有覆盖的问法 —— 点了答不出来比没有入口更糟。 -->
+      <div class="feiyi-chips" id="oaFeiyiChips" role="group" aria-label="非遗快捷提问">
+        <button type="button" class="feiyi-chip" data-feiyi="四川省有哪些国家级非遗代表性项目？按类别说说">
+          <svg class="ic"><use href="#i-feiyi-scroll"/></svg>非遗项目</button>
+        <button type="button" class="feiyi-chip" data-feiyi="四川各市州的非遗代表性传承人分布如何？">
+          <svg class="ic"><use href="#i-feiyi-mask"/></svg>传承人</button>
+        <button type="button" class="feiyi-chip" data-feiyi="四川非遗工坊的分布和类别情况怎么样？">
+          <svg class="ic"><use href="#i-feiyi-bamboo"/></svg>非遗工坊</button>
+        <button type="button" class="feiyi-chip" data-feiyi="四川有哪些文化生态保护区？">
+          <svg class="ic"><use href="#i-feiyi-needle"/></svg>保护区</button>
+        <button type="button" class="feiyi-chip" data-feiyi="四川有哪些非遗主题旅游线路？">
+          <svg class="ic"><use href="#i-feiyi-scroll"/></svg>非遗旅游</button>
+      </div>
+
       <div class="attach-strip" id="oaAttachStrip"></div>
       <input type="file" id="oaAttachFile" multiple hidden accept=".pdf,.docx,.doc,.xlsx,.xls,.txt,.md,.csv,.json,.log">
       <div class="composer">
         <div class="box">
           <button class="cbtn" id="oaMicBtn" aria-label="按住说话" title="按住说话"><svg class="ic" style="width:17px;height:17px"><use href="#i-mic"/></svg></button>
           <textarea id="oaInput" rows="1" placeholder="发消息…" aria-label="发消息或按住说话"></textarea>
+          <span class="kb-chip off" id="oaThinkChip" onclick="toggleThinkMode()" title="思考模式：保留回答思路；模型支持思维链时实时展示"><svg class="ic"><use href="#i-bulb"/></svg><span id="oaThinkChipText">思考 关</span></span>
           <span class="kb-chip" id="oaKbChip" onclick="oaToggleKB()"><svg class="ic"><use href="#i-db"/></svg><span id="oaKbChipText">知识库 开</span></span>
           <div class="input-action">
             <button class="cbtn" id="oaAttachBtn" aria-label="更多" title="更多：上传文档、开关连接器"><svg class="ic" style="width:17px;height:17px"><use href="#i-plus"/></svg></button>
@@ -3283,6 +3481,11 @@ body.kb-on .tabbar{display:none !important}
         <div class="mydata" id="oaMeData"></div>
       </div>
 
+      <!-- 当前层级（普通观众 / 普通员工 / 管理员）：独立节点渲染，**不要**塞进 #oaMeActions ——
+           那个容器每次进入「我的」都会被 innerHTML 整段重写，注入的节点会被抹掉
+           （2026-11-27 实测：塞进去后层级徽标只闪一下就不见了）。 -->
+      <div class="card" id="oaMeLevel" style="display:none"></div>
+
       <div class="sec-title" style="margin-left:2px">账户</div>
       <div class="card" id="oaMeActions"></div>
     </section>
@@ -3348,6 +3551,8 @@ body.kb-on .tabbar{display:none !important}
       <div class="sec-title" style="margin-left:2px">用量流水 <span class="muted" id="oaBillCnt"></span></div>
       <div class="card" id="oaBillList"></div>
       <button type="button" class="btn ghost small" id="oaBillExport">导出明细</button>
+      <!-- 计费口径（词元 → 元）：由 billingBasisHtml() 唯一入口渲染，与经典形态同源 -->
+      <div id="oaBillBasis"></div>
     </section>
 
     <!-- ⑬ 我的操作记录：OA 内查看（原先会跳经典形态的 page-log） -->
@@ -3614,7 +3819,7 @@ const state = {
   /* 模型账号（2026-11-04，docs/71）：当前对话用哪个账号；随 createRun 下发 credential_id，
      空(null/0) = 交给后端按「本人 → 公司 → 平台默认」自动解析。 */
   credentialId:null, credentialLabel:'',
-  quota:0, used:0, free:0, left:null, quotaInfo:null,
+  quota:0, used:0, free:0, left:null, quotaInfo:null, priceDefault:null,
   chatExpert:null, chatWorker:null, kbOn:true, busy:false,
   /* 对话级连接器开关（2026-10-31）：「本次对话不调用」的连接器 code 集合。
      语义 = 只屏蔽本轮工具，**不解绑、不改授权状态**（与 OA 态共用同一组读写函数）。 */
@@ -3738,7 +3943,16 @@ const API = {
     var ctx = Object.assign({}, context);   // 浅拷贝，避免改写调用方原对象（防副作用）
     /* 选了平台模型就按它路由（model_ref）；否则沿用会话级 model（默认 default）。
        账号选择走 credential_id，由后端解析出 base_url/model/Key，优先级高于 model_ref。 */
-    var body = {text, context: ctx, model_ref: (state.modelKey || state.model)};
+    var modelRef = state.modelKey || state.model;
+    /* ★ 思考模式（2026-11-28）：开关原来只影响前端显示，请求里没有任何字段，
+       后端照常用默认模型（qwen-plus 不返回 reasoning_content）⇒ 永远没有
+       think.delta 可渲染，用户看到「思考开了却不动」。这里在用户**没有显式选模型**时
+       自动改走已校验的推理模型；用户显式选过的模型绝不覆盖。 */
+    if(thinkEnabled() && (!state.modelKey || state.modelKey === 'default')){
+      var thinkRef = pickThinkModelRef();
+      if(thinkRef) modelRef = thinkRef;
+    }
+    var body = {text, context: ctx, model_ref: modelRef};
     if('kb_on' in ctx){ body.kb_on = ctx.kb_on; delete ctx.kb_on; }  // kb_on 提升到 body 顶层（两种前端共用，改一处两形态受益）
     /* 对话级连接器开关：同样提升到 body 顶层（后端 CreateRunRequest.disabled_connectors）。
        语义 = 「本次对话不调用这些连接器」，**不解绑、不改授权状态**。 */
@@ -3838,6 +4052,9 @@ const API = {
   kbDocDetail(id){ return this.req('/v1/kb/documents/'+id); },
   kbSearch(q){ return this.req('/v1/kb/search?q='+encodeURIComponent(q)); },
   quota(){   return this.req('/v1/quota'); },
+  /* 默认计费单价（元/百万词元 + 元/词元）。**只为把「换算标准」讲清楚**，
+     金额本身一律取账本快照 amountYuan，前端不做二次乘法（否则与账本对不上）。 */
+  pricesDefault(){ return this.req('/v1/prices/default'); },
   /* 定位授权 + 打卡（2026-11-05）：三个动作分开，服务端才留得住审计。
      ① consent 只建一张待同意单（不取坐标）；② clock 由用户点「允许」后带坐标调用；
      ③ deny 记录拒绝。没有任何一步能绕过用户手势完成打卡。 */
@@ -3991,6 +4208,10 @@ const API = {
           if(p && p.model && h.onStarted) h.onStarted(p);
         }else if(ev.event === 'message.delta'){
           const t = pickText(ev.data); if(t) h.onDelta(t);
+        }else if(ev.event === 'think.delta'){
+          /* 上游思维链（reasoning_content）。关掉思考模式就直接忽略，不入正文、不落库。 */
+          const t = pickText(ev.data);
+          if(t && h.onThink) h.onThink(t);
         }else if(ev.event === 'message.completed'){
           const p = safeJson(ev.data);
           if(h.onUsage) h.onUsage(pickUsage(p));
@@ -4300,6 +4521,7 @@ async function doLogin(){
     state.token = d.accessToken;
     state.user = d.user || {username:u, nickname:d.nickname || u};
     applyRoles((state.user && state.user.roles) || []);
+    try{ applyTenantTheme(); }catch(e){}
     /* L4：token 只存 sessionStorage——关闭标签即失效，缩小 XSS 盗号的窗口。
        HttpOnly Cookie 是更彻底的方案，但需后端登录改造，此处先做最小收紧。 */
     try{ sessionStorage.setItem('aios_session', JSON.stringify({token:state.token, user:state.user})); }catch(e){}
@@ -4392,6 +4614,8 @@ async function loadLiveData(){
   const tasks = [
     ['experts', ()=>API.experts()], ['skills', ()=>API.skills()], ['kbDocs', ()=>API.kbDocs()],
     ['quotaInfo', ()=>API.quota()], ['bill', ()=>API.ledger()], ['log', ()=>API.logs()],
+    /* 计费口径（换算标准）：单价只用于「解释」词元怎么折成钱，金额仍取账本快照。 */
+    ['priceDefault', ()=>API.pricesDefault()],
     ['notifs', ()=>API.notificationList()],
     ['packages', ()=>API.packages()], ['workers', ()=>API.workers()], ['results', ()=>API.results()],
     ['roleTypes', ()=>API.roleTypes()],
@@ -4412,6 +4636,9 @@ async function loadLiveData(){
       if(k === 'kpiMonth') state.kpi.month = v;
       else if(k === 'kpiQuarter') state.kpi.quarter = v;
       else if(k === 'quotaInfo') state.quotaInfo = v;          // 对象，单独存放避免与额度数字混淆
+      /* 单价是**对象**，必须单列：落到下面的 asArray 会被拍平成 []，计费口径卡就退化成
+         只剩一行公式（缺三档单价与示例），而界面看起来「没坏」，最难发现。 */
+      else if(k === 'priceDefault') state.priceDefault = v;
       else if(k === 'myStats') state.myStats = v;              // 对象：我的数据统计（服务端实时计数）
       else if(k === 'orgStats') state.orgStats = v;            // 对象：本组织数据（含 scope/canSeeOrg）
       else if(k === 'fbMine') state.fbMine = v;                // 对象：我的提交（含 pending/total）
@@ -4445,6 +4672,8 @@ async function loadLiveData(){
   renderAll();
   // 适用场景是配置驱动的独立请求，失败不阻塞首屏（页面其他部分已渲染完）
   renderPkgScenes();
+  // 三级层级：两形态共用（观众收起写入口 + 我的页层级徽标）。幂等，可反复调用。
+  try{ applyAccessLevelUi(); }catch(e){}
   // 深链必须等目录就绪后再落（?expert 要按 key 命中 state.experts）
   applyDeepLink();
 }
@@ -4898,20 +5127,162 @@ function billSourceLabel(b){
   b = b || {};
   return b.bizTitle || b.expertName || b.appName || b.bizType || 'AI 服务';
 }
+/* ---------------------------------------------------------------------------
+   三级用户层级（普通观众 / 普通员工 / 管理员）—— 前端唯一入口。
+   ★ 判定**不在这里重算**：值来自 /auth/me（登录响应同款）的 accessLevel，
+     由后端 PermissionCatalog#accessLevel 一处推导。前端只在拿不到该字段时
+     按 roles 做一次**降级兜底**，并把兜底结果标出来（避免「页面按 A 判、接口按 B 判」）。
+   ★ 观众（VIEWER）能看到什么：提问、检索知识库、看项目与文档；
+     不能上传资料 / 创建数字员工 / 发起申请 —— 后端同样拦（isViewer），这里只是不给入口。
+--------------------------------------------------------------------------- */
+var ACCESS_LEVELS = {
+  VIEWER: {name:'普通观众', hint:'只读：可提问与查看，不能上传资料或发起申请'},
+  STAFF:  {name:'普通员工', hint:'可办理业务：上传资料、发起申请、使用数字员工'},
+  ADMIN:  {name:'管理员',   hint:'可治理：管人、管配额、管配置、管审计'}
+};
+function accessLevelOf(){
+  var u = (typeof state !== 'undefined' && state && state.user) || {};
+  if(u.accessLevel && ACCESS_LEVELS[u.accessLevel]) return u.accessLevel;
+  /* 兜底（仅在旧后端未下发 accessLevel 时生效）：把角色折叠成层级。
+     与管理端 PermissionCatalog#accessLevel 保持一致 ——
+     「管理员」= 系统 / 租户 / **企业**管理员三档（机构管理员也治理本机构），
+     部门负责人属「普通员工」。改这里必须同步后端，否则会出现
+     「页面按 A 判、接口按 B 判」的分裂。 */
+  var roles = u.roles || [];
+  if(roles.indexOf('ROLE_ADMIN') >= 0 || roles.indexOf('ROLE_TENANT_ADMIN') >= 0
+     || roles.indexOf('ROLE_ORG_ADMIN') >= 0) return 'ADMIN';
+  if(roles.length === 1 && roles[0] === 'ROLE_VIEWER') return 'VIEWER';
+  return 'STAFF';
+}
+function isViewer(){ return accessLevelOf() === 'VIEWER'; }
+function accessLevelName(){ return ACCESS_LEVELS[accessLevelOf()].name; }
+
+/* ─── 租户主题门控（2026-11-28）────────────────────────────────────────────
+   非遗样式只给「四川非遗」租户：以 tenantId=5 为准，tenantName 精确匹配作兜底
+   （生产平台是 ID 5；本地/演练库可能没有这个租户，用名字兜底便于验收）。
+   ★ 同样只用 document.getElementById，不碰脚本块 2 的 $o()/S —— 这块在脚本块 1。 */
+var FEIYI_TENANT_ID = 5;
+var FEIYI_TENANT_NAME = '四川非遗';
+function isFeiyiTenant(u){
+  u = u || {};
+  var tid = u.tenantId === undefined ? u.tenant_id : u.tenantId;
+  return Number(tid) === FEIYI_TENANT_ID || u.tenantName === FEIYI_TENANT_NAME;
+}
+function applyTenantTheme(){
+  var on = isFeiyiTenant((typeof state !== 'undefined' && state && state.user) || {});
+  document.body.classList.toggle('feiyi-tenant', on);
+  var oaTitle = document.getElementById('oaTitle');
+  if(oaTitle) oaTitle.textContent = on ? '非遗小助手' : '智能小助手';
+  var h1 = document.getElementById('oaHomeTitle');
+  if(h1) h1.textContent = on ? '非遗小助手' : '智能小助手';
+  var sub = document.getElementById('oaHomeSub');
+  if(sub) sub.textContent = on
+      ? '查非遗项目与传承人、看保护区与工坊、问非遗旅游与活动'
+      : '你的 AI 工作助手：查资料、问制度、办流程';
+  /* META 在脚本块 2 的 IIFE 里，这里拿不到；用 data 属性转发给它（见 META 定义处） */
+  try{ document.documentElement.setAttribute('data-feiyi-tenant', on ? '1' : '0'); }catch(_){}
+  return on;
+}
+
+/* 把层级体现到界面：观众收起写入口、我的页显示层级徽标。幂等，可反复调用。
+   ★ 本函数在**脚本块 1**，而 $o() / esc() 定义在脚本块 2（OA 形态那个 IIFE 里），
+     跨块拿不到 —— 2026-11-27 实测：用 $o() 会抛 ReferenceError，
+     而调用点都包了 try/catch，于是「观众的上传入口没被收起」这种缺陷会**静默**发生。
+     这里只用 document.getElementById 与自带的表格常量，不依赖块 2 的任何符号。 */
+function applyAccessLevelUi(){
+  applyTenantTheme();
+  var viewer = isViewer();
+  /* ① 知识库「上传文档」：观众不给入口（后端也会 403，这里是别让人白点一次） */
+  var up = document.getElementById('oaKbUpload');
+  if(up){
+    up.style.display = viewer ? 'none' : '';
+    up.title = viewer ? ACCESS_LEVELS.VIEWER.hint : '';
+  }
+  /* ② 我的页「当前层级」：独立卡片，与 #oaMeActions 分开（后者每进一次页面就整段重写） */
+  var lvBox = document.getElementById('oaMeLevel');
+  if(lvBox){
+    var lv = accessLevelOf();
+    lvBox.style.display = '';
+    /* 文案全部来自本地常量表（不含用户输入），无需转义 */
+    lvBox.innerHTML =
+      '<div style="display:flex;align-items:center;gap:8px">' +
+        '<svg class="ic" style="width:16px;height:16px;color:var(--brand, currentColor)"><use href="#i-book"/></svg>' +
+        '<div><div style="font-weight:700">当前层级 · ' + ACCESS_LEVELS[lv].name + '</div>' +
+        '<div class="muted" style="font-size:12px;line-height:1.6">' + ACCESS_LEVELS[lv].hint + '</div></div>' +
+      '</div>';
+  }
+  /* ③ 若将来经典形态补上独立的上传按钮（当前经典页没有上传入口，只有 OA 有），
+     同一个动作也要按同一判据收起来 —— 留一个按 id 的兜底，避免只改了 OA 就以为改全了。 */
+  var cup = document.getElementById('kbUploadBtn');
+  if(cup) cup.style.display = viewer ? 'none' : '';
+}
+
+/* ---------------------------------------------------------------------------
+   计费口径（换算标准）唯一入口 —— 需求「明确消耗统计的用量换算标准」。
+   为什么必须写在界面上：额度条只给「词元」一个数、流水只给「+N 词元」，
+   用户无法把它换算成钱，于是同一个问题会被反复问；而已有页面的说法在三处
+   各写一遍（经典/ OA / 导出），迟早分叉。这里收敛成一个纯函数。
+   口径来自后端 ModelPriceService：单价单位是**元/百万词元**，分三档（缓存命中输入 /
+   未命中输入 / 输出），金额在**记账当时**算出并快照进 token_ledger.amount_yuan ——
+   所以改价不改历史流水，界面绝不能拿当前单价去乘历史词元。
+--------------------------------------------------------------------------- */
+function billingBasisHtml(){
+  var p = state.priceDefault || null;
+  var num = function(v){ var x = Number(v); return isFinite(x) ? x : 0; };
+  var unit = function(v){ /* 单价多为 0.04 / 2 / 8 这类小数字，去掉多余的 0 但保留 2 位 */
+    var s = num(v).toFixed(2); return s.replace(/\.00$/, '');
+  };
+  var rows = '';
+  if(p){
+    /* 示例必须与后端 amount() 同算式：三档分别乘、再整体除 1e6。
+       用 10000 输入（其中 2000 命中缓存）+ 2000 输出这一组「一轮典型问答」的量。 */
+    var ex = (num(p.cacheHitPerMillion) * 2000 + num(p.inputPerMillion) * 8000
+              + num(p.outputPerMillion) * 2000) / 1000000;
+    rows =
+      '<div class="lrow"><div class="txt"><div class="t1">输入（未命中缓存）</div>' +
+        '<div class="t2">提示词 + 知识库参考块 + 历史轮次</div></div>' +
+        '<span class="num">¥' + unit(p.inputPerMillion) + '/百万</span></div>' +
+      '<div class="lrow"><div class="txt"><div class="t1">输入（命中缓存）</div>' +
+        '<div class="t2">同一段前缀重复出现时按此价计</div></div>' +
+        '<span class="num">¥' + unit(p.cacheHitPerMillion) + '/百万</span></div>' +
+      '<div class="lrow"><div class="txt"><div class="t1">输出</div>' +
+        '<div class="t2">模型生成的回答正文</div></div>' +
+        '<span class="num">¥' + unit(p.outputPerMillion) + '/百万</span></div>' +
+      '<div class="muted" style="margin-top:8px;line-height:1.7">' +
+        '换算公式：金额 =（命中输入 × 缓存价 + 未命中输入 × 输入价 + 输出 × 输出价）÷ 1,000,000<br>' +
+        '示例：输入 10,000（其中 2,000 命中缓存）+ 输出 2,000 词元 ≈ <b>¥' + ex.toFixed(4) + '</b><br>' +
+        '以上为<b>默认单价</b>；实际按所用模型在管理端「模型单价」里配置的价格结算，' +
+        '每条流水都带当时的价格快照。</div>';
+  }else{
+    rows = '<div class="muted" style="line-height:1.7">换算公式：金额 =（命中输入 × 缓存价 + ' +
+      '未命中输入 × 输入价 + 输出 × 输出价）÷ 1,000,000。单价按模型在管理端「模型单价」配置。</div>';
+  }
+  return '<div class="sec-title" style="margin-left:2px">计费口径（词元 → 元）</div>' +
+    '<div class="card">' +
+      '<div class="muted" style="margin-bottom:8px;line-height:1.7">' +
+        '计费单位是<b>词元（token）</b>，计价单位是<b>元 / 百万词元</b>。' +
+        '「一次问答」没有固定词元数 —— 它等于本轮输入（提问 + 注入的参考块 + 历史轮次）' +
+        '加上模型输出，上下文越长、答得越长，消耗越多。所以额度按词元记，钱按单价折算。</div>' +
+      rows +
+    '</div>';
+}
 function renderBill(){
   const box = $('billList');
+  const basis = $('billBasis');
+  if(basis && typeof billingBasisHtml === 'function') basis.innerHTML = billingBasisHtml();
   const list = state.bill||[];
   if(!list.length){ box.innerHTML = emptyBox('本月还没有用量记录'); return; }
   box.innerHTML = list.slice(0,20).map(b=>{
     const t = (b.createdAt||'').replace('T',' ').slice(0,16);
+    var money = (b.amountYuan != null && String(b.amountYuan) !== '') ? (' · ¥'+Number(b.amountYuan).toFixed(4)) : '';
     return '<div class="row"><span>'+esc(t)+' · '+esc(billSourceLabel(b))+'</span>'+
-      '<span class="hl num">+'+fmt(billTokens(b))+' 词元</span></div>';
+      '<span class="hl num">+'+fmt(billTokens(b))+' 词元'+money+'</span></div>';
   }).join('') + '<div class="muted" style="margin-top:8px">输入 / 输出词元分列计价，流水与平台账本一致，明细可导出对账</div>';
 }
 function exportBill(){
-  const rows = [['时间','来源','词元']];
+  const rows = [['时间','来源','词元','金额（元）']];
   (state.bill||[]).forEach(b=>rows.push([(b.createdAt||'').replace('T',' ').slice(0,19),
-    billSourceLabel(b), billTokens(b)]));
+    billSourceLabel(b), billTokens(b), b.amountYuan != null ? Number(b.amountYuan).toFixed(4) : '']));
   const csv = '\uFEFF' + rows.map(r=>r.map(c=>'"'+String(c).replace(/"/g,'""')+'"').join(',')).join('\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
@@ -7351,18 +7722,25 @@ async function send(){
      不能用 state.left <= 0 兜底，因为 state.left 初始为 0，一旦配额接口失败或尚未返回，
      用户会被误判为「额度已用完」而彻底无法对话。真耗尽时后端 createRun 亦会 403 兜底。 */
   if(state.quotaInfo && state.quotaInfo.exhausted === true){
+    /* ★ 不要写「等待下月额度发放」：额度口径是 quota+free-used（BillingService#current），
+       后端**没有任何按日/按月重置**，写一个不存在的重置时机只会让用户下个月再来撞一次墙
+       （2026-11-27 实测：用户把这条提示当成「AI 问答检索报错」反复重试）。 */
     m.insertAdjacentHTML('beforeend',
       '<div class="msg"><div class="avatar">'+icon(iconKey(state.chatExpert.icon))+'</div><div class="bubble">'+
-      '额度已用完。你可以：<br>① 等待下月额度发放<br>② 购买词元包（我的 - 额度与账单）<br>③ 联系管理员扩容</div></div>');
+      '词元额度已用完（累计已用 '+fmt(state.used||0)+' / 额度 '+fmt((state.quota||0)+(state.free||0))+'）。你可以：<br>'+
+      '① 购买词元包（我的 - 额度与账单）<br>② 联系管理员扩容或分配额度</div></div>');
     m.scrollTop = m.scrollHeight;
     return;
   }
 
   state.busy = true;
   const bubbleId = 'a' + Date.now();
+  const who0 = state.chatExpert && state.chatExpert.name;
   m.insertAdjacentHTML('beforeend',
     '<div class="msg"><div class="avatar">'+icon(iconKey(state.chatExpert.icon))+'</div>'+
-    '<div><div class="bubble" id="'+bubbleId+'"><div class="tx"><span class="typing"><i></i><i></i><i></i></span></div></div></div></div>');
+    '<div><div class="bubble" id="'+bubbleId+'"><div class="tx">'+
+    thinkPlanHtml(effectiveQ, who0, state.kbOn)+
+    '</div></div></div></div>');
   const bubble = $(bubbleId);
   const tx = bubble.querySelector('.tx');
   m.scrollTop = m.scrollHeight;
@@ -7389,8 +7767,13 @@ async function send(){
     tx.innerHTML = formatAnswer(text);
   }
   const h = {
+    onStarted: p => { thinkSetModel(bubble, p); },
+    onThink: t => { if(thinkEnabled()) thinkLiveAppend(bubble, t); },
     onDelta: t => {
-      const tp = bubble.querySelector('.typing'); if(tp) tp.remove();
+      /* 思考模式打开时保留「回答思路」块（用户要能回看怎么得出结论）；
+         关闭时维持原行为，首字到达即抹掉。live 块不能一起删 —— 它才是思考过程本体。 */
+      const tp = bubble.querySelector('.think:not([data-think-live])');
+      if(tp && !thinkEnabled()) tp.remove();
       text += t;
       /* L6：合并同一帧内的多次 delta，避免逐字强制同步布局（读 scrollHeight 触发重排）。 */
       if(!bubble._raf){
@@ -7404,6 +7787,7 @@ async function send(){
     },
     onUsage: u => { if(!u) return; state.lastUsage = u; },
     onCompleted: p => {
+      if(typeof thinkLiveDone === 'function') thinkLiveDone(bubble);
       /* 服务端已完成帧里的 content 是**真值**：此前只认 delta 累积的 text，
          一旦 delta 因网络/断流没收到，界面就显示「（本次未返回内容）」而库里其实有答案
          （2026-10-30 用户现场）。这里用完成帧兜底，界面与落库口径对齐。 */
@@ -7423,9 +7807,9 @@ async function send(){
       errMsg = errText(err, {withId:true}) || '未知错误';
       bubble.style.color = 'var(--red)';
     },
-    onClarification: p => { clar = p; renderAnsNow(); },
-    onForm: p => { form = p; renderAnsNow(); },
-    onConfirm: p => { cfm = p; renderAnsNow(); }
+    onClarification: p => { clar = p; thinkToWait(bubble); renderAnsNow(); },
+    onForm: p => { form = p; thinkToWait(bubble); renderAnsNow(); },
+    onConfirm: p => { cfm = p; thinkToWait(bubble); renderAnsNow(); }
   };
   try{
     const convId = await API.ensureConversation();
@@ -7507,7 +7891,7 @@ async function send(){
       // ⚠️ 必须嵌在 `if(!text)` 里面，不能写成 `if(!text && !errored)` ——
       //    那样 errored 会掉进下面的 else 执行 formatAnswer('')，报错照样被冲成空。
       if(errored){
-        tx.textContent = '生成失败：' + errMsg;
+        if(!thinkToError(bubble, errMsg)) tx.textContent = '生成失败：' + errMsg;
       } else {
         // 空输出不再只丢一句「再问一次」：按三类最常见原因给可执行提示
         // （连接器未连接/已关闭、调用超时、该连接器没有匹配数据）。2026-10-31 用户反馈
@@ -7587,6 +7971,14 @@ async function toggleHistoryDetail(id, el){
   try{
     const msgs = asArray(await API.listMessages(id));
     box.dataset.loaded = '1';
+    /* 「只有提问、没有回答」的会话必须说清楚：
+       客户端中途断开（刷新/切网/关页）时 run 不会收口，AI 回答不会落库，
+       历史里只剩用户那一句。不解释的话用户会以为「消息显示不出来」。 */
+    var noAnswer = (msgs.length && !msgs.some(function(m){
+      return m && m.role !== 'user' && String(m.content || '').trim();
+    })) ? ('<div class="perm-tip" style="margin-top:6px;color:var(--amber,#d97706)">'
+        + '这条会话只有提问、没有生成回答：本轮在生成过程中被中断（刷新页面 / 网络断开 / 模型故障）。'
+        + '点下方「继续此会话」重新提问即可。</div>') : '';
     box.innerHTML = (msgs.length
         ? msgs.map(m=>{
             /* 历史回放与当场回答同版式：AI 侧走 formatAnswer（表格/图表/加粗），用户侧保持纯文本 */
@@ -7596,6 +7988,7 @@ async function toggleHistoryDetail(id, el){
               '<div class="txt">'+aiBody+'</div>'+ attachMetaLine(m.attachments) +'</div>';
           }).join('')
         : '<div class="perm-tip">该会话暂无消息</div>')
+      + noAnswer
       + '<div style="margin-top:6px"><button class="btn ghost small" '
       + 'onclick="event.stopPropagation();resumeConversation('+id+')">继续此会话</button></div>';
   }catch(e){
@@ -7613,6 +8006,14 @@ async function resumeConversation(id){
       : state.chatWorker);
     document.querySelectorAll('.notif-mask').forEach(m=>m.remove());
     $('msgs').innerHTML = msgs.map(historyBubble).join('') || '<div class="muted" style="padding:8px">该会话暂无消息</div>';
+    // 只有提问没有回答：说明上一轮被中断，而不是「记录丢了」
+    if(msgs.length && !msgs.some(function(m){
+      return m && m.role !== 'user' && String(m.content || '').trim();
+    })){
+      $('msgs').insertAdjacentHTML('beforeend',
+        '<div class="muted" style="padding:8px 8px 0;color:var(--amber,#d97706)">'
+        + '上一轮在生成过程中被中断，没有留下回答。直接输入问题重新提问即可。</div>');
+    }
     go('page-chat'); activateChatTab(); setTitle('page-chat');
     $('msgs').scrollTop = $('msgs').scrollHeight;
     toast('已载入历史会话，可继续提问');
@@ -7857,6 +8258,162 @@ function chartWrap(spec, tableHtml){
   return '<div class="ans-chart"><div class="ans-chart-title">' + esc(spec.title) + '</div>' +
     '<div class="ans-chart-sub">' + axis + '</div>' + svg +
     '<details><summary>查看原始数据</summary>' + tableHtml + '</details></div>';
+}
+
+/* 回答前的「分析思路」：两形态共用（块 1 顶层，块 2 IIFE 可直接调）。
+   只用真实上下文（用户问题文本 + 当前数字人名 + 知识库开关）生成「我将从什么角度理解」的预告，
+   绝不编造数据结论——具体数字与出处必须由后端取数后在正文给出。首个 message.delta 到达即整块摘掉。 */
+function thinkPlanHtml(q, who, kbOn){
+  const s = String(q || '');
+  let angle = '综合问答：先确认问题要点，再决定取数路径';
+  let focus = '关注关键点、可用数据源与回答的可核对性';
+  if(/请假|报销|审批|用车|会议|日程|表单|申请|提交/.test(s)){
+    angle = '事务办理：识别要办的事项与需要的表单要素';
+    focus = '关注你的身份权限、所缺字段与审批流转';
+  }else if(/多少|统计|数量|分布|排名|对比|占比|趋势|名单|列表|有哪些/.test(s)){
+    angle = '数据查询：先确定口径，再调用对应系统取数';
+    focus = '关注统计口径、数据出处与来源可回溯';
+  }else if(/制度|规定|政策|标准|流程|怎么|如何|什么是|是否|能不能/.test(s)){
+    angle = '知识问答：先检索制度原文再组织答案';
+    focus = '关注原文依据、片段位置与适用范围';
+  }
+  if(/非遗|scfy|四川/.test(s)) focus += '；非遗走标准 MCP 数据源，先确认租户接入状态';
+  const path = (who ? '由「' + esc(who) + '」' : '由当前数字人') +
+    (kbOn === false ? '，仅用模型通用知识' : '，开启知识库检索') + '，先取数后作答、结论带出处';
+  return '<div class="think" data-think="1">' +
+    '<div class="think-h">正在分析问题<span class="think-dots"><i></i><i></i><i></i></span></div>' +
+    '<div class="think-row">理解角度：' + angle + '</div>' +
+    '<div class="think-row">关注信息：' + focus + '</div>' +
+    '<div class="think-row">执行路径：' + path + '</div>' +
+    '<div class="think-m">以上是回答思路，数据与结论以正文为准<span data-think-model></span></div>' +
+    '</div>';
+}
+/* ===== 思考模式（2026-11-27 用户要求「用户端问答，打开思考模式」）=====
+   开关落在 localStorage（跨会话记住），两形态（经典/OA）共用一个状态与两个 chip。
+   打开后有两层效果，都不编造内容：
+     1) 回答思路块（本地按问题类型生成的角度/关注/路径）答完**不再抹掉**，留着供回看；
+     2) 上游真给了思维链（deepseek-reasoner / qwen3 thinking 等返回 reasoning_content）时，
+        agent 会下发 think.delta，这里逐字渲染进「思考过程」块。
+   ── 模型不支持思维链时不会凭空出现「思考过程」，只会保留第 1 层，这一点必须诚实。 */
+var THINK_KEY = 'aios_think_mode';
+/* 从模型目录里挑一个「已校验 + 名字/模型名带推理特征」的模型。
+   目录由脚本块 2 的 ensureModelCatalog() 挂到 window.__aiosModelCatalog；
+   块 1 拿不到 S，只能走这个全局桥。目录还没加载时用默认值，后端会兜底。 */
+var THINK_MODEL_FALLBACK = 'deepseek-reasoner';
+function pickThinkModelRef(){
+  var list = Array.isArray((window.__aiosModelCatalog && window.__aiosModelCatalog.models)) ? window.__aiosModelCatalog.models : [];
+  for(var i=0;i<list.length;i++){
+    var m = list[i] || {};
+    var label = String(m.key||'') + ' ' + String(m.model||'') + ' ' + String(m.name||'');
+    if(m.verified && /reason|thinking|推理|思维链/i.test(label)) return String(m.key);
+  }
+  return THINK_MODEL_FALLBACK;
+}
+function thinkEnabled(){
+  try{ return localStorage.getItem(THINK_KEY) === '1'; }catch(e){ return false; }
+}
+function thinkSyncChips(){
+  var on = thinkEnabled();
+  [['oaThinkChip','oaThinkChipText'], ['thinkChip','thinkChipText']].forEach(function(pair){
+    var c = document.getElementById(pair[0]), t = document.getElementById(pair[1]);
+    if(t) t.textContent = on ? '思考 开' : '思考 关';
+    if(c) c.classList.toggle('off', !on);
+  });
+}
+function toggleThinkMode(){
+  var on = !thinkEnabled();
+  try{ localStorage.setItem(THINK_KEY, on ? '1' : '0'); }catch(e){}
+  thinkSyncChips();
+  toast(on ? '思考模式已打开：本轮自动使用已校验的推理模型，思考过程会逐字实时展示'
+           : '思考模式已关闭');
+}
+/* 实时思考块：<details open> 便于用户自己折叠，不用额外按钮 */
+function thinkLiveEnsure(host){
+  if(!host) return null;
+  var el = host.querySelector('[data-think-live]');
+  if(!el){
+    el = document.createElement('details');
+    el.className = 'think think-live';
+    el.setAttribute('data-think-live', '1');
+    el.setAttribute('open', '');
+    el.innerHTML = '<summary class="think-h">思考过程<span class="think-dots">' +
+      '<i></i><i></i><i></i></span></summary><div class="think-body"></div>';
+    host.insertBefore(el, host.firstChild);
+  }
+  return el;
+}
+function thinkLiveAppend(host, piece){
+  var el = thinkLiveEnsure(host); if(!el) return;
+  var body = el.querySelector('.think-body'); if(!body) return;
+  body.textContent += piece;
+  var dots = el.querySelector('.think-dots');
+  if(dots) dots.style.display = 'inline-flex';
+  /* 跟随最新思考内容滚动（2026-11-28 用户反馈：思考时一直停在刚思考那一屏）。
+     .think-body 限高 200px 且 overflow:auto，内容持续变长但 scrollTop 不跟着走 ⇒
+     用户只能看到最初的几行。这里只认「本来就在底部附近」的情况才自动滚：
+     用户主动上翻查看前面的推理时（离底 > 60px）不打扰，符合流式输出的通用交互惯例。 */
+  var nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight <= 60;
+  if(nearBottom) body.scrollTop = body.scrollHeight;
+  /* 外层消息容器同样跟随：思考块随内容变高后，整个对话应停在最新一行。
+     判据同样用「离底距离」，避免打断用户上翻历史。 */
+  var list = document.getElementById('msgs');
+  if(list && list.scrollHeight - list.scrollTop - list.clientHeight <= 120){
+    list.scrollTop = list.scrollHeight;
+  }
+  /* OA 形态的消息容器是 #oaDockList（经典形态是 #msgs），两形态共用本函数故一并跟随。 */
+  var dock = document.getElementById('oaDockList');
+  if(dock && dock.scrollHeight - dock.scrollTop - dock.clientHeight <= 120){
+    dock.scrollTop = dock.scrollHeight;
+  }
+}
+function thinkLiveDone(host){
+  var el = host && host.querySelector('[data-think-live]'); if(!el) return;
+  var dots = el.querySelector('.think-dots'); if(dots) dots.remove();
+  var s = el.querySelector('summary');
+  if(s) s.textContent = '思考过程（已完成）';
+  el.classList.add('done');
+  /* 收口后默认折叠：思考过程很长时会把正文挤出屏幕，折叠起来更像「可回看」而不是噪音 */
+  el.removeAttribute('open');
+}
+
+/* 把 run.started 的真实模型名填进思路块（不编造：拿不到就不显示这一段） */
+function thinkSetModel(bubble, p){
+  const el = bubble && bubble.querySelector('[data-think-model]');
+  if(el && p && p.model) el.textContent = ' · 模型 ' + p.model;
+}
+/* 暂停帧（澄清/表单/确认）不走 onDelta：把还挂着的思路块转成等待占位，
+   沿用原有 .typing[data-wait] 的清理口径，两形态共用。 */
+function thinkToWait(bubble){
+  const t = bubble && bubble.querySelector('.think');
+  if(t){ t.className = 'typing'; t.setAttribute('data-wait','1'); }
+}
+/* 生成失败时不让错误文案把思路整块冲掉：改成「分析已完成 + 中断原因」。
+   2026-11-27 用户截图实证：模型 47s 后断流，界面只剩一行红字，像是一开始就没分析。 */
+function thinkToError(bubble, errMsg){
+  if(!bubble) return false;
+  const host = bubble.querySelector('.tx') || bubble;
+  let t = host.querySelector('.think');
+  if(!t){
+    const tp = host.querySelector('.typing[data-wait]');
+    if(tp) tp.remove();
+    t = document.createElement('div');
+    t.className = 'think failed';
+    t.innerHTML = '<div class="think-h">分析已完成，但本次生成中断</div>';
+    host.insertBefore(t, host.firstChild);
+  }else{
+    t.className = 'think failed';
+    const h = t.querySelector('.think-h');
+    if(h) h.innerHTML = '分析已完成，但本次生成中断';
+  }
+  const m = t.querySelector('.think-m');
+  if(m) m.textContent = '以上为本次回答思路；正文生成失败，原因如下';
+  const old = t.querySelector('.think-err');
+  if(old) old.remove();
+  const e = document.createElement('div');
+  e.className = 'think-err';
+  e.textContent = '生成失败：' + String(errMsg || '未知错误');
+  t.appendChild(e);
+  return true;
 }
 
 /* 逐行判定层级：代码块 / 分隔线 / 标题 / 列表（含缩进与序号）/ 引用 / 缩进段落 / 普通段落 */
@@ -8444,27 +9001,25 @@ function mountClarCard(host, p){
       }
     }
 
-    function freeze(extra){
-      card.classList.add('done');
-      Array.prototype.forEach.call(
-        card.querySelectorAll('.clar-opt, .clar-ok, .clar-free, .clar-text, ' +
-                              '.clar-inp, .clar-search, .clar-cand'),
-        function(el){ el.disabled = true; });
-      const note = document.createElement('div');
-      note.className = 'clar-picked';
-      note.innerHTML = extra;
-      card.appendChild(note);
+    /* 选择落定后把整张卡从对话流里撤掉（2026-11-28 用户要求：选完就不用再显示），
+       只在气泡尾部留一行轻量系统提示「已选择：…」。
+       顺序要点：先把空的 .tx 挪到卡片之后，再删卡片 —— 否则续跑正文会飘到问句上方
+       （liftTextBelowCard 的原有职责），且删卡后它再也找不到锚点。 */
+    function collapseCard(noteHtml){
+      if(typeof liftTextBelowCard === 'function') liftTextBelowCard(host);
+      if(card.parentNode) card.parentNode.removeChild(card);
+      if(typeof appendSysNote === 'function') appendSysNote(host, noteHtml);
     }
     function settle(val, lab, txt){
       const shown = (lab != null && lab !== '') ? lab : val;
-      const extra = (txt != null && txt !== '') ? '；已填写：<label>' + esc(txt) + '</label>' : '';
-      freeze('已选择：<label>' + esc(shown) + '</label>' + extra);
+      const extra = (txt != null && txt !== '') ? '（已填写：' + txt + '）' : '';
+      collapseCard('已选择：' + shown + extra);   // appendSysNote 走 textContent，传纯文本
       clarPendingResolve = null;
       // 回填形状：有补充内容时一起带上（**一次提交**，不再多轮往返）
       resolve({value:val, label:shown, text:(txt != null ? txt : '')});
     }
     function abandon(){
-      freeze('已放弃');
+      collapseCard('已放弃本次选择');
       clarPendingResolve = null;
       resolve(null);
     }
@@ -8488,8 +9043,8 @@ function mountClarCard(host, p){
             if(focusable) focusable.focus();
             return;
           }
-          freeze(ctl.summaryHtml());
           const pick = ctl.collect();
+          collapseCard('已提交：' + ((pick && pick.label) || '表单已提交'));
           clarPendingResolve = null;
           resolve(pick);          // {value, label, text, values}
         });
@@ -10076,7 +10631,9 @@ function tickClock(){
       try{
         const me = await API.req('/v1/auth/me');
         applyRoles(me.roles || []);
-        state.user = {id: me.id, username:me.username, nickname:me.nickname || me.username, roles: me.roles || []};
+        state.user = {id: me.id, username:me.username, nickname:me.nickname || me.username, roles: me.roles || [],
+                  tenantId: me.tenantId, tenantName: me.tenantName, accessLevel: me.accessLevel};
+        try{ applyTenantTheme(); }catch(e){}
       }catch(e){ /* 令牌过期则退回登录页 */ throw e; }
       document.body.classList.add('auth');
       go('page-home'); setTitle('page-home');
@@ -10246,7 +10803,7 @@ function syncLayoutBtns(){
 
 /* ---------------------------------------------------------------- 2. OA 导航 */
 var META = {
-  home:    {t:'工作助手',      tab:'home'},
+  home:    {t:'智能小助手',    tab:'home'},
   collab:  {t:'AIOS 办公协同', tab:'collab'},
   kb:      {t:'知识库',        tab:'kb'},
   modules: {t:'OA 模块',       tab:null, sub:1},
@@ -10302,6 +10859,13 @@ function oaRefreshView(view){
 
 function oaRender(){
   var meta = META[S.view] || META.home;
+
+  // 租户主题门控：META 在 IIFE 里、applyTenantTheme 在脚本块 1，跨块只能经
+  // documentElement 的 data 属性传过来。这里按当前租户重新取首页标题，
+  // 免得 oaRender 把脚本块 1 刚设好的「非遗小助手」覆盖回通用文案。
+  if(S.view === 'home' && document.documentElement.getAttribute('data-feiyi-tenant') === '1'){
+    meta = {t:'非遗小助手', tab:'home'};
+  }
 
   // 视图显隐
   document.querySelectorAll('#oaRoot .view').forEach(function(v){
@@ -11082,6 +11646,8 @@ async function loadPortalAgenda(){
 /* ---------------------------------------------------------- 5. 知识库页面 */
 function renderKb(){
   var docs = arr(state.kbDocs);
+  /* 观众收起「上传文档」：进入知识库页时补一次（boot 时该元素可能还没渲染） */
+  try{ applyAccessLevelUi(); }catch(e){}
   var grid = $o('oaKbGrid');
   if(grid){
     // 状态档一律经 kbStateLevel()（唯一认识后端词表的地方）：后端返回的是小写 ok/wait/failed
@@ -11283,6 +11849,9 @@ function renderMe(){
   if(rl) rl.textContent = (typeof workerRoleText === 'function' ? workerRoleText(u.roles || []) : '') +
     (u.username ? ' | ' + u.username : '');
 
+  /* 三级层级：层级徽标 + 观众收起写入口（后端同口径拦截） */
+  try{ applyAccessLevelUi(); }catch(e){}
+
   var data = $o('oaMeData');
   if(data){
     /* 四个数字都是「入口」而不是装饰（2026-11-06）：点待办 → 协同·任务面板、点审批 → 协同·审批面板、
@@ -11420,6 +11989,8 @@ function ensureModelCatalog(force){
   if(!state.token) return Promise.resolve(null);
   return API.modelCatalog().then(function(d){
     S.modelCatalog = d || {models:[], default:''};
+    /* 给脚本块 1 的 pickThinkModelRef() 用（块间符号不共享，只能走 window） */
+    window.__aiosModelCatalog = S.modelCatalog;
     if(state.modelKey){
       var hit = null, list = arr(S.modelCatalog.models);
       for(var i=0;i<list.length;i++){ if(String(list[i].key) === String(state.modelKey)){ hit = list[i]; break; } }
@@ -11491,9 +12062,10 @@ function modelRowHtml(id, name, sub, on){
     (on ? '<span class="mr-check">'+ic('check',16)+'</span>' : '') +
   '</button>';
 }
-function modelKeyRowHtml(key, name, sub, on){
+function modelKeyRowHtml(key, name, sub, on, verified){
+  var badge = verified ? '<span class="mr-badge">已校验</span>' : '';
   return '<button type="button" class="mod-row'+(on?' on':'')+'" data-mkey="'+esc(String(key))+'" data-mname="'+esc(name)+'">' +
-    '<span class="mr-main"><span class="mr-name">'+txt(name)+'</span>'+(sub?('<span class="mr-sub">'+txt(sub)+'</span>'):'')+'</span>' +
+    '<span class="mr-main"><span class="mr-name">'+txt(name)+badge+'</span>'+(sub?('<span class="mr-sub">'+txt(sub)+'</span>'):'')+'</span>' +
     (on ? '<span class="mr-check">'+ic('check',16)+'</span>' : '') +
   '</button>';
 }
@@ -11502,13 +12074,21 @@ function modelPickHtml(){
   var cat = arr((S.modelCatalog && S.modelCatalog.models) || []);
   var selCred = (state.credentialId != null && Number(state.credentialId) > 0) ? String(state.credentialId) : null;
   var selKey = state.modelKey ? String(state.modelKey) : null;
-  var html = '<div class="mod-hint" style="margin:0 2px 8px">选择本轮对话使用的模型：平台模型由管理员在后台统一配置，账号是你自己的 Key。</div>';
+  var html = '<div class="mod-hint" style="margin:0 2px 8px">选择本轮对话使用的模型：后端校验通过的平台模型置顶展示、可直接点选调用；账号是你自己的 Key。</div>';
   html += modelRowHtml(null, '自动选择（默认）', '本人账号 → 公司账号 → 平台默认', !selKey && !selCred);
   if(cat.length){
-    html += '<div class="mod-grp">平台模型</div>' + cat.map(function(m){
-      var sub = (m.model || '') + (m.isDefault ? ' · 系统默认' : '');
-      return modelKeyRowHtml(m.key, m.name || m.key, sub, selKey === String(m.key));
-    }).join('');
+    /* V117：后端已按「校验通过优先」排好序；这里再显式分组，用户一眼能看出哪些是实测可用的。
+       分组不改变调用逻辑：两组行都走 data-mkey → oaPickModel()，照旧以 model_ref 下发。 */
+    var verified = cat.filter(function(m){ return m.verified === true || m.lastCheckOk === true; });
+    var others = cat.filter(function(m){ return !(m.verified === true || m.lastCheckOk === true); });
+    var rowHtml = function(m){
+      var sub = (m.model || '') + (m.isDefault ? ' · 系统默认' : '') +
+        ((m.lastCheckLatencyMs != null) ? (' · ' + m.lastCheckLatencyMs + 'ms') : '');
+      return modelKeyRowHtml(m.key, m.name || m.key, sub, selKey === String(m.key),
+        m.verified === true || m.lastCheckOk === true);
+    };
+    if(verified.length) html += '<div class="mod-grp">已校验平台模型</div>' + verified.map(rowHtml).join('');
+    if(others.length) html += '<div class="mod-grp">其他平台模型</div>' + others.map(rowHtml).join('');
   } else if(S.modelCatalog){
     html += '<div class="mod-grp">平台模型</div><div class="mod-hint" style="padding:0 2px 8px">后台暂未配置可用模型</div>';
   }
@@ -11564,7 +12144,8 @@ var PROVIDER_CATALOG = {
   dashscope:  {label:'阿里云百炼',      base:'https://dashscope.aliyuncs.com/compatible-mode/v1',
                models:['qwen-plus','qwen-max','qwen-turbo','qwen-long','qwen3-max']},
   moonshot:   {label:'月之暗面 Kimi',   base:'https://api.moonshot.cn/v1',
-               models:['kimi-k2-0905-preview','moonshot-v1-128k','moonshot-v1-32k','moonshot-v1-8k']},
+               /* 2026-11-27 该账号实测 /v1/models：只剩 kimi-k3 / kimi-k3.1-pro，旧候选已下线 */
+               models:['kimi-k3','kimi-k3.1-pro']},
   zhipu:      {label:'智谱 GLM',        base:'https://open.bigmodel.cn/api/paas/v4',
                models:['glm-4.6','glm-4-plus','glm-4-air','glm-4-flash']},
   minimax:    {label:'MiniMax',         base:'https://api.minimax.chat/v1',
@@ -11573,7 +12154,15 @@ var PROVIDER_CATALOG = {
                models:['MiniMax-M3.1-Flash','MiniMax-M3','MiniMax-M2.7','MiniMax-M2.7-highspeed',
                        'MiniMax-M2.5','MiniMax-M2.5-highspeed','MiniMax-M2.1','MiniMax-M2.1-highspeed','MiniMax-M2']},
   ark:        {label:'火山方舟（豆包）', base:'https://ark.cn-beijing.volces.com/api/v3',
-               models:['doubao-seed-1.6','doubao-pro-32k','doubao-lite-32k']},
+               /* 2026-11-27 实测：doubao-seed-1.6 / doubao-pro-32k / doubao-lite-32k 均已下线
+                  （InvalidEndpointOrModel.NotFound），换成本账号 /v3/models 真实返回里的
+                  对话模型候选。注意「候选存在」≠「已开通」：未开通时上游回 404 + ModelNotOpen，
+                  平台会提示「该账号尚未开通这个模型」，需要到方舟控制台开通。 */
+               models:['doubao-seed-2-1-pro-260915','doubao-seed-2-1-lite-260915',
+                       'doubao-seed-2-1-turbo-260628','doubao-seed-2-0-pro-260215',
+                       'doubao-seed-2-0-lite-260428','doubao-seed-2-0-mini-260428',
+                       'doubao-seed-character-251128','doubao-seed-evolving',
+                       'doubao-smart-router-250928']},
   hunyuan:    {label:'腾讯混元',        base:'https://api.hunyuan.cloud.tencent.com/v1',
                models:['hunyuan-turbos-latest','hunyuan-turbo','hunyuan-pro']},
   spark:      {label:'讯飞星火',        base:'https://spark-api-open.xf-yun.com/v1',
@@ -11603,19 +12192,76 @@ var PROVIDER_CATALOG = {
   ollama:     {label:'Ollama（本地）',  base:'http://127.0.0.1:11434/v1',
                models:['qwen2.5:7b','qwen2.5:14b','llama3.1:8b']},
   custom:     {label:'自定义（OpenAI 兼容）', base:'',
-               models:[]}
+               /* 自建网关没有「官方默认模型」；这里只给几个常见名做 datalist 预设，
+                  真正的模型名仍可手输（见 mfModelField）——私有部署不可能穷举。 */
+               models:['qwen-plus','deepseek-chat','gpt-4o-mini','glm-4-flash','kimi-k3']}
 };
-/* PROVIDER_LABELS / MODEL_NAMES 由目录派生（上面的空对象在这里被填满），
-   避免「下拉文案」和「模型候选」两处各写一份、改了一处忘了另一处。 */
+/* PROVIDER_LABELS 由目录派生（上面的空对象在这里被填满），
+   避免「下拉文案」和「模型候选」两处各写一份、改了一处忘了另一处。
+   （原来的 MODEL_NAMES 只服务于已删掉的 model-name datalist，2026-11-27 随之下线） */
 Object.keys(PROVIDER_CATALOG).forEach(function(k){ PROVIDER_LABELS[k] = PROVIDER_CATALOG[k].label; });
-var MODEL_NAMES = {};
-Object.keys(PROVIDER_CATALOG).forEach(function(k){ MODEL_NAMES[k] = PROVIDER_CATALOG[k].models || []; });
+/* 高级参数的**预设档位**（2026-11-27 按用户要求：除密钥外不再让用户手打）。
+   为什么要预设而不是 number 输入：
+     · 手打的温度/top_p 一旦超出范围，要到请求上游才报错，报错还说不到点上；
+     · 各厂商对 max_tokens 上限不同，写 99999 必然被上游 400。
+   空串 = 「跟随平台/供应商」，保持原有「留空即继承」的语义（后端拿到 undefined 不会写成 0）。 */
+var MF_NUM = {
+  temp:   ['', '0', '0.1', '0.2', '0.3', '0.5', '0.7', '1.0', '1.3', '1.5', '2.0'],
+  topP:   ['', '0.1', '0.3', '0.5', '0.7', '0.8', '0.9', '0.95', '1.0'],
+  maxTok: ['', '512', '1024', '2048', '4096', '8192', '16384', '32768', '65536'],
+  timeout:['', '15', '30', '60', '90', '120', '180', '300', '600'],
+  retry:  ['', '1', '2', '3', '4', '5']
+};
+var MF_NUM_HINT = {
+  temp: '跟随平台', topP: '不下发', maxTok: '不下发', timeout: '跟随平台', retry: '跟随平台'
+};
+function mfNumOptions(list, hint){
+  return list.map(function(v){
+    return '<option value="'+esc(v)+'">'+(v === '' ? '留空 = ' + (hint || '跟随平台') : v)+'</option>';
+  }).join('');
+}
+/* 自建/本地网关的常见地址：私网部署的用户没有公网域名，只给厂商云地址等于逼他手打 */
+var MF_EXTRA_BASES = ['http://127.0.0.1:8000/v1', 'http://127.0.0.1:8001/v1',
+                      'http://127.0.0.1:11434/v1', 'http://localhost:11434/v1',
+                      'http://127.0.0.1:3000/v1'];
+function mfBaseOptions(c){
+  c = c || {};
+  var seen = {}, out = [];
+  var push = function(v, label){
+    if(!v || seen[v]) return;
+    seen[v] = 1;
+    out.push('<option value="'+esc(v)+'">'+txt(label)+'</option>');
+  };
+  push(c.base, c.base ? (c.base + '（供应商默认）') : '');
+  MF_EXTRA_BASES.forEach(function(u){ push(u, u + '（自建/本地网关）'); });
+  return '<option value="">留空 = 用该供应商默认地址</option>' + out.join('');
+}
+function mfModelOptions(c){
+  c = c || {};
+  var models = c.models || [];
+  return '<option value="">留空 = 用该供应商默认模型' + (models[0] ? '（' + txt(models[0]) + '）' : '') + '</option>'
+    + models.map(function(m){ return '<option value="'+esc(m)+'">'+txt(m)+'</option>'; }).join('');
+}
+/* 自建 / 私有化网关的模型名必须允许手输：vLLM、Ollama、自定义网关的模型名是站点自己起的
+   （如 my-finetune-v3），下拉永远穷举不到。只给预设等于把私有部署的配置路径废掉，
+   与「保持原有功能不变」冲突。所以这三类用「datalist 预设 + 可手输」，云厂商仍是纯下拉。 */
+var MF_FREE_MODEL_PROVIDERS = { custom: 1, vllm: 1, ollama: 1 };
+function mfModelField(providerKey, c){
+  c = c || {};
+  var models = c.models || [];
+  if(MF_FREE_MODEL_PROVIDERS[providerKey]){
+    return '<input id="mfModel" list="mfModelList" autocapitalize="off" autocorrect="off" spellcheck="false" '
+      + 'placeholder="留空 = 用该供应商默认模型；私有模型名可直接输入">'
+      + '<datalist id="mfModelList">'
+      + models.map(function(m){ return '<option value="'+esc(m)+'"></option>'; }).join('')
+      + '</datalist>';
+  }
+  return '<select id="mfModel">' + mfModelOptions(c) + '</select>';
+}
 function modelCreateHtml(){
   var provs = Object.keys(PROVIDER_CATALOG).map(function(k){ return '<option value="'+k+'">'+txt(PROVIDER_CATALOG[k].label)+'</option>'; }).join('');
-  var allNames = [];
-  Object.keys(MODEL_NAMES).forEach(function(k){ allNames = allNames.concat(MODEL_NAMES[k]); });
-  var dl = '<datalist id="mfModelList">' + allNames.map(function(n){ return '<option value="'+esc(n)+'"></option>'; }).join('') + '</datalist>';
-  return '<div class="mod-form">' + dl +
+  var c0 = PROVIDER_CATALOG[Object.keys(PROVIDER_CATALOG)[0]] || {base:'', models:[]};
+  return '<div class="mod-form">' +
     '<label>名称<input id="mfName" maxlength="64" placeholder="如：我的 DeepSeek"></label>' +
     '<label>供应商<select id="mfProvider">'+provs+'</select></label>' +
     '<label>API Key<div class="mf-keyrow">' +
@@ -11626,18 +12272,19 @@ function modelCreateHtml(){
     '<label class="mod-switch"><input id="mfShare" type="checkbox"> 允许共享给同事（被邀请人消耗记在你名下）</label>' +
     '<label>备注（可选）<input id="mfRemark" maxlength="255" placeholder="如：团队报销用"></label>' +
     /* 主表单只留「选供应商 + 填 Key」这两步（2026-11-05 按用户意见精简）：
-       接口地址与模型名是**同一件事的补充说明**（留空即用该供应商的默认），
-       摆在主表单里会让人以为「必填」而停下来，所以并进高级参数，默认收起。
-       id/提交逻辑不变，只是位置变了。 */
-    '<details class="mod-adv"><summary>高级参数（接口地址 / 模型名 / 调优项，留空即跟随供应商与平台）</summary>' +
+       接口地址与模型名是**同一件事的补充说明**，摆在主表单里会让人以为「必填」而停下来，
+       所以并进高级参数，默认收起。id/提交逻辑不变，只是位置变了。
+       2026-11-27：高级参数里除密钥外**全部改成预设选项**，不再要求用户手打
+       （手打 URL / 模型名最容易写出后端不认的值，报错还看不懂）。 */
+    '<details class="mod-adv"><summary>高级参数（接口地址 / 模型名 / 调优项，默认跟随供应商与平台）</summary>' +
       '<div class="mod-adv-body">' +
-        '<label>接口地址（可选）<input id="mfBase" placeholder="留空 = 用该供应商默认地址"></label>' +
-        '<label>模型名（可选）<input id="mfModel" list="mfModelList" placeholder="留空 = 用该供应商默认模型"></label>' +
-        '<label>温度 temperature<input id="mfTemp" type="number" step="0.05" min="0" max="2" placeholder="留空 = 跟随平台"></label>' +
-        '<label>核采样 top_p<input id="mfTopP" type="number" step="0.05" min="0" max="1" placeholder="留空 = 不下发"></label>' +
-        '<label>单次输出上限 max_tokens<input id="mfMaxTok" type="number" step="256" min="0" max="65536" placeholder="留空 = 不下发"></label>' +
-        '<label>请求超时（秒）<input id="mfTimeout" type="number" step="5" min="5" max="600" placeholder="留空 = 跟随平台"></label>' +
-        '<label>重试次数（含首次）<input id="mfRetry" type="number" step="1" min="1" max="5" placeholder="留空 = 跟随平台"></label>' +
+        '<label>接口地址<select id="mfBase">'+mfBaseOptions(c0)+'</select></label>' +
+        '<label>模型名<div id="mfModelWrap">'+mfModelField(Object.keys(PROVIDER_CATALOG)[0], c0)+'</div></label>' +
+        '<label>温度 temperature<select id="mfTemp">'+mfNumOptions(MF_NUM.temp, MF_NUM_HINT.temp)+'</select></label>' +
+        '<label>核采样 top_p<select id="mfTopP">'+mfNumOptions(MF_NUM.topP, MF_NUM_HINT.topP)+'</select></label>' +
+        '<label>单次输出上限 max_tokens<select id="mfMaxTok">'+mfNumOptions(MF_NUM.maxTok, MF_NUM_HINT.maxTok)+'</select></label>' +
+        '<label>请求超时（秒）<select id="mfTimeout">'+mfNumOptions(MF_NUM.timeout, MF_NUM_HINT.timeout)+'</select></label>' +
+        '<label>重试次数（含首次）<select id="mfRetry">'+mfNumOptions(MF_NUM.retry, MF_NUM_HINT.retry)+'</select></label>' +
         '<label class="mod-switch"><input id="mfStream" type="checkbox" checked> 流式输出（关掉走非流式，兼容不支持的网关）</label>' +
       '</div>' +
     '</details>' +
@@ -11661,21 +12308,26 @@ function bindModelCreate(){
   };
   var pasteBtn = body.querySelector('#mfPaste');
   if(pasteBtn && key) pasteBtn.onclick = function(){ oaPasteIntoKey(key); };
-  /* 换供应商时把「接口地址 / 模型名」带到该厂家的默认值（2026-11-05）。
-     为什么需要：这两个输入框留空时，后端/agent 会沿用**平台该供应商**的地址，
+  /* 换供应商时重建「接口地址 / 模型名」的候选，并把值落到该厂家的默认项（2026-11-05 / 2026-11-27）。
+     为什么必须跟着切：这两个字段留空时，后端/agent 会沿用**平台**的地址，
      于是「选了 Kimi 却没填地址」实际打到 DeepSeek 的域名上，报一个看不懂的 401/404。
-     只在字段为空、或上一次是我们自己填的情况下覆盖，用户手填的值不动。 */
+     现在两项都是预设下拉，切厂商直接换候选 + 选中默认值，用户不可能选到别的厂商的模型名。 */
   var prov = body.querySelector('#mfProvider');
-  var baseIn = body.querySelector('#mfBase'), modelIn = body.querySelector('#mfModel');
-  var lastAuto = { base: '', model: '' };
+  var baseIn = body.querySelector('#mfBase'), modelWrap = body.querySelector('#mfModelWrap');
   if(prov){
     prov.onchange = function(){
       var c = PROVIDER_CATALOG[prov.value] || {base:'', models:[]};
-      if(baseIn && (!baseIn.value.trim() || baseIn.value.trim() === lastAuto.base)){
-        baseIn.value = c.base || ''; lastAuto.base = baseIn.value;
+      if(baseIn){
+        baseIn.innerHTML = mfBaseOptions(c);
+        baseIn.value = c.base || '';
+        /* 自定义厂商没有预设地址：保持「留空」并说明，避免下拉里空着像坏了 */
+        if(!c.base) baseIn.options[0].textContent = '留空 = 用该供应商默认地址';
       }
-      if(modelIn && (!modelIn.value.trim() || modelIn.value.trim() === lastAuto.model)){
-        modelIn.value = (c.models && c.models[0]) || ''; lastAuto.model = modelIn.value;
+      if(modelWrap){
+        /* 控件类型本身随厂商变：云厂商给纯下拉，自建/私有部署给「预设 + 可手输」 */
+        modelWrap.innerHTML = mfModelField(prov.value, c);
+        var mi = modelWrap.querySelector('#mfModel');
+        if(mi) mi.value = (c.models && c.models[0]) || '';
       }
     };
   }
@@ -12286,13 +12938,23 @@ function renderOaBill(){
     if(cnt) cnt.textContent = list.length ? ('最近 ' + Math.min(list.length, 20) + ' 条') : '';
     box.innerHTML = list.length
       ? list.slice(0, 20).map(function(b){
+          /* 金额与「本笔单价」都取账本快照（b.amountYuan / b.inputPricePerMillion…）：
+             拿当前单价乘历史词元会算错，改价后前后对不上账。 */
+          var money = (b.amountYuan != null && String(b.amountYuan) !== '')
+            ? ' · ¥' + Number(b.amountYuan).toFixed(4) : '';
+          var price = (b.inputPricePerMillion != null)
+            ? '入 ¥' + Number(b.inputPricePerMillion) + ' / 出 ¥' + Number(b.outputPricePerMillion) + ' 每百万'
+            : '';
           return '<div class="lrow">' + ic('wallet') +
-            '<div class="txt"><div class="t1">' + txt(billSourceLabel(b)) + '</div>' +
-            '<div class="t2">' + txt(dt(b.createdAt)) + '</div></div>' +
+            '<div class="txt"><div class="t1">' + txt(billSourceLabel(b)) + money + '</div>' +
+            '<div class="t2">' + txt(dt(b.createdAt)) + (price ? ' · ' + txt(price) : '') + '</div></div>' +
             '<span class="num" style="font-weight:700">+' + qn(billTokens(b)) + '</span></div>';
         }).join('')
       : empty('本月还没有用量记录');
   }
+  /* 换算标准（词元 → 元）：放在流水**下面**，先看「我花了多少」，再看「怎么算的」 */
+  var basis = $o('oaBillBasis');
+  if(basis && typeof billingBasisHtml === 'function') basis.innerHTML = billingBasisHtml();
 }
 
 /* ② 我的操作记录 */
@@ -13037,10 +13699,12 @@ function mcpToggleTools(code){
 }
 
 /* 状态 chip 唯一映射（严格按 docs/58 §2.3，前端只做字典，不二次推断）
-   TENANT 型（docs/92）没有「个人连接」概念：就绪 = 租户已接入并启用，
-   未就绪 = 租户未接入/已停用，文案要指向租户管理员而不是让用户自己去连接。 */
+   TENANT / RESTRICTED 型（docs/92 + V119）没有「个人连接」概念：就绪 = 租户已接入并启用，
+   未就绪 = 租户未接入/已停用/未在平台白名单，文案指向管理员而不是让用户自己去连接。
+   RESTRICTED 是专项能力（非遗），非白名单租户的 configHint 由后端给「未在平台授权名单内」。 */
+function isTenantScopedMode(m){ return m === 'TENANT' || m === 'RESTRICTED'; }
 function connStatusChip(c){
-  if(c.accessMode === 'TENANT'){
+  if(isTenantScopedMode(c.accessMode)){
     return c.configReady === false ? chip('wait','租户未接入') : chip('due','租户已接入');
   }
   if(c.configReady === false) return chip('wait','待管理员配置');
@@ -13053,7 +13717,7 @@ function connStatusChip(c){
 
 function connCardHtml(c){
   var icKey = (c.icon === 'mail') ? 'mail' : 'people';
-  var tenantMode = (c.accessMode === 'TENANT');
+  var tenantMode = isTenantScopedMode(c.accessMode);
   var sub = '';
   if(tenantMode){
     /* 按租户接入：hint 由后端 configReady 给出，是可执行提示（找谁、做什么），
@@ -14002,7 +14666,19 @@ async function oaSend(){
   if(S.pendingFiles && S.pendingFiles.length) userHtml += attachMetaLine(S.pendingFiles);
   oaPushBub('user', userHtml);
 
-  var bubble = oaPushBub('ai', '<span class="tx"><span class="typing"><i></i><i></i><i></i></span></span>');
+  /* 额度准入（与经典形态同一判据）：OA 形态原先**没有**这道预检，额度耗尽时用户拿到的是
+     「请求失败：可用词元额度已用完…」——红字长得像功能坏了（2026-11-27 截图里就是这样，
+     用户把它报成「AI 问答检索报错」）。这里改成发气泡前先判，给可操作的三选一。
+     判据仍以服务端 /quota 的 exhausted 为唯一口径（不能用 state.left<=0：初始为 0 会误杀）。 */
+  if(state.quotaInfo && state.quotaInfo.exhausted === true){
+    oaPushBub('ai', '词元额度已用完（累计已用 ' + fmt(state.quotaInfo.used || 0) +
+      ' / 额度 ' + fmt((state.quotaInfo.quota || 0) + (state.quotaInfo.free || 0)) + '）。你可以：' +
+      '<div class="bub-meta">① 购买词元包（我的 - 额度与账单）<br>② 联系管理员扩容或分配额度</div>');
+    return;
+  }
+
+  var who0 = (S.worker && S.worker.name) || (S.expert && S.expert.name);
+  var bubble = oaPushBub('ai', '<span class="tx">' + thinkPlanHtml(effectiveQ, who0, S.kbOn) + '</span>');
   if(!bubble) return;
   // 流式文本必须写进 .tx —— 直接写 bubble.textContent 会把三角节点一起抹掉（三角会凭空消失）
   var tx = bubble.querySelector('.tx');
@@ -14045,8 +14721,15 @@ async function oaSend(){
     tx.innerHTML = fmt ? fmt(text) : txt(text);
   }
   var h = {
-    onDelta: function(t){ text += t; tx.textContent = text; oaScrollDock(); oaLayoutTails(); },
+    onStarted: function(p){ thinkSetModel(bubble, p); },
+    onThink: function(t){ if(thinkEnabled()) thinkLiveAppend(bubble, t); },
+    onDelta: function(t){
+      var tk = bubble.querySelector('.think:not([data-think-live])');
+      if(tk && !thinkEnabled()) tk.remove();
+      text += t; tx.textContent = text; oaScrollDock(); oaLayoutTails();
+    },
     onCompleted: function(p){
+      if(typeof thinkLiveDone === 'function') thinkLiveDone(bubble);
       // 与经典形态同口径：delta 没收到但服务端有正文时，以完成帧为准（防「本次未返回内容」）
       if(!text){
         var c = p && (p.content || (p.data && p.data.content));
@@ -14064,9 +14747,9 @@ async function oaSend(){
       errMsg = oaHumanRunError(errText(err, {withId:true})) || '未知错误';
       tx.style.color = 'var(--red)';
     },
-    onClarification: function(p){ clar = p; oaRenderAnsNow(); },
-    onForm: function(p){ form = p; oaRenderAnsNow(); },
-    onConfirm: function(p){ cfm = p; oaRenderAnsNow(); },
+    onClarification: function(p){ clar = p; thinkToWait(bubble); oaRenderAnsNow(); },
+    onForm: function(p){ form = p; thinkToWait(bubble); oaRenderAnsNow(); },
+    onConfirm: function(p){ cfm = p; thinkToWait(bubble); oaRenderAnsNow(); },
     // 会话内数字人自动转交：每收到一帧即时应用（后续 message.delta 要显示在新数字人名下）。
     // 不回退到 while 收口处重放——幂等已保证安全。
     onHandoff: function(p){ handoff = p; oaApplyHandoff(p); },
@@ -14172,7 +14855,7 @@ async function oaSend(){
       // 与经典形态同口径：errored 时不许被兜底文案覆盖；且必须嵌在 `if(!text)` 内
       // （写成 `if(!text && !errored)` 会掉进 else 用 formatAnswer('') 把报错冲成空）。
       if(errored){
-        tx.textContent = '生成失败：' + errMsg;
+        if(!thinkToError(bubble, errMsg)) tx.textContent = '生成失败：' + errMsg;
       } else {
         // 空输出要给出原因归类，不能只让用户「再问一次」。
         tx.textContent = cancelled ? '已取消，未执行任何操作。'
@@ -14194,6 +14877,15 @@ async function oaSend(){
     }else{
       tx.textContent = '请求失败：' + oaHumanRunError(e.message || '请检查网络或后端服务');
       tx.style.color = 'var(--red)';
+      /* 额度耗尽：立刻拉一次 /quota，让**下一次**提问命中上面的预检（给出可操作三选一）。
+         不刷新的后果：state.quotaInfo 还是旧的 exhausted=false，用户会一直撞这行红字。 */
+      try{
+        if(e && (e.errorCode === 'QUOTA_EXCEEDED' || /QUOTA|额度已用完/.test(String(e.message || '')))){
+          state.quotaInfo = await API.quota();
+          applyQuota(state.quotaInfo);
+          updateQuotaUI();
+        }
+      }catch(_){ }
     }
   }finally{
     S.busy = false;
@@ -14364,7 +15056,7 @@ function oaLoadPlusConns(){
     if(!items.length){ box.innerHTML = '<div class="pm-empty">暂无可用的连接器</div>'; return; }
     box.innerHTML = items.map(function(c){
       var st = c.status;
-      var tenantMode = (c.accessMode === 'TENANT');
+      var tenantMode = isTenantScopedMode(c.accessMode);
       var connected = st === 'CONNECTED';
       var disabled = st === 'DISABLED';               // 持久关闭（授权仍在）
       /* 开关态 = 授权有效 且 本次对话未禁用它；持久关闭的即使未 mute 也必须是 off */
@@ -15481,6 +16173,10 @@ async function oaResumeConversation(id, restored){
       if(isUser && m.attachments && m.attachments.length) histHtml += attachMetaLine(m.attachments);
       oaPushBub(isUser ? 'user' : 'ai', histHtml, {ans:!isUser});
     });
+    // 只有提问没有回答：明确说「上一轮被中断」，别让用户以为历史记录丢了
+    if(msgs.length && !msgs.some(function(m){
+      return m && m.role !== 'user' && String(m.content || '').trim();
+    })) oaPushBub('ai', '上一轮在生成过程中被中断，没有留下回答。直接输入问题重新提问即可。');
     S.view = 'home'; oaGo('home');
     if(list && !list.querySelector('.oa-who')){
       var d = document.createElement('div');
@@ -15532,6 +16228,21 @@ function bind(){
   ROBOT = $o('oaRobot');
   if(ROBOT) ROBOT.onclick = oaOpenSheet;
 
+  /* 非遗快捷问（2026-11-27）：点一下就把问题填进输入框并直接发出。
+     走 oaSend 而不是复制一份发送逻辑 —— 额度预检、知识库开关、思考模式都在那条链路上，
+     另起一条会绕开它们（本项目「同一个动作两套实现」的老坑）。 */
+  var feiyi = $o('oaFeiyiChips');
+  if(feiyi) feiyi.querySelectorAll('[data-feiyi]').forEach(function(el){
+    el.onclick = function(){
+      var q = String(el.dataset.feiyi || '').trim();
+      var inp = $o('oaInput');
+      if(!q || !inp || S.busy) return;
+      inp.value = q;
+      oaSyncInput();
+      oaSend();
+    };
+  });
+
   var tabs = $o('oaTabs');
   if(tabs) tabs.querySelectorAll('.tab').forEach(function(t){
     t.onclick = function(){ oaGo(t.dataset.view); };
@@ -15548,6 +16259,7 @@ function bind(){
   if(attach) attach.onclick = function(){ oaOpenPlusMenu(); };
   /* 「知识库」对话级开关 chip：与经典态互不干扰，翻转 S.kbOn 并随 createRun 下发 kb_on */
   var kbChip = $o('oaKbChip'); if(kbChip) kbChip.onclick = oaToggleKB;
+  try{ thinkSyncChips(); }catch(e){}   // 两个形态的「思考」chip 按本地偏好回填一次
   var attachFile = $o('oaAttachFile');
   if(attachFile) attachFile.onchange = function(){ onOaAttachFiles(attachFile); };
   /* 语音输入：按住说话 → 后端转文字 → 复用 oaSend 发出（录音模块与经典形态共用 bindVoice） */

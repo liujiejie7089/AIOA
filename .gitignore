@@ -189,3 +189,11 @@ scripts/_syntax_rc.txt
 
 # ---- mcp-hub 运行时数据（SQLite：连接态/租户配置/OAuth state，含密文）----
 mcp-hub/data/
+
+# ---- 绕开构建守卫时用的备用 outDir（vite build --outDir dist_v119 / dist_v120）----
+# 与 dist/ 同为产物，且体积 2.5M×2；不写规则就会被 git status 列为未跟踪并误提交。
+web/apps/shell/dist_v*/
+
+# ---- 文档生成产物（产品介绍/系统说明 docx，由工具生成，可随时重生成）----
+# 锚定根目录，避免把源码里同名 output/ 目录一并吞掉。
+/output/

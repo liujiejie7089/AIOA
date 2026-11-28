@@ -2223,3 +2223,92 @@ MiniMax 404 实测：`{"type":"insufficient_balance","message":"The model 'MiniM
 2026-11-07 截图 21:08，库里 12:00 后却无任何 run（最新 00:27）；
 同期 Java 日志 `HikariPool clock leap delta=18h36m7s` 是机器休眠旁证。
 别把「复现截图原现场」当完成标准 ⇒ 改为复现**同一条代码路径**并修掉确定缺陷。
+
+## 117. 同帧写入又移除让 MutationObserver 验收假 FAIL
+
+2026-11-27「回答前思路」验收：`run.started` 把真实模型名写进 `.think`，首段 `message.delta`
+又在同一 JS tick 把整块移除。若两段帧落在同一个 SSE 读缓冲里，`MutationObserver` 的微任务回调
+执行时节点已不存在 ⇒ T2 偶发 `think gone` / `未观察到模型名`。
+修法：验收时在页面内包装 `thinkSetModel`，只在目标节点存在且 `p.model` 真值时同步留痕；
+不要用「事后看 DOM」或截图耗时当判据。另：`POST /api/v1/runs` 不存在，真实端点是
+`POST /api/v1/conversations/{id}/runs`（body `text`/`kb_on`，返回 `data.runId`）。
+
+## 118. 单价写死 + 全量工具注入 + 缓存字段丢弃 = 账本虚高 144 倍
+
+2026-11-27 用户问「为什么词元这么贵」。前端 `BillingView.vue` 写死 ¥0.00012/词元
+（= ¥120/百万），官方 Flash 高峰价只有输入 ¥2/百万、输出 ¥8/百万、命中 ¥0.04/百万；
+同时 93 个工具定义每轮全量注入，DeepSeek 返回的 `prompt_cache_hit_tokens` 又被丢弃，
+全部按未命中计价。三处叠加 ⇒ 同题 ¥4.63 vs 实际 ¥0.032。
+修法：单价进 `model_price` 表且按模型解析、按意图/工具族收窄 MCP 清单、缓存字段一路透传并在
+`token_ledger` 快照单价与金额。改价只影响新流水，历史用 `price_source` 标注口径。
+另：反射测试按**全参数签名**匹配，产品给 `forward`/`completeRun` 加参数时必须同步改
+`RunServiceHitlTest`；`BigDecimal.valueOf("0.04")` 不存在，要用 `new BigDecimal("0.04")`。
+
+## 119. 真机验证别用 admin 发 run：额度耗尽会伪装成「模型没接通」
+
+2026-11-27 V117 验收，C 段用 `admin/Admin@123` 发 run 直接 `QUOTA_EXCEEDED`，
+但管理端校验、用户端目录与 H5 选择全对 —— 这是**账号额度**问题，不是模型路由问题。
+普通用户 `zhangsan/User@123` 当日 `left>100万` 时同一链路顺畅。
+判据：`run.started.model` 要看 SSE，先确认 `POST /conversations/{id}/runs` 返回 200 信封；
+`code=QUOTA_EXCEEDED` 应单独归类，不能算作模型选择失败。
+
+## 120. httpx 的 GET 没有 `stream=` 参数
+
+`httpx.Client.get(..., stream=True)` 会直接 `TypeError: Client.get() got an unexpected keyword argument 'stream'`。
+读 SSE 要用 `with client.stream("GET", url, headers=..., timeout=(15, 180)) as resp: raw = resp.read()`。
+
+## 121. Element Plus el-select 验收要点
+
+readonly input 的 `input_value()` 恒为空，选中文本要读 `el-select__wrapper` 的可见文本；
+点击也要点 wrapper，直接点 input 会被 `.el-select__selected-item` 层截获并超时。
+另外「选厂商带出表单」必须整组联动（Base URL + 模型候选 + Key 环境变量 + 清旧 Key），
+只换模型名会把 A 家 Key 装到 B 家地址上。
+
+## 122. 永久故障被当限流重试：429 + suspended 白等几十秒
+
+2026-11-27 Kimi 账号被 suspended，上游回 429。`_RETRYABLE_STATUS` 只看状态码就当限流
+连试 3 次（外加 0.8s/1.6s 退避与每次上游完整返回），用户拿到「账号不可用」要等几十秒。
+修法：`errors._BALANCE_HINTS` 加 `suspended`/`account disabled` 等措辞，
+`UpstreamError.retryable` 改为「状态码候选 ∧ `errors.upstream_payload()['retryable']`」——
+两处口径必须统一，否则「文案说去充值、后台还在重试」。瞬时 500
+（`unknown error, 999`）仍照常重试，别把可恢复故障一起关掉。
+
+## 123. 别用 `model_config` 表判 model_ref 失效
+
+旧会话残留 `model_ref=minimax`（配置已删）导致 47.4s 慢失败，容易想到
+「Java 侧查表不存在就回落默认」。**不能这么做**：agent 有 19 个内置 provider key
+（`echo`/`dashscope`/`vllm`/`ollama`…）本来就不在 `model_config` 表里，查不到即回落会误伤。
+agent `llm.resolve()` 已有未知/停用回落 + 默认不可用时降级 echo，重启又按 DB 全量清 stale 键，
+Java 侧再加一层既重复又危险。
+
+## 124. Playwright 截图被 Google Fonts 挂住
+
+`user-client/index.html` 引了 `fonts.googleapis.com`；本机不通外网时 `Page.screenshot`
+卡在 "waiting for fonts to load..." 直到 30s 超时，看起来像功能挂了。
+验收脚本要在 `new_page()` 后 `route("**/fonts.googleapis.com/**", abort)` 与
+`**/fonts.gstatic.com/**`，并给截图显式 `timeout=15_000`。
+另：旧哨兵 `_check_model_upstream_retry.py` 的 R6/S1 断言随 docs/73 契约变化过时
+（错误帧整包外发统一载荷、原始串只进日志、不再有 `detail`）：先核对实现再改断言，不许直接放宽。
+
+## 125. `el-select` 内部 input 没有 `readonly` 属性，别按属性判「自由输入」
+
+Element Plus 2.14 的 `el-select` 渲染 `<input class="el-select__input">`，
+`get_attribute("readonly")` 为 `None`、DOM 属性 `readOnly` 也是 `false`
+（2026-11-27 现场 dump）。所以「除 API Key 外不许自由输入」这类判据**不能用 readonly 判定**，
+否则 6 个下拉全部误报成输入框。正确判据两层：
+
+1. 来源：文本输入必须在 `.el-select` 内（值受选项约束），唯一独立文本框是 API Key（password）；
+2. 行为：点进下拉手输文本 ⇒ 选中值不变、关掉下拉 `input.value` 回到空。
+
+同一批还有两个 EP 坑：必填项可访问名带 `*` 前缀；`模型名称` 是
+`后端模型名称（请求体 model）` 的子串 ⇒ `get_by_role(name=)` 必须 `^\*?\s*` 锚定开头，
+否则 strict mode violation。
+
+## 126. e2e 大面积失败先看 `tenant_quota`
+
+`_e2e_model_account.py` 一次跑出 6 项 FAIL，失败链是同一个：
+「用共享账号跑完一轮对话 — []」→ rid=None → 账本/归属/统计 5 项级联。
+根因不是代码：邀请者 user 7 `quota_tokens=419095` 但 `used_tokens=446331` **额度已耗尽**，
+run 在 `RunService.start()` 的准入闸直接 403 `QUOTA_EXCEEDED`，SSE 自然没有帧。
+临时 `quota_tokens=used_tokens+800000` 后 **46/46 ALL PASS**，验证完把 quota 恢复原值。
+判据：`rid` 为空 + 账本无行 + 被邀请人额度没动 ⇒ 就是准入闸拦的，不要改断言。

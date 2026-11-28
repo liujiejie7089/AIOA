@@ -8,6 +8,7 @@ import cn.aios.org.service.ApprovalFlowService;
 import cn.aios.org.service.LeaveService;
 import cn.aios.org.support.OrgGuard;
 import cn.aios.security.AuthUser;
+import cn.aios.security.PermissionCatalog;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -127,8 +128,9 @@ public class WorkflowController {
     /** 审批轨迹（按节点顺序）。 */
     @GetMapping("/workflow/orders/{orderId}/timeline")
     public ApiResponse<List<Map<String, Object>>> timeline(@PathVariable Long orderId) {
-        guard.requireApprover();
-        return ApiResponse.ok(flowService.timeline(orderId));
+        AuthUser u = guard.requireApprover();
+        // H3：必须带 actor 走越权校验，否则可遍历 orderId 跨租户读审批意见
+        return ApiResponse.ok(flowService.timeline(orderId, u));
     }
 
     // ================================================================== 六期：加签 / 子流程（V60）
@@ -244,6 +246,10 @@ public class WorkflowController {
     @PostMapping("/leave/requests")
     public ApiResponse<Map<String, Object>> submitLeave(@RequestBody Map<String, Object> body) {
         AuthUser u = guard.requireOrgUser();
+        // 三级层级：发起申请是写动作，普通观众只读（与知识库上传同一口径）。
+        if (PermissionCatalog.isViewer(u)) {
+            throw BizException.forbidden(PermissionCatalog.viewerDenied("发起申请"));
+        }
         return ApiResponse.ok(leaveService.submit(u, body));
     }
 

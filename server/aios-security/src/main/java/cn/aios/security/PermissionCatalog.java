@@ -205,10 +205,32 @@ public final class PermissionCatalog {
     public static final String ROLE_ORG_ADMIN = "ROLE_ORG_ADMIN";
     public static final String ROLE_DEPT_LEADER = "ROLE_DEPT_LEADER";
     public static final String ROLE_MEMBER = "ROLE_MEMBER";
+    /**
+     * 普通观众（只读层级，2026-11-27 需求「用户权限设普通观众 / 普通员工 / 管理员三个层级」）。
+     *
+     * <p><b>为什么新增角色而不是改现有角色</b>：现网已有 370+ 用户绑定在
+     * ROLE_MEMBER / ROLE_USER 等角色上，改语义等于给所有人换权限；新增一个「只读」角色，
+     * 让管理员按人授予，存量账号零影响。</p>
+     *
+     * <p>观众能做什么：提问、检索知识库、看项目与文档（读）；不能做写动作
+     * （上传资料、创建数字员工、发起申请等）—— 写闸落在各控制器，见
+     * {@link #isViewer}。</p>
+     */
+    public static final String ROLE_VIEWER = "ROLE_VIEWER";
 
     /** 所有登录用户。 */
     private static final Set<String> ALL = Set.of(
             ROLE_ADMIN, ROLE_USER, ROLE_TENANT_ADMIN, ROLE_ORG_ADMIN, ROLE_DEPT_LEADER, ROLE_MEMBER);
+    /**
+     * 登录用户 ∪ 普通观众：用于**只读类**权限（对话、检索、看项目/文档）。
+     *
+     * <p>刻意不把 ROLE_VIEWER 塞进 {@link #ALL}：那样观众会顺带拿到
+     * {@code WORKER_CREATE} / {@code PROJECT_MANAGE} / {@code GITEE_BIND} 等写权限，
+     * 层级就名存实亡了。</p>
+     */
+    private static final Set<String> READERS = Set.of(
+            ROLE_ADMIN, ROLE_USER, ROLE_TENANT_ADMIN, ROLE_ORG_ADMIN, ROLE_DEPT_LEADER,
+            ROLE_MEMBER, ROLE_VIEWER);
     /** 租户管理员级：系统管理员 + 租户管理员。 */
     private static final Set<String> TENANT_ADMINS = Set.of(ROLE_ADMIN, ROLE_TENANT_ADMIN);
     /** 机构管理员级：租户管理员级 + 企业管理员。 */
@@ -237,10 +259,11 @@ public final class PermissionCatalog {
 
     /** 权限码 → 允许的角色。 */
     private static final Map<String, Set<String>> GRANTS = Map.ofEntries(
-            Map.entry(CHAT_BASIC, ALL),
-            Map.entry(KB_READ, ALL),
+            // 只读类：观众也持有（对话 / 检索 / 看项目与文档）
+            Map.entry(CHAT_BASIC, READERS),
+            Map.entry(KB_READ, READERS),
+            Map.entry(WORKER_USE, READERS),
             Map.entry(DOC_DRAFT, ALL),
-            Map.entry(WORKER_USE, ALL),
             Map.entry(WORKER_CREATE, ALL),
             Map.entry(WORKER_EDIT_SELF, ALL),
             Map.entry(WORKER_MANAGE, WORKER_MANAGERS),
@@ -250,17 +273,17 @@ public final class PermissionCatalog {
             Map.entry(EXPERT_MANAGE, EXPERT_MANAGERS),
             Map.entry(APPROVAL_LEAVE, TENANT_ADMINS),
             // Gitee 项目与代码仓库：查看/管理/绑定对全体登录用户开放，范围由部门作用域收紧
-            Map.entry(PROJECT_VIEW, ALL),
+            Map.entry(PROJECT_VIEW, READERS),
             Map.entry(PROJECT_MANAGE, ALL),
             Map.entry(GITEE_BIND, ALL),
             // 项目管理（PM）：查看/成员/任务对全员开放（范围与项目内角色在服务层收紧）；
             // 新建限四级管理者；「管理项目本身」的粗闸为机构管理员级（细判为项目内 OWNER/PM）
-            Map.entry(PM_PROJECT_VIEW, ALL),
+            Map.entry(PM_PROJECT_VIEW, READERS),
             Map.entry(PM_PROJECT_CREATE, PM_CREATORS),
             Map.entry(PM_PROJECT_MANAGE, ORG_ADMINS),
             Map.entry(PM_MEMBER_MANAGE, ALL),
             Map.entry(PM_TASK_MANAGE, ALL),
-            Map.entry(PM_DOC_VIEW, ALL),
+            Map.entry(PM_DOC_VIEW, READERS),
             // 文档维护：粗闸机构管理员级（企业文档管理员口径）；项目内 OWNER/PM 由服务层另行放行
             Map.entry(PM_DOC_MANAGE, ORG_ADMINS),
             // 经费 / 合同：粗闸机构管理员级；项目内 OWNER/PM 由服务层另行放行
@@ -279,7 +302,8 @@ public final class PermissionCatalog {
             ROLE_ORG_ADMIN, "企业管理员",
             ROLE_DEPT_LEADER, "部门负责人",
             ROLE_MEMBER, "机构成员",
-            ROLE_USER, "普通用户");
+            ROLE_USER, "普通用户",
+            ROLE_VIEWER, "普通观众");
 
     private PermissionCatalog() {
     }
@@ -451,6 +475,77 @@ public final class PermissionCatalog {
     /** 当前用户是否持有某角色码。 */
     public static boolean hasRole(AuthUser user, String role) {
         return user != null && user.getRoles() != null && user.getRoles().contains(role);
+    }
+
+    // ---------------- 三级用户层级（2026-11-27）----------------
+    //
+    // 需求：「用户权限设普通观众、普通员工、管理员三个层级」。
+    // 层级**只在这里推导一次**：前端拿 /auth/me 的 accessLevel 做显隐，
+    // 后端拿 isViewer() 做拦截 —— 两边同一口径，不会出现「页面藏了但接口能过」的分裂
+    // （本项目反复复发的缺陷类型，见 KbController#list 的注释）。
+
+    /** 三级层级。枚举名即下发给前端的值，改动必须同步 H5 与管理端。 */
+    public enum AccessLevel {
+        /** 普通观众：只读（提问 / 检索 / 看项目文档），不做任何写动作。 */
+        VIEWER,
+        /** 普通员工：默认层级，可做业务写动作（上传自己的资料、发起申请等）。 */
+        STAFF,
+        /** 管理员：租户/机构/系统管理员，另可治理（管人、管配额、管配置、管审计）。 */
+        ADMIN
+    }
+
+    /** 「普通员工」及以上的角色集合：命中任一即不是观众（更高层级优先）。 */
+    private static final Set<String> STAFF_AND_ABOVE = Set.of(
+            ROLE_USER, ROLE_MEMBER, ROLE_DEPT_LEADER, ROLE_ORG_ADMIN, ROLE_TENANT_ADMIN, ROLE_ADMIN);
+
+    /**
+     * 当前用户的层级。**唯一判定入口**，禁止在控制器里再拼一套角色集合。
+     *
+     * <p>为什么「更高层级优先」：同一人可能既挂了 ROLE_VIEWER 又被授予 ROLE_MEMBER
+     * （例如转岗后忘了回收观众角色）。此时按更高层级放行才符合直觉；
+     * 反过来会让「已转正的人还是只读」，且排查起来极难（两个角色同时存在）。</p>
+     */
+    public static AccessLevel accessLevel(AuthUser user) {
+        // 「管理员」层级 = 机构管理员及以上（系统 / 租户 / 企业管理员）。
+        // 注意这里用的是 ORG_ADMINS 而**不是** {@link #isAdmin}：isAdmin 在全仓被当作
+        // 「租户级管理入口」的闸门（管配额、管租户配置），把企业管理员并进去会扩大它的
+        // 权限面。层级只是**展示与只读判定**用的分档，两者口径故意不同，勿合并。
+        if (holdsAny(user, ORG_ADMINS)) {
+            return AccessLevel.ADMIN;
+        }
+        if (holdsAny(user, STAFF_AND_ABOVE)) {
+            return AccessLevel.STAFF;
+        }
+        if (hasRole(user, ROLE_VIEWER)) {
+            return AccessLevel.VIEWER;
+        }
+        // 既无已知业务角色、也无观众角色：按「普通员工」兜底。
+        // 不能兜底成 VIEWER —— 那会把历史上没绑角色的账号一次性降权成只读。
+        return AccessLevel.STAFF;
+    }
+
+    /** 是否为只读层级（普通观众）。写动作前必须用它判。 */
+    public static boolean isViewer(AuthUser user) {
+        return accessLevel(user) == AccessLevel.VIEWER;
+    }
+
+    /** 层级中文名（提示语用，避免把枚举名裸露给用户）。 */
+    public static String levelName(AccessLevel level) {
+        return switch (level == null ? AccessLevel.STAFF : level) {
+            case VIEWER -> "普通观众";
+            case ADMIN -> "管理员";
+            default -> "普通员工";
+        };
+    }
+
+    /**
+     * 观众越权时的统一提示：说清「你是谁、能做什么、怎么办」。
+     *
+     * <p>只回「无权限」的后果是用户反复重试或以为系统坏了（#7 那类误判的同源问题）。</p>
+     */
+    public static String viewerDenied(String action) {
+        return "当前账号层级为「普通观众」，仅可查看与提问，不能" + action
+                + "；如需办理请联系管理员将你调整为「普通员工」";
     }
 
     private static boolean holdsAny(AuthUser user, Set<String> roles) {

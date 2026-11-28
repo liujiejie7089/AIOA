@@ -1,8 +1,11 @@
 package cn.aios.resource.connector.service;
 
 import cn.aios.common.exception.BizException;
+import cn.aios.common.security.SecretStrengthValidator;
+import cn.aios.resource.connector.entity.ConnectorAllowedTenant;
 import cn.aios.resource.connector.entity.ConnectorDef;
 import cn.aios.resource.connector.entity.ConnectorTenantAccess;
+import cn.aios.resource.connector.mapper.ConnectorAllowedTenantMapper;
 import cn.aios.resource.connector.mapper.ConnectorDefMapper;
 import cn.aios.resource.connector.mapper.ConnectorTenantAccessMapper;
 import cn.aios.resource.connector.mcp.entity.McpToolAudit;
@@ -14,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,11 +30,13 @@ import java.util.Map;
 /**
  * 租户接入授权：docs/92 的判据唯一落点。
  *
- * <p><b>三层闸门</b>（全部集中在 {@link #decide}，避免判据散落在 manifest / configReady / hub
+ * <p><b>四层闸门</b>（全部集中在 {@link #decide}，避免判据散落在 manifest / configReady / hub
  * 各写一份而漂移）：</p>
  * <ol>
+ *   <li><b>平台层</b>（仅 RESTRICTED）：{@code connector_allowed_tenant} 命中且 enabled=1；
+ *       专项能力（非遗）只允许平台白名单内的租户接入。tenant 5 = 四川非遗。</li>
  *   <li><b>租户层</b>：{@code connector_tenant_access} 有行且 {@code enabled=1}；
- *       未接入 / 已停用都拒绝。这是本次改造的主闸门。</li>
+ *       未接入 / 已停用都拒绝。这是 docs/92 改造的主闸门。</li>
  *   <li><b>机构层</b>：配置了 {@code scope_institutions} 白名单时，按
  *       {@code AuthUser.institutionId}（primary 机构，docs/92 D3①）判定；空名单 = 全租户。</li>
  *   <li><b>用户层</b>：{@code PermissionCatalog.holds(CHAT_BASIC)} 粗闸 +
@@ -39,7 +45,11 @@ import java.util.Map;
  *
  * <p><b>为什么 OPEN 连接器直接放行</b>：{@code connector_def.access_mode='OPEN'} 是历史行为
  * （平台统一接入），qq_mail / wecom_cli 等仍走原来的 CONNECTED / configReady 判据，
- * 本服务不介入 —— 改造只收紧声明为 TENANT 的连接器，避免误伤既有能力（docs/92 A11）。</p>
+ * 本服务不介入 —— 改造只收紧声明为 TENANT / RESTRICTED 的连接器，避免误伤既有能力（docs/92 A11）。</p>
+ *
+ * <p><b>TENANT vs RESTRICTED</b>：两者都要求租户自己启用；RESTRICTED 额外要求平台白名单命中，
+ * 用于「非遗连接器只能非遗租户用」这类专项能力。判据仍在本服务单点收口，
+ * manifest / configReady / hub 回调三处自动继承（docs 新规划）。</p>
  *
  * <p><b>实时生效</b>：接入态每次查库、不进 JWT claim、不做长期缓存，管理员启用/停用后
  * 下一次 manifest 或工具调用即生效（docs/92 风险 7）。</p>
@@ -57,10 +67,20 @@ public class ConnectorTenantAccessService {
     public static final String ACCESS_OPEN = "OPEN";
     /** 接入模式：需租户完成接入配置后该租户才可用（本次改造目标）。 */
     public static final String ACCESS_TENANT = "TENANT";
+    /**
+     * 接入模式：在 TENANT 之上再加「平台白名单」硬闸 —— 只有 connector_allowed_tenant
+     * 命中且 enabled=1 的租户才有资格接入。用于非遗这类只允许特定租户使用的专项能力。
+     */
+    public static final String ACCESS_RESTRICTED = "RESTRICTED";
+
+    /** 开发期逃生开关：仅 dev/local/test 生效，允许绕过平台白名单（租户层闸门仍在）。 */
+    private static final String PROP_ALLOW_ALL = "aios.connector.allow-all-tenants";
 
     private final ConnectorTenantAccessMapper accessMapper;
     private final ConnectorDefMapper defMapper;
+    private final ConnectorAllowedTenantMapper allowedTenantMapper;
     private final McpToolAuditMapper auditMapper;
+    private final Environment environment;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     // ---------------- 判据 ----------------
@@ -79,18 +99,61 @@ public class ConnectorTenantAccessService {
                 .eq(ConnectorDef::getTenantId, 0L)
                 .eq(ConnectorDef::getCode, code)
                 .eq(ConnectorDef::getStatus, ConnectorDef.STATUS_ACTIVE));
-        return def != null && ACCESS_TENANT.equalsIgnoreCase(def.getAccessMode());
+        if (def == null) {
+            return false;
+        }
+        String mode = def.getAccessMode();
+        return ACCESS_TENANT.equalsIgnoreCase(mode) || ACCESS_RESTRICTED.equalsIgnoreCase(mode);
+    }
+
+    /** 该连接器是否为 RESTRICTED（平台白名单模式）；读同一份 connector_def，不引入第二套开关源。 */
+    private boolean isRestricted(String code) {
+        if (code == null || code.isBlank()) {
+            return false;
+        }
+        ConnectorDef def = defMapper.selectOne(new LambdaQueryWrapper<ConnectorDef>()
+                .eq(ConnectorDef::getTenantId, 0L)
+                .eq(ConnectorDef::getCode, code)
+                .eq(ConnectorDef::getStatus, ConnectorDef.STATUS_ACTIVE));
+        return def != null && ACCESS_RESTRICTED.equalsIgnoreCase(def.getAccessMode());
+    }
+
+    /**
+     * 平台白名单闸（仅 RESTRICTED）：租户必须在 {@code connector_allowed_tenant} 命中且 enabled=1。
+     *
+     * <p><b>dev 逃生开关</b>：{@code aios.connector.allow-all-tenants=true} 仅在
+     * dev/local/test/default profile 下放行（便于本地无 tenant 5 时验证租户层逻辑）；
+     * 其余 profile 一律忽略该开关 —— fail-closed，避免生产误开把非遗能力暴露给所有租户。</p>
+     */
+    private boolean platformAllowed(String code, Long tenantId) {
+        if (!isRestricted(code)) {
+            return true;
+        }
+        if (Boolean.parseBoolean(environment.getProperty(PROP_ALLOW_ALL, "false"))
+                && SecretStrengthValidator.isDevProfile(environment.getActiveProfiles())) {
+            return true;
+        }
+        Long hits = allowedTenantMapper.selectCount(new LambdaQueryWrapper<ConnectorAllowedTenant>()
+                .eq(ConnectorAllowedTenant::getConnectorCode, code)
+                .eq(ConnectorAllowedTenant::getTenantId, tenantId == null ? 0L : tenantId)
+                .eq(ConnectorAllowedTenant::getEnabled, true));
+        return hits != null && hits > 0;
     }
 
     /**
      * 租户层就绪度（无 user 上下文），供 {@code ConnectorCatalogService.configReadyInternal()}
      * 与 {@code McpRegistryService.usableForAgent()} 使用。
      *
-     * <p>只判「租户是否启用」；机构/用户范围需要 {@link AuthUser}，放在 {@link #decide}。</p>
+     * <p>RESTRICTED 先过平台白名单；再判「租户是否启用」；机构/用户范围需要
+     * {@link AuthUser}，放在 {@link #decide}。</p>
      */
     public ConfigReady tenantReady(String code, Long tenantId) {
         if (!requiresTenantAccess(code)) {
             return new ConfigReady(true, null);
+        }
+        if (!platformAllowed(code, tenantId)) {
+            return new ConfigReady(false,
+                    "「" + code + "」为专项能力，当前租户未在平台授权名单内，暂不可使用");
         }
         ConnectorTenantAccess a = find(tenantId, code);
         if (a == null) {
@@ -167,7 +230,7 @@ public class ConnectorTenantAccessService {
         List<ConnectorDef> defs = defMapper.selectList(new LambdaQueryWrapper<ConnectorDef>()
                 .eq(ConnectorDef::getTenantId, 0L)
                 .eq(ConnectorDef::getStatus, ConnectorDef.STATUS_ACTIVE)
-                .eq(ConnectorDef::getAccessMode, ACCESS_TENANT)
+                .in(ConnectorDef::getAccessMode, List.of(ACCESS_TENANT, ACCESS_RESTRICTED))
                 .orderByAsc(ConnectorDef::getSort));
         List<AccessView> out = new ArrayList<>();
         for (ConnectorDef d : defs) {
@@ -198,7 +261,8 @@ public class ConnectorTenantAccessService {
         if (config.containsKey("allowedUserIds")) {
             viewConfig.put("allowedUserIds", config.get("allowedUserIds"));
         }
-        return new AccessView(code, requiresTenantAccess(code), status.name(),
+        return new AccessView(code, requiresTenantAccess(code), platformAllowed(code, tenantId),
+                status.name(),
                 a != null && Boolean.TRUE.equals(a.getEnabled()),
                 parseLongArray(a == null ? null : a.getScopeInstitutions()),
                 viewConfig,
@@ -242,6 +306,11 @@ public class ConnectorTenantAccessService {
         }
         if (!requiresTenantAccess(code)) {
             throw BizException.badRequest("该连接器不是按租户接入模式，无需配置：" + code);
+        }
+        // 专项能力（RESTRICTED）：不在平台白名单的租户，其管理员也不能自行启用/配置，
+        // 堵住「manifest 看不到就绕到管理 API 开」的路径；判据与 decide 同源。
+        if (!platformAllowed(code, tenantId(admin))) {
+            throw BizException.forbidden("「" + code + "」为专项能力，当前租户未在平台授权名单内，无法启用或配置");
         }
     }
 
@@ -471,9 +540,9 @@ public class ConnectorTenantAccessService {
     public record CheckResult(boolean ok, String reason, Long tenantId, Long userId, String baseUrl) {
     }
 
-    /** 管理端视图：四态 + 是否需要租户接入 + 机构白名单 + 可编辑配置。 */
-    public record AccessView(String code, boolean requiresTenantAccess, String status,
-                             boolean enabled, List<Long> scopeInstitutions,
+    /** 管理端视图：四态 + 是否需要租户接入 + 平台白名单资格 + 机构白名单 + 可编辑配置。 */
+    public record AccessView(String code, boolean requiresTenantAccess, boolean platformAllowed,
+                             String status, boolean enabled, List<Long> scopeInstitutions,
                              Map<String, Object> config, LocalDateTime enabledAt,
                              Long enabledBy) {
     }

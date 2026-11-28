@@ -8,14 +8,15 @@ import java.util.List;
 import cn.aios.common.security.SecretStrengthValidator.NamedSecret;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * C-1 密钥 fail-closed 自检逻辑（纯逻辑，无 Spring）。
  *
- * <p>门控纪律：仅 prod profile 抛异常拒绝启动；其它 profile（dev/default/local/test）
- * 即使发现弱密钥也只返回违规项、不抛异常（由调用方打 WARN，不阻断本地开发）。</p>
+ * <p>门控纪律（2026-11-28 按 H8 收紧）：**默认拒绝**，只有 dev/local/test/default/无 profile
+ * 才只返回违规项、不抛异常；prod 以及任何未知 profile（staging、拼错的名字）一律拒绝启动。</p>
  */
 class SecretStrengthValidatorTest {
 
@@ -71,7 +72,29 @@ class SecretStrengthValidatorTest {
         List<String> v = SecretStrengthValidator.validate(List.of(jwt));
         IllegalStateException e = assertThrows(IllegalStateException.class,
                 () -> SecretStrengthValidator.enforce(v, new String[]{"prod"}));
-        assertTrue(e.getMessage().contains("生产环境拒绝"));
+        assertTrue(e.getMessage().contains("拒绝以弱密钥"));
+    }
+
+    @Test
+    @DisplayName("H8：未知 profile（staging / 拼错）也拒绝启动，不再只看 prod")
+    void unknownProfileEnforceThrows() {
+        List<String> v = SecretStrengthValidator.validate(List.of(jwt));
+        // 旧实现只认 prod，staging 会带着占位密钥正常启动 —— 这是 H8 要堵的洞
+        assertThrows(IllegalStateException.class,
+                () -> SecretStrengthValidator.enforce(v, new String[]{"staging"}));
+        assertThrows(IllegalStateException.class,
+                () -> SecretStrengthValidator.enforce(v, new String[]{"prd"}));
+        // 大小写不敏感：Dev 就是 dev，属于开发（放行）
+        assertTrue(SecretStrengthValidator.isDevProfile(new String[]{"Dev"}));
+    }
+
+    @Test
+    @DisplayName("H8：无激活 profile 视为开发（Spring 回退 default => dev），只 WARN")
+    void emptyProfileIsDev() {
+        assertTrue(SecretStrengthValidator.isDevProfile(new String[]{}));
+        assertTrue(SecretStrengthValidator.isDevProfile(null));
+        assertTrue(SecretStrengthValidator.isDevProfile(new String[]{"local", "test"}));
+        assertFalse(SecretStrengthValidator.isDevProfile(new String[]{"prod"}));
     }
 
     @Test

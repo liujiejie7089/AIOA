@@ -84,6 +84,12 @@ public abstract class HttpGatewayChannel implements NotificationChannel {
         if (!StringUtils.hasText(url)) {
             throw new IllegalStateException("通道 " + code() + " 未配置网关地址 url");
         }
+        // H4：配置期已校验，发送前再判一次 —— 老配置（升级前存进的 url）也要被拦住，
+        // 否则「上线前配好的内网地址」会成为绕过校验的常驻后门。
+        String denyReason = cn.aios.common.security.PublicUrlGuard.check(url);
+        if (denyReason != null) {
+            throw new IllegalStateException("通道 " + code() + " 网关地址" + denyReason);
+        }
 
         HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(TIMEOUT_SECONDS))
@@ -99,11 +105,16 @@ public abstract class HttpGatewayChannel implements NotificationChannel {
         HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         int status = resp.statusCode();
         if (status < 200 || status >= 300) {
-            String preview = resp.body() == null ? "" : resp.body();
-            if (preview.length() > 200) {
-                preview = preview.substring(0, 200);
+            // H4：上游响应体**不回显**。原实现把 body 前 200 字拼进异常，异常再经
+            // last_error / 接口返回给管理员 —— 等于把内网服务/元数据的响应读出来给他看。
+            // 只报状态码，正文只进 DEBUG 日志（排查够用，不外泄）。
+            String bodyText = resp.body() == null ? "" : resp.body();
+            if (log.isDebugEnabled()) {
+                log.debug("通道 {} 网关返回 HTTP {}，body 前 200 字：{}", code(), status,
+                        bodyText.length() > 200 ? bodyText.substring(0, 200) : bodyText);
             }
-            throw new IllegalStateException("通道 " + code() + " 网关返回 HTTP " + status + "：" + preview);
+            throw new IllegalStateException("通道 " + code() + " 网关返回 HTTP " + status
+                    + "（响应正文已省略，详见服务端 DEBUG 日志）");
         }
     }
 

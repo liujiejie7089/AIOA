@@ -179,6 +179,7 @@ class RunServiceHitlTest {
                 SseEmitter.class, ServerSentEvent.class, StringBuilder.class,
                 AtomicReference.class, AtomicReference.class, AtomicReference.class,
                 AtomicReference.class, AtomicReference.class, AtomicReference.class,
+                AtomicReference.class,
                 Long.class, Long.class, String.class);
     }
 
@@ -188,7 +189,7 @@ class RunServiceHitlTest {
         return RunService.class.getDeclaredMethod("completeRun",
                 AgentRun.class, SseEmitter.class, AtomicReference.class, StringBuilder.class,
                 AtomicReference.class, AtomicReference.class, AtomicReference.class,
-                AtomicReference.class, AtomicReference.class, Long.class);
+                AtomicReference.class, AtomicReference.class, AtomicReference.class, Long.class);
     }
 
     @SuppressWarnings("unchecked")
@@ -199,8 +200,8 @@ class RunServiceHitlTest {
                              AtomicReference<String> clarificationRef) throws Exception {
         Method m = forwardMethod();
         m.setAccessible(true);
-        m.invoke(runService, emitter, event, assistant, lastId, usageRef, citationsRef,
-                toolCallsRef, failureRef, clarificationRef, 100L, 1L, "测试数字人");
+        m.invoke(runService, emitter, event, assistant, lastId, usageRef, new AtomicReference<>(),
+                citationsRef, toolCallsRef, failureRef, clarificationRef, 100L, 1L, "测试数字人");
     }
 
     @SuppressWarnings("unchecked")
@@ -211,8 +212,8 @@ class RunServiceHitlTest {
                                  AtomicReference<String> clarificationRef) throws Exception {
         Method m = completeRunMethod();
         m.setAccessible(true);
-        m.invoke(runService, run, emitter, lastId, assistant, usageRef, citationsRef,
-                toolCallsRef, failureRef, clarificationRef, 1L);
+        m.invoke(runService, run, emitter, lastId, assistant, usageRef, new AtomicReference<>(),
+                citationsRef, toolCallsRef, failureRef, clarificationRef, 1L);
     }
 
     // ---------------------------------------------------------------- 构造辅助

@@ -156,6 +156,10 @@ class TaskPlanRequest(BaseModel):
 class Usage(BaseModel):
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    # DeepSeek 官方 usage 里区分缓存命中/未命中，命中价只有未命中的 1/50。
+    # 旧上游没有这两个字段 ⇒ 调用方把全部输入当未命中（保守计量）。
+    prompt_cache_hit_tokens: int = 0
+    prompt_cache_miss_tokens: int = 0
 
 
 class CompleteRequest(BaseModel):

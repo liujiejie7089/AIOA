@@ -1601,6 +1601,23 @@ public class ApprovalFlowService {
      * 并把会签 / 抢占节点标注出来（否则同 seq 的多条任务看起来像重复数据）。
      * 职务名取自租户职务字典，仅当存在职务型节点时才多查一次库。</p>
      */
+    /**
+     * 带越权校验的轨迹查询（H3）：只有本租户的单据才能看。
+     *
+     * <p>控制器原来只做 {@code guard.requireApprover()}，{@code orderId} 直接透给 SQL，
+     * 于是任何审批人都能顺序遍历 id 读**所有租户**的审批意见（请假事由、报销明细）。
+     * 单据不存在与不属于本租户返回同一句文案，避免拿 id 探测单据是否存在。</p>
+     */
+    public List<Map<String, Object>> timeline(Long orderId, AuthUser actor) {
+        long actorTenant = actor == null || actor.getTenantId() == null ? 0L : actor.getTenantId();
+        Map<String, Object> owner = orderId == null ? null : statMapper.selectOrderOwner(orderId);
+        Long ownerTenant = owner == null ? null : lng(owner.get("tenantId"));
+        if (ownerTenant == null || ownerTenant != actorTenant) {
+            throw BizException.forbidden("单据不存在或无权查看");
+        }
+        return timeline(orderId);
+    }
+
     public List<Map<String, Object>> timeline(Long orderId) {
         List<Map<String, Object>> rows = statMapper.selectTasksOfOrder(orderId);
         // 收集本单用到的职务码，一次性取中文名（字典名可被租户自定义，故不硬编码在前端）

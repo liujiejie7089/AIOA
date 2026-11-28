@@ -13,6 +13,7 @@ import cn.aios.resource.connector.service.ConnectorCatalogService;
 import cn.aios.resource.connector.service.ConnectorConnectionService;
 import cn.aios.resource.connector.service.ConnectorTenantAccessService;
 import cn.aios.security.AuthUser;
+import cn.aios.security.PermissionCatalog;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,10 +22,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.net.InetAddress;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -196,6 +199,12 @@ public class McpRegistryService {
      */
     @Transactional
     public ServerItem registerExternal(AuthUser user, RegisterRequest req) {
+        // ★ 2026-11-28（C3）：注册外部 MCP 服务器等于「往平台里插一段能跑命令/能出网的代码」，
+        //   原文没有任何角色判定 ⇒ 任意登录用户（含只读观众）都能注册 STDIO 服务器，
+        //   紧接着 probe 就让 hub 把 command 当子进程拉起来 = 网关侧 RCE。
+        if (!PermissionCatalog.isOrgAdmin(user)) {
+            throw BizException.forbidden("仅管理员可注册外部 MCP 服务器");
+        }
         if (req == null || req.code() == null || !req.code().matches("^[a-z][a-z0-9_]{1,48}$")) {
             throw BizException.badRequest(
                     "服务器 code 非法（须小写字母开头，仅含小写字母/数字/下划线，长度 2-49）");
@@ -228,6 +237,7 @@ public class McpRegistryService {
             if (req.command() == null || req.command().isBlank()) {
                 throw BizException.badRequest("STDIO 传输必须提供 command");
             }
+            requireAllowedCommand(req.command());
             s.setCommand(req.command());
             s.setArgsJson(toJson(req.args()));
             s.setEnvEnc(encryptMap(req.env()));
@@ -235,6 +245,7 @@ public class McpRegistryService {
             if (req.url() == null || !(req.url().startsWith("http://") || req.url().startsWith("https://"))) {
                 throw BizException.badRequest("STREAMABLE_HTTP 传输必须提供 http(s) 开头的 url");
             }
+            requirePublicUrl(req.url());
             s.setUrl(req.url());
             s.setHeadersEnc(encryptMap(req.headers()));
         }
@@ -246,6 +257,80 @@ public class McpRegistryService {
         }
         return new ServerItem(s.getCode(), s.getName(), s.getSource(), s.getTransport(), false,
                 s.getStatus(), null, null, s.getConnectorCode(), 0, false);
+    }
+
+    /**
+     * STDIO 启动命令白名单（C3）。
+     *
+     * <p><b>为什么必须收口</b>：STDIO 传输由 hub 侧把 `command + args` 当子进程拉起来执行，
+     * 等价于「在网关主机上跑任意命令」。注册者即使已是管理员，也不该能直接填
+     * {@code cmd /c ...} 或 {@code /bin/sh}。</p>
+     */
+    private static final Set<String> ALLOWED_STDIO_COMMANDS =
+            Set.of("npx", "uvx", "node", "python", "python3", "java", "deno", "bun");
+
+    /**
+     * 校验 STDIO 命令：只允许白名单里的可执行名，且不得带路径分隔符。
+     *
+     * <p>带路径分隔符意味着可以是 {@code C:\tmp\evil.exe} / {@code ./x.sh} —— 白名单名
+     * 只是伪装，所以一并拒绝。</p>
+     */
+    private static void requireAllowedCommand(String command) {
+        String c = command.trim();
+        if (c.contains("/") || c.contains("\\")) {
+            throw BizException.badRequest(
+                    "STDIO 的 command 只接受白名单内的可执行名（不允许绝对/相对路径）："
+                            + String.join(", ", ALLOWED_STDIO_COMMANDS));
+        }
+        String base = c.toLowerCase(Locale.ROOT);
+        for (String ext : new String[]{".exe", ".cmd", ".bat", ".ps1", ".sh"}) {
+            if (base.endsWith(ext)) {
+                base = base.substring(0, base.length() - ext.length());
+                break;
+            }
+        }
+        if (!ALLOWED_STDIO_COMMANDS.contains(base)) {
+            throw BizException.badRequest(
+                    "STDIO 的 command 不在白名单内：" + command
+                            + "（允许：" + String.join(", ", ALLOWED_STDIO_COMMANDS) + "）");
+        }
+    }
+
+    /**
+     * 校验 STREAMABLE_HTTP 的 url 是公网地址（C3 的 SSRF 半边）。
+     *
+     * <p>只判字面前缀（{@code startsWith("http")}）挡不住 {@code http://127.0.0.1:8099}
+     * 与 {@code http://127.0.0.1.nip.io} —— 后者字面不是 IP，必须**解析 DNS 之后**再判；
+     * 这正是 agent 端 {@code _assert_public_url} 漏掉的那一步。</p>
+     */
+    private static void requirePublicUrl(String url) {
+        java.net.URI uri;
+        try {
+            uri = java.net.URI.create(url);
+        } catch (IllegalArgumentException e) {
+            throw BizException.badRequest("url 格式非法");
+        }
+        String host = uri.getHost();
+        if (host == null || host.isBlank()) {
+            throw BizException.badRequest("url 缺少主机名");
+        }
+        String h = host.toLowerCase(Locale.ROOT);
+        if ("localhost".equals(h) || h.endsWith(".localhost")) {
+            throw BizException.badRequest("不允许把 MCP 服务器指向本地主机");
+        }
+        try {
+            for (InetAddress addr : InetAddress.getAllByName(host)) {
+                if (addr.isLoopbackAddress() || addr.isSiteLocalAddress()
+                        || addr.isLinkLocalAddress() || addr.isAnyLocalAddress()
+                        || addr.isMulticastAddress()) {
+                    throw BizException.badRequest(
+                            "不允许把 MCP 服务器指向内网/回环地址（解析结果：" + addr.getHostAddress() + "）");
+                }
+            }
+        } catch (java.net.UnknownHostException e) {
+            // 解析不了就说明它现在也连不上；不当作安全判定依据，交给 probe 报错。
+            log.warn("MCP 注册：url 主机名无法解析，跳过公网校验 host={}", host);
+        }
     }
 
     /** 只探测（不落 trusted），顺手把 status/last_error/last_probe_at 落库。 */

@@ -71,6 +71,18 @@ public class ModelConfig {
 
     private Integer sort;
 
+    /** 最近一次连通性校验是否通过；null = 从未校验（V117）。 */
+    private Boolean lastCheckOk;
+
+    /** 最近一次连通性校验时间（V117）。 */
+    private LocalDateTime lastCheckAt;
+
+    /** 最近一次校验耗时，毫秒；上游给了 latency_ms 就用上游值（V117）。 */
+    private Long lastCheckLatencyMs;
+
+    /** 最近一次校验结果说明，供管理端展示、排查失败原因（V117）。 */
+    private String lastCheckMessage;
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;
@@ -117,6 +129,14 @@ public class ModelConfig {
 
     public Integer getSort() { return sort; }
 
+    public Boolean getLastCheckOk() { return lastCheckOk; }
+
+    public LocalDateTime getLastCheckAt() { return lastCheckAt; }
+
+    public Long getLastCheckLatencyMs() { return lastCheckLatencyMs; }
+
+    public String getLastCheckMessage() { return lastCheckMessage; }
+
     public LocalDateTime getCreatedAt() { return createdAt; }
 
     public LocalDateTime getUpdatedAt() { return updatedAt; }
@@ -162,6 +182,14 @@ public class ModelConfig {
     public void setIsDefault(Boolean isDefault) { this.isDefault = isDefault; }
 
     public void setSort(Integer sort) { this.sort = sort; }
+
+    public void setLastCheckOk(Boolean lastCheckOk) { this.lastCheckOk = lastCheckOk; }
+
+    public void setLastCheckAt(LocalDateTime lastCheckAt) { this.lastCheckAt = lastCheckAt; }
+
+    public void setLastCheckLatencyMs(Long lastCheckLatencyMs) { this.lastCheckLatencyMs = lastCheckLatencyMs; }
+
+    public void setLastCheckMessage(String lastCheckMessage) { this.lastCheckMessage = lastCheckMessage; }
 
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
 

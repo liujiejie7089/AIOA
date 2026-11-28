@@ -586,6 +586,11 @@ public class WorkerController {
 
     /** 创建单独走 worker:create，与「管理」区分——便于将来只下放使用权、不给创建权。 */
     private static void requireCreate(AuthUser user, String action) {
+        // 三级层级：观众是没有 WORKER_CREATE 的（该权限只给 ALL，不含 ROLE_VIEWER），
+        // 这里先按层级给一句人话，免得提示里抖出 ROLE_VIEWER 这种内部角色码。
+        if (PermissionCatalog.isViewer(user)) {
+            throw BizException.forbidden(PermissionCatalog.viewerDenied(action));
+        }
         if (!PermissionCatalog.holds(user, PermissionCatalog.WORKER_CREATE)) {
             throw BizException.forbidden(action + "需要创建权限（" + PermissionCatalog.rolesText(PermissionCatalog.WORKER_CREATE)
                     + "）；当前账号角色为「" + roleText(user) + "」。"

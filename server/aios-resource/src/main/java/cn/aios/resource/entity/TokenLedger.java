@@ -66,7 +66,24 @@ public class TokenLedger {
 
     private Integer completionTokens;
 
+    /** 上游 usage 的缓存命中 / 未命中输入词元（旧数据为 0，表示无法区分） */
+    private Integer cacheHitTokens;
+
+    private Integer cacheMissTokens;
+
     private Integer totalTokens;
+
+    /** 记账当时的单价快照（元/百万词元）与本笔金额（元）：改价不改历史流水。 */
+    private java.math.BigDecimal inputPricePerMillion;
+
+    private java.math.BigDecimal outputPricePerMillion;
+
+    private java.math.BigDecimal cacheHitPricePerMillion;
+
+    private java.math.BigDecimal amountYuan;
+
+    /** MODEL=命中 model_price 配置 / DEFAULT=代码兜底 / LEGACY=迁移补算。 */
+    private String priceSource;
 
     /** 记账后剩余额度，用于对账 */
     private Long balanceAfter;

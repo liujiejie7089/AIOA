@@ -1,0 +1,10 @@
+PASS D1 思考过程无 DSML 标记 len=2199 命中=[]
+PASS D2 真推理文字保留（长度与自然语言中文字） len=2199
+PASS D3 回答正文无 DSML 标记 len=1020
+PASS D4 正文非空 len=1020
+PASS D5 agent :8000 200
+PASS D6 Java :8080 200
+PASS D7 hub :8099 200
+PASS D8 H5 :5181 200
+PASS D9 管理端 :5173 200
+RESULT: ALL PASS

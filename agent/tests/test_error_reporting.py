@@ -54,6 +54,22 @@ def test_model_offline_wins_over_insufficient_balance_in_same_body():
     assert p["errorId"] == "0217546xxxx"
 
 
+def test_model_not_activated_is_not_reported_as_not_found():
+    """火山方舟未开通模型：404 + ModelNotOpen 必须报「未开通」，不能报「模型不存在」。
+
+    两者下一步动作完全不同（去控制台开通 vs 改模型名）。2026-11-27 真机：
+    豆包账号未开通任何对话模型，旧逻辑把 404 一律说成「模型已下线」，
+    管理员照着改模型名只会继续 404。
+    """
+    body = ('{"error":{"code":"ModelNotOpen","message":"Your account 123 has not activated '
+            'the model doubao-seed-2-1-pro-260915. Please activate the model service."}}')
+    p = errors.upstream_payload(404, body, "doubao-seed-2-1-pro-260915")
+    assert p["code"] == "MODEL_NOT_ACTIVATED"
+    assert "尚未开通" in p["message"]
+    assert "开通" in p["suggestion"]
+    assert p["retryable"] is False
+
+
 def test_other_upstream_statuses_unchanged():
     assert errors.upstream_payload(401, "x")["code"] == "MODEL_AUTH_FAILED"
     assert errors.upstream_payload(429, "x")["code"] == "MODEL_RATE_LIMITED"

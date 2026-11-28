@@ -1,0 +1,23 @@
+{
+  "direct": {
+    "first_ms": 372.8,
+    "second_ms": 72.5,
+    "cacheHit": true
+  },
+  "runs": {
+    "first": {
+      "total_ms": 8717,
+      "tool_ms": 998,
+      "calls": 5,
+      "fast_calls": 2,
+      "rounds": 2
+    },
+    "second": {
+      "total_ms": 10445,
+      "tool_ms": 2232,
+      "calls": 5,
+      "fast_calls": 3,
+      "rounds": 2
+    }
+  }
+}

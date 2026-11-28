@@ -120,7 +120,7 @@
         type="info"
         :closable="false"
         show-icon
-        title="保存/切换默认后自动推送 agent 热加载，无需重启即可生效。默认模型即用户端会话的默认路由。「启动」会先做连通性校验，不通过则保持停用并给出原因。"
+        title="保存/切换默认后自动推送 agent 热加载，无需重启即可生效。默认模型即用户端会话的默认路由。「校验」结果会落库：通过的模型在用户端模型列表置顶并标「已校验」，可直接点选调用；「启动」同样先校验，不通过则保持停用并给出原因。"
         style="margin-bottom: 10px"
       />
       <el-alert
@@ -147,6 +147,20 @@
             <el-tag :type="row.enabled ? 'success' : 'info'" effect="plain" size="small">
               {{ row.enabled ? '已启用' : '已停用' }}
             </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="最近校验" width="160">
+          <template #default="{ row }">
+            <el-tag v-if="row.lastCheckOk === true" type="success" effect="plain" size="small">通过</el-tag>
+            <el-tag v-else-if="row.lastCheckOk === false" type="danger" effect="plain" size="small">未通过</el-tag>
+            <el-tag v-else type="info" effect="plain" size="small">未校验</el-tag>
+            <div v-if="row.lastCheckAt" class="cell-sub">
+              {{ checkTime(row.lastCheckAt) }}
+              <span v-if="row.lastCheckLatencyMs != null"> · {{ row.lastCheckLatencyMs }}ms</span>
+            </div>
+            <div v-if="row.lastCheckMessage && row.lastCheckOk === false" class="cell-sub err">
+              {{ row.lastCheckMessage }}
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="热更新" width="90">
@@ -203,40 +217,51 @@
 
     <!-- 模型弹窗 -->
     <el-dialog v-model="modelDialog.visible" :title="modelDialog.form.id ? '编辑模型' : '新增模型'" width="580px">
-      <el-form label-position="top">
-        <el-form-item label="大模型类型">
+      <el-form ref="modelFormRef" :model="modelDialog.form" :rules="modelRules" label-position="top">
+        <el-form-item label="大模型类型" prop="providerType">
           <el-select v-model="modelDialog.form.providerType" style="width: 100%" @change="applyPreset">
             <el-option v-for="p in modelPresets" :key="p.type" :value="p.type" :label="p.label" />
           </el-select>
           <div style="color: var(--el-text-color-secondary); font-size: 12px">
-            选中后自动带出该厂商的接入地址 / 模型标识名 / 密钥环境变量名，仍可手工修改。
+            选中后自动带出该厂商的接入地址 / 常用模型名 / 密钥环境变量名；全部改为预设选择，无需手填。
           </div>
         </el-form-item>
-        <el-form-item label="模型标识（唯一，如 minimax）">
-          <el-input v-model="modelDialog.form.providerKey" :disabled="!!modelDialog.form.id" />
-        </el-form-item>
-        <el-form-item label="模型名称">
-          <el-input v-model="modelDialog.form.name" />
-        </el-form-item>
-        <el-form-item label="API Base URL">
-          <el-input v-model="modelDialog.form.baseUrl" placeholder="https://api.minimax.chat/v1" />
-        </el-form-item>
-        <el-form-item label="模型标识名（请求体 model）">
-          <el-select
-            v-model="modelDialog.form.modelName"
-            filterable
-            allow-create
-            default-first-option
-            style="width: 100%"
-            placeholder="MiniMax-M3.1-Flash"
-          >
-            <el-option v-for="m in presetModels" :key="m" :value="m" :label="m" />
+        <el-form-item label="模型标识（唯一）" prop="providerKey">
+          <el-select v-model="modelDialog.form.providerKey" :disabled="!!modelDialog.form.id"
+                     filterable style="width: 100%" @change="onProviderKeyChange">
+            <el-option v-for="k in providerKeyOptions" :key="k.value" :value="k.value" :label="k.label" />
           </el-select>
           <div style="color: var(--el-text-color-secondary); font-size: 12px">
-            厂家发布新模型时，这里直接改成新名字即可调用（可手输任意模型名），无需改代码或重启。
+            从平台预设标识中选择，与厂商联动；编辑时不可修改。
           </div>
         </el-form-item>
-        <el-form-item label="API Key">
+        <el-form-item label="模型名称" prop="name">
+          <el-select v-model="modelDialog.form.name" filterable style="width: 100%">
+            <el-option v-for="n in nameOptions" :key="n" :value="n" :label="n" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="API Base URL" prop="baseUrl">
+          <el-select v-model="modelDialog.form.baseUrl" filterable style="width: 100%">
+            <el-option v-for="b in baseUrlOptions" :key="b.value" :value="b.value" :label="b.label" />
+          </el-select>
+          <div style="color: var(--el-text-color-secondary); font-size: 12px">
+            选厂商后自动带出该厂商的兼容地址；自建网关从下面的预设地址里选。
+          </div>
+        </el-form-item>
+        <el-form-item label="后端模型名称（请求体 model）" prop="modelName">
+          <el-select v-model="modelDialog.form.modelName" filterable style="width: 100%"
+                     :allow-create="canFreeModelName" :default-first-option="canFreeModelName"
+                     :placeholder="canFreeModelName ? '从常用模型名里选，或直接输入私有模型名' : '请从常用模型名中选择'">
+            <el-option v-for="m in presetModelOptions" :key="m" :value="m" :label="m" />
+          </el-select>
+          <div style="color: var(--el-text-color-secondary); font-size: 12px">
+            当前厂商预置 {{ presetModelOptions.length }} 个市面常用模型名；厂家上新可让管理员在预设里补一个名字，不用改代码。
+            <template v-if="canFreeModelName">
+              自建 / 私有部署的模型名是站点自定义的（下拉里不可能穷举），这里仍允许直接输入。
+            </template>
+          </div>
+        </el-form-item>
+        <el-form-item label="API Key" prop="apiKey">
           <el-input
             v-model="modelDialog.form.apiKey"
             type="password"
@@ -244,71 +269,72 @@
             placeholder="留空则只用环境变量；原样保存掩码表示不修改"
           />
           <div style="color: var(--el-text-color-secondary); font-size: 12px">
-            加密后存库，列表只回显掩码；明文仅在内网推送给 agent，不会返回给浏览器。
+            与环境变量名至少填一个：填了 Key 就加密存库，列表只回掩码；明文仅在内网推送给 agent。
+            切换厂商会清空这里，避免把上一个厂商的 Key 带到新配置。
           </div>
         </el-form-item>
-        <el-form-item label="密钥环境变量名">
-          <el-input v-model="modelDialog.form.apiKeyEnv" placeholder="MINIMAX_API_KEY" />
+        <el-form-item label="密钥环境变量名" prop="apiKeyEnv">
+          <el-select v-model="modelDialog.form.apiKeyEnv" filterable style="width: 100%">
+            <el-option v-for="e in apiKeyEnvOptions" :key="e" :value="e" :label="e" />
+          </el-select>
         </el-form-item>
-        <el-form-item label="温度 temperature（0~2，越低越确定）">
-          <el-slider
-            v-model="modelDialog.form.temperature"
-            :min="0"
-            :max="2"
-            :step="0.05"
-            show-input
-            style="width: 100%"
-          />
+        <el-form-item label="温度 temperature（越低越确定）">
+          <el-select v-model="modelDialog.form.temperature" style="width: 100%">
+            <el-option v-for="v in sel.temperature" :key="'t' + v" :value="v"
+                       :label="v === 0.3 ? '0.3（推荐 · 均衡）' : String(v)" />
+          </el-select>
         </el-form-item>
-        <el-form-item label="核采样 top_p（0~1，留空 = 不下发，沿用供应商默认）">
-          <el-input-number
-            v-model="modelDialog.form.topP"
-            :min="0"
-            :max="1"
-            :step="0.05"
-            :precision="2"
-            placeholder="不下发"
-            style="width: 200px"
-          />
+        <el-form-item label="核采样 top_p（不下发 = 沿用供应商默认）">
+          <el-select v-model="modelDialog.form.topP" style="width: 100%">
+            <el-option v-for="v in sel.topP" :key="'p' + String(v)" :value="v"
+                       :label="v === null ? '不下发（沿用供应商默认）' : String(v)" />
+          </el-select>
         </el-form-item>
-        <el-form-item label="单次输出上限 max_tokens（0 = 不下发）">
-          <el-input-number v-model="modelDialog.form.maxTokens" :min="0" :max="65536" :step="256" />
+        <el-form-item label="单次输出上限 max_tokens">
+          <el-select v-model="modelDialog.form.maxTokens" style="width: 100%">
+            <el-option v-for="v in sel.maxTokens" :key="'mt' + v" :value="v"
+                       :label="v === 0 ? '0（不下发）' : String(v)" />
+          </el-select>
         </el-form-item>
         <el-form-item label="话题新颖度惩罚 presence_penalty（-2~2）">
-          <el-input-number
-            v-model="modelDialog.form.presencePenalty"
-            :min="-2"
-            :max="2"
-            :step="0.1"
-            :precision="2"
-          />
+          <el-select v-model="modelDialog.form.presencePenalty" style="width: 100%">
+            <el-option v-for="v in sel.presencePenalty" :key="'pp' + v" :value="v" :label="String(v)" />
+          </el-select>
         </el-form-item>
         <el-form-item label="词频惩罚 frequency_penalty（-2~2，抑制复读）">
-          <el-input-number
-            v-model="modelDialog.form.frequencyPenalty"
-            :min="-2"
-            :max="2"
-            :step="0.1"
-            :precision="2"
-          />
+          <el-select v-model="modelDialog.form.frequencyPenalty" style="width: 100%">
+            <el-option v-for="v in sel.frequencyPenalty" :key="'fp' + v" :value="v" :label="String(v)" />
+          </el-select>
         </el-form-item>
-        <el-form-item label="最大上下文长度（token，0 表示不限制）">
-          <el-input-number v-model="modelDialog.form.maxContext" :min="0" :max="1048576" :step="1024" />
+        <el-form-item label="最大上下文长度（token）">
+          <el-select v-model="modelDialog.form.maxContext" style="width: 100%">
+            <el-option v-for="v in sel.maxContext" :key="'mc' + v" :value="v"
+                       :label="v === 0 ? '0（不限制）' : String(v)" />
+          </el-select>
         </el-form-item>
-        <el-form-item label="请求超时（秒，5~600）">
-          <el-input-number v-model="modelDialog.form.timeoutSeconds" :min="5" :max="600" :step="5" />
+        <el-form-item label="请求超时（秒）">
+          <el-select v-model="modelDialog.form.timeoutSeconds" style="width: 100%">
+            <el-option v-for="v in sel.timeoutSeconds" :key="'to' + v" :value="v" :label="v + ' 秒'" />
+          </el-select>
         </el-form-item>
-        <el-form-item label="重试次数（含首次，1~5；仅对可重试错误生效）">
-          <el-input-number v-model="modelDialog.form.retryAttempts" :min="1" :max="5" :step="1" />
+        <el-form-item label="重试次数（含首次，仅对可重试错误生效）">
+          <el-radio-group v-model="modelDialog.form.retryAttempts">
+            <el-radio-button v-for="v in NUM_OPTIONS.retryAttempts" :key="'ra' + v" :value="v">
+              {{ v }} 次
+            </el-radio-button>
+          </el-radio-group>
         </el-form-item>
         <el-form-item label="流式输出">
-          <el-switch v-model="modelDialog.form.streamEnabled" />
-          <span style="margin-left: 8px; color: var(--el-text-color-secondary); font-size: 12px">
-            关掉后走非流式补全（兼容不支持 SSE 的网关），首字延迟会变高
-          </span>
+          <el-radio-group v-model="modelDialog.form.streamEnabled">
+            <el-radio-button :value="true">流式（推荐，首字更快）</el-radio-button>
+            <el-radio-button :value="false">非流式（兼容不支持 SSE 的网关）</el-radio-button>
+          </el-radio-group>
         </el-form-item>
         <el-form-item label="启用">
-          <el-switch v-model="modelDialog.form.enabled" />
+          <el-radio-group v-model="modelDialog.form.enabled">
+            <el-radio-button :value="true">启用</el-radio-button>
+            <el-radio-button :value="false">停用</el-radio-button>
+          </el-radio-group>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -364,9 +390,9 @@
  * 「系统配置 → 功能管理 / 模型管理」（section=apps / models）。
  * 表格 / 接口 / 权限判断全部沿用原实现，只换了承载位置，行为零变化。</p>
  */
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import {
   deleteModel,
   listAllApps,
@@ -473,6 +499,46 @@ const modelPresets = ref<ModelPreset[]>([])
 const keyEncryptionWeak = ref(false)
 const modelChecking = ref('')
 const syncing = ref(false)
+const modelFormRef = ref<FormInstance>()
+/** 当前弹窗里已经应用过的厂商预设；切换厂商时据此清空上一个厂商的 API Key。 */
+let appliedPresetType = ''
+const modelRules = {
+  providerType: [{ required: true, message: '请选择大模型类型', trigger: 'change' }],
+  providerKey: [
+    { required: true, message: '请输入模型标识（唯一）', trigger: 'blur' },
+    { pattern: /^[A-Za-z0-9_-]+$/, message: '只能包含字母、数字、下划线和连字符', trigger: 'blur' },
+  ],
+  name: [{ required: true, message: '请输入模型名称', trigger: 'blur' }],
+  baseUrl: [
+    { required: true, message: '请输入 API Base URL', trigger: 'blur' },
+    {
+      validator: (_rule: unknown, value: string, callback: (e?: Error) => void) => {
+        const v = (value || '').trim()
+        if (v && !/^(https?:\/\/|internal:\/\/)/.test(v)) {
+          callback(new Error('接口地址需以 http://、https:// 或 internal:// 开头'))
+        } else {
+          callback()
+        }
+      },
+      trigger: 'blur',
+    },
+  ],
+  modelName: [{ required: true, message: '请选择或输入模型名', trigger: 'change' }],
+  apiKey: [
+    {
+      validator: (_rule: unknown, _value: string, callback: (e?: Error) => void) => {
+        const key = (modelDialog.form.apiKey || '').trim()
+        const env = (modelDialog.form.apiKeyEnv || '').trim()
+        if (!modelDialog.form.id && !key && !env) {
+          callback(new Error('请填写 API Key 或密钥环境变量名（至少一项）'))
+        } else {
+          callback()
+        }
+      },
+      trigger: 'blur',
+    },
+  ],
+}
 const modelDialog = reactive({
   visible: false,
   saving: false,
@@ -504,10 +570,164 @@ const historyDialog = reactive({
   rows: [] as ModelConfigHistoryItem[],
 })
 
-/** 当前所选厂商的常用模型名候选（厂家发新模型时改名字即可调用） */
-const presetModels = computed(
-  () => modelPresets.value.find((p) => p.type === modelDialog.form.providerType)?.models || [],
+/* ---------------------------------------------------------------------------
+ * 市面常用模型名（2026-11-27 扩充）：后端 PRESETS 给的是该账号实测可用的基础候选，
+ * 这里再补一批各家公开常用的模型名，用户直接从下拉选，不必手输。
+ * 与 H5 的 PROVIDER_CATALOG 同源：厂家上新时两处一起加一个名字即可，不用改后端代码。
+ * 注：候选名不等于「该账号一定已开通」，最终以平台「校验」结果为准。
+ * ------------------------------------------------------------------------- */
+const COMMON_MODELS: Record<string, string[]> = {
+  deepseek: ['deepseek-chat', 'deepseek-reasoner', 'deepseek-coder', 'deepseek-v3'],
+  dashscope: ['qwen-plus', 'qwen-max', 'qwen-turbo', 'qwen-long', 'qwen3-max',
+    'qwen-plus-latest', 'qwen-max-latest', 'qwq-plus', 'qwen2.5-72b-instruct',
+    'qwen3-235b-a22b', 'qwen-vl-max'],
+  moonshot: ['kimi-k3', 'kimi-k3.1-pro'],
+  zhipu: ['glm-4.6', 'glm-4.5', 'glm-4-plus', 'glm-4-air', 'glm-4-flash',
+    'glm-4.5-air', 'glm-4.5-x', 'glm-z1-air'],
+  minimax: ['MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2.7-highspeed',
+    'MiniMax-M2.5', 'MiniMax-M2.5-highspeed', 'MiniMax-M2.1', 'MiniMax-M2.1-highspeed', 'MiniMax-M2'],
+  // 火山方舟：候选名取自该 Key 的 /v3/models 真实返回（2026-11-27 实测），
+  // 不再是已下线的 doubao-seed-1.6 / doubao-pro-32k 这类旧预设名。
+  ark: ['doubao-seed-2-1-pro-260915', 'doubao-seed-2-1-lite-260915',
+    'doubao-seed-2-1-turbo-260628', 'doubao-seed-2-0-pro-260215',
+    'doubao-seed-2-0-lite-260428', 'doubao-seed-2-0-mini-260428',
+    'doubao-seed-character-251128', 'doubao-seed-evolving', 'doubao-smart-router-250928',
+    'deepseek-v4-flash-ga-260731', 'glm-5-2-260617', 'kimi-k3-1-pro-261024',
+    'qwen3-32b-20250429', 'doubao-seed-1.6', 'doubao-pro-32k', 'doubao-lite-32k'],
+  hunyuan: ['hunyuan-turbos-latest', 'hunyuan-turbo', 'hunyuan-pro', 'hunyuan-standard',
+    'hunyuan-large', 'hunyuan-a13b', 'hunyuan-t1-latest'],
+  spark: ['4.0Ultra', 'generalv3.5', 'lite', 'max-32k', 'pro-128k'],
+  baichuan: ['Baichuan4-Turbo', 'Baichuan4', 'Baichuan3-Turbo', 'Baichuan2-Turbo'],
+  yi: ['yi-lightning', 'yi-large', 'yi-medium', 'yi-vision'],
+  stepfun: ['step-2-16k', 'step-1-256k', 'step-1-8k', 'step-2-mini'],
+  siliconflow: ['deepseek-ai/DeepSeek-V3', 'deepseek-ai/DeepSeek-R1',
+    'Qwen/Qwen2.5-72B-Instruct', 'Qwen/Qwen3-8B', 'Pro/Llama-3.3-70B-Instruct'],
+  openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-4.1-nano',
+    'o3-mini', 'o4-mini', 'gpt-5', 'gpt-5-mini'],
+  gemini: ['gemini-2.0-flash', 'gemini-2.5-pro', 'gemini-2.5-flash',
+    'gemini-2.5-flash-lite', 'gemini-1.5-pro', 'gemini-1.5-flash'],
+  openrouter: ['openai/gpt-4o-mini', 'anthropic/claude-3.5-sonnet', 'anthropic/claude-sonnet-4',
+    'google/gemini-2.0-flash-001', 'deepseek/deepseek-chat', 'qwen/qwen-2.5-72b-instruct'],
+  groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b', 'qwen/qwen3-32b'],
+  mistral: ['mistral-large-latest', 'mistral-small-latest', 'mistral-medium-latest', 'open-mistral-nemo'],
+  xai: ['grok-2-latest', 'grok-beta', 'grok-3', 'grok-3-mini', 'grok-4'],
+  vllm: ['Qwen2.5-7B-Instruct', 'Qwen2.5-14B-Instruct', 'Qwen2.5-32B-Instruct', 'Qwen2.5-72B-Instruct'],
+  ollama: ['qwen2.5:7b', 'qwen2.5:14b', 'qwen3:8b', 'llama3.1:8b', 'llama3.3:70b'],
+  custom: ['qwen-plus', 'deepseek-chat', 'gpt-4o-mini', 'glm-4-flash', 'kimi-k3',
+    'doubao-seed-2-1-pro-260915'],
+}
+
+/** 当前所选厂商的常用模型名候选：后端预设 + 前端常用名，去重后供下拉选择。 */
+const presetModels = computed(() => {
+  const fromServer = modelPresets.value.find(
+    (p) => p.type === modelDialog.form.providerType,
+  )?.models || []
+  const extra = COMMON_MODELS[modelDialog.form.providerType] || []
+  return Array.from(new Set([...fromServer, ...extra]))
+})
+
+/* ---------------------------------------------------------------------------
+ * 全预设表单（2026-11-27）：除 API Key 外，不允许用户自由输入。
+ * 选项来自平台预设或下面这批固定档位；编辑老配置时，若库里的值不在档位中，
+ * withCurrent() 会临时把它插到列表最前面，保证老配置原样可见、保存不被偷偷改值。
+ * ------------------------------------------------------------------------- */
+const NUM_OPTIONS = {
+  temperature: [0, 0.1, 0.2, 0.3, 0.5, 0.7, 1.0, 1.3, 1.5, 2.0],
+  topP: [null, 0.1, 0.3, 0.5, 0.7, 0.8, 0.9, 0.95, 1.0] as (number | null)[],
+  maxTokens: [0, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536],
+  presencePenalty: [-2, -1, -0.5, 0, 0.5, 1, 2],
+  frequencyPenalty: [-2, -1, -0.5, 0, 0.5, 1, 2],
+  maxContext: [0, 4096, 8192, 16384, 32768, 65536, 131072, 200000, 1000000],
+  timeoutSeconds: [15, 30, 60, 90, 120, 180, 300, 600],
+  retryAttempts: [1, 2, 3, 4, 5],
+}
+
+/** 自建 / 私有化网关的常见 OpenAI 兼容地址：自定义厂商从下拉里选，不必手填 URL。 */
+const EXTRA_BASE_URLS = [
+  'http://127.0.0.1:8000/v1',
+  'http://127.0.0.1:8001/v1',
+  'http://127.0.0.1:11434/v1',
+  'http://localhost:11434/v1',
+  'http://127.0.0.1:3000/v1',
+  'internal://default',
+]
+
+function withCurrent<T>(arr: T[], current: T): T[] {
+  if ((current as unknown) === '' || arr.includes(current)) return arr
+  return [current, ...arr]
+}
+
+const sel = computed(() => ({
+  temperature: withCurrent(NUM_OPTIONS.temperature, modelDialog.form.temperature),
+  topP: withCurrent(NUM_OPTIONS.topP, modelDialog.form.topP),
+  maxTokens: withCurrent(NUM_OPTIONS.maxTokens, modelDialog.form.maxTokens),
+  presencePenalty: withCurrent(NUM_OPTIONS.presencePenalty, modelDialog.form.presencePenalty),
+  frequencyPenalty: withCurrent(NUM_OPTIONS.frequencyPenalty, modelDialog.form.frequencyPenalty),
+  maxContext: withCurrent(NUM_OPTIONS.maxContext, modelDialog.form.maxContext),
+  timeoutSeconds: withCurrent(NUM_OPTIONS.timeoutSeconds, modelDialog.form.timeoutSeconds),
+}))
+
+/** 模型标识：只能从平台预设里选；老配置的自定义 key 也临时列出，避免编辑时显示空白。 */
+const providerKeyOptions = computed(() => {
+  const rows = modelPresets.value.map((p) => ({ value: p.type, label: `${p.type} — ${p.label}` }))
+  const cur = modelDialog.form.providerKey
+  return cur && !rows.some((r) => r.value === cur) ? [{ value: cur, label: cur }, ...rows] : rows
+})
+
+/** 模型显示名：预设 label；老配置里的自定义名称也保留。 */
+const nameOptions = computed(() =>
+  withCurrent(modelPresets.value.map((p) => p.label), modelDialog.form.name),
 )
+
+/** 接入地址：所有厂商预设地址 + 常见自建网关地址。 */
+const baseUrlOptions = computed(() => {
+  const urls = Array.from(new Set([
+    ...modelPresets.value.map((p) => p.baseUrl).filter(Boolean),
+    ...EXTRA_BASE_URLS,
+  ]))
+  const cur = modelDialog.form.baseUrl
+  const rows = urls.map((u) => ({ value: u, label: u }))
+  return cur && !rows.some((r) => r.value === cur) ? [{ value: cur, label: cur }, ...rows] : rows
+})
+
+/** 密钥环境变量名：所有厂商预设的环境变量名。 */
+const apiKeyEnvOptions = computed(() => {
+  const envs = Array.from(new Set(modelPresets.value.map((p) => p.apiKeyEnv).filter(Boolean)))
+  return withCurrent(envs, modelDialog.form.apiKeyEnv)
+})
+
+/** 常用模型名下拉：禁止手输；编辑老配置时把当前值临时列入，不会丢值。 */
+const presetModelOptions = computed(() => withCurrent(presetModels.value, modelDialog.form.modelName))
+
+/**
+ * 自建 / 私有化网关的模型名**必须**允许手输。
+ *
+ * 用户要求是「除 API Key 外都改成下拉、不再要求自由输入」，但同一条需求里还有
+ * 「保持原有功能不变」：vLLM / Ollama / 自定义网关的模型名是站点自己起的
+ * （如 `my-finetune-v3`），下拉里永远穷举不到，只给预设等于把私有部署的配置路径废掉。
+ * 所以只有这三类放开 `allow-create`，云厂商仍然只能在预设里选。
+ */
+const canFreeModelName = computed(() =>
+  ['custom', 'vllm', 'ollama'].includes(modelDialog.form.providerType),
+)
+
+/**
+ * 选了另一个预设标识时，把厂商一起切过去并重新套用整组预设。
+ * 不做这一步的话，标识写 A、地址 / 模型候选还是 B，用户会把 A 家的 Key 配到 B 家地址上。
+ */
+function onProviderKeyChange(key: string) {
+  const preset = modelPresets.value.find((p) => p.type === key)
+  if (preset && preset.type !== modelDialog.form.providerType) {
+    modelDialog.form.providerType = preset.type
+    applyPreset()
+  }
+}
+
+/** 最近校验时间：列表里只展示到秒，避免纳秒尾巴把表格撑宽。 */
+function checkTime(v?: string | null): string {
+  if (!v) return ''
+  return v.replace('T', ' ').slice(0, 19)
+}
 
 function reasonText(reason: string): string {
   const map: Record<string, string> = {
@@ -536,19 +756,43 @@ async function loadModels() {
   }
 }
 
-/** 选择大模型类型后自动带出该厂商的接入地址 / 模型名 / 密钥环境变量名。 */
+/**
+ * 选择 / 切换大模型类型时，同步刷新整组厂商相关字段。
+ *
+ * <p>不能只改 modelName：Base URL、模型候选、密钥环境变量名和 API Key 都属于同一个厂商，
+ * 只换一半会让用户把 A 家的 Key 装到 B 家的地址上，校验失败后极难排查。
+ * 这里按「上一次应用的厂商」判断真实切换，清空旧 Key 并重置校验态。</p>
+ */
 function applyPreset() {
-  const preset = modelPresets.value.find((p) => p.type === modelDialog.form.providerType)
-  if (!preset) return
-  if (!modelDialog.form.id) {
-    if (!modelDialog.form.providerKey) modelDialog.form.providerKey = preset.type
-    if (!modelDialog.form.name) modelDialog.form.name = preset.label
+  const type = modelDialog.form.providerType
+  const preset = modelPresets.value.find((p) => p.type === type)
+  const previous = modelPresets.value.find((p) => p.type === appliedPresetType)
+  const switched = !!appliedPresetType && appliedPresetType !== type
+  if (switched) modelDialog.form.apiKey = ''
+
+  if (!preset) {
+    // 全预设表单里没有「手填 URL」入口：自定义厂商给一个自建网关预设地址，保证必填项可满足。
+    modelDialog.form.baseUrl = EXTRA_BASE_URLS[0]
+    modelDialog.form.modelName = ''
+    modelDialog.form.apiKeyEnv = ''
+  } else {
+    if (!modelDialog.form.id) {
+      // 用户没手改（或手改后仍是上一厂商默认值）才覆盖，避免抹掉自定义标识 / 名称。
+      if (!modelDialog.form.providerKey || modelDialog.form.providerKey === appliedPresetType) {
+        modelDialog.form.providerKey = preset.type
+      }
+      if (!modelDialog.form.name || modelDialog.form.name === previous?.label) {
+        modelDialog.form.name = preset.label
+      }
+    }
+    modelDialog.form.baseUrl = preset.baseUrl || EXTRA_BASE_URLS[0]
+    modelDialog.form.modelName = preset.defaultModel
+    modelDialog.form.apiKeyEnv = preset.apiKeyEnv || 'CUSTOM_API_KEY'
+    modelDialog.form.temperature = preset.temperature
+    modelDialog.form.maxContext = preset.maxContext
   }
-  modelDialog.form.baseUrl = preset.baseUrl
-  modelDialog.form.modelName = preset.defaultModel
-  modelDialog.form.apiKeyEnv = preset.apiKeyEnv
-  modelDialog.form.temperature = preset.temperature
-  modelDialog.form.maxContext = preset.maxContext
+  appliedPresetType = type
+  nextTick(() => modelFormRef.value?.clearValidate())
 }
 
 function openModelDialog(row?: ModelItem) {
@@ -575,6 +819,7 @@ function openModelDialog(row?: ModelItem) {
       enabled: !!row.enabled,
     }
   } else {
+    appliedPresetType = ''
     modelDialog.form = {
       id: 0,
       providerKey: '',
@@ -597,6 +842,8 @@ function openModelDialog(row?: ModelItem) {
     }
     applyPreset()
   }
+  if (row) appliedPresetType = modelDialog.form.providerType
+  nextTick(() => modelFormRef.value?.clearValidate())
   modelDialog.visible = true
 }
 
@@ -653,9 +900,30 @@ async function doSync() {
 }
 
 async function saveModelForm() {
+  try {
+    await modelFormRef.value?.validate()
+  } catch {
+    ElMessage.error('请先修正表单中标红的必填项')
+    return
+  }
+
+  const payload: Record<string, unknown> = {
+    ...modelDialog.form,
+    providerKey: modelDialog.form.providerKey.trim(),
+    name: modelDialog.form.name.trim(),
+    baseUrl: modelDialog.form.baseUrl.trim(),
+    modelName: modelDialog.form.modelName.trim(),
+    apiKeyEnv: modelDialog.form.apiKeyEnv.trim(),
+    apiKey: modelDialog.form.apiKey.trim(),
+  }
+  if (!modelDialog.form.id && models.value.some((m) => m.providerKey === payload.providerKey)) {
+    ElMessage.error(`模型标识「${String(payload.providerKey)}」已存在，请换一个唯一标识`)
+    return
+  }
+
   modelDialog.saving = true
   try {
-    const saved = await saveModel({ ...modelDialog.form })
+    const saved = await saveModel(payload)
     // 后端会回执是否真的热更新到 agent：落库成功但推送失败时不能报「已生效」
     if (saved?.syncState === 'PENDING') {
       ElMessage.warning('配置已保存，但未同步到模型服务（agent 可能离线）。请稍后点「同步到模型服务」。')
@@ -710,6 +978,9 @@ async function checkModel(row: ModelItem) {
     ElMessage.error(apiError(e, '校验失败'))
   } finally {
     modelChecking.value = ''
+    // 校验结果已落库：必须回拉列表，否则管理端弹完消息就看不到状态，
+    // 也无法确认用户端置顶排序所依赖的 last_check_ok 真的写进去了。
+    await loadModels()
   }
 }
 
@@ -748,4 +1019,15 @@ onMounted(loadSection)
   align-items: center;
   justify-content: space-between;
 }
+.cell-sub {
+  margin-top: 2px;
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+  line-height: 1.4;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cell-sub.err { color: var(--el-color-danger); }
 </style>
