@@ -31,6 +31,33 @@ _DONE_MARK = "[DONE]"
 _RETRYABLE_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
 
 
+def _assert_ascii_key(api_key: str) -> None:
+    """模型 Key 必须是 ASCII：HTTP 头只能承载 latin-1，中文会在 httpx 编码时炸。
+
+    2026-11-29 生产事故：`UnicodeEncodeError: 'ascii' codec can't encode characters
+    in position 9-12` —— 用户把含中文的描述填进了「模型账号 → API Key」，
+    `Authorization: Bearer <key>` 在 httpx `_normalize_header_value` 编码时抛异常，
+    被 facade 兜底成 `MODEL_STREAM_ERROR`，界面只说「生成过程中断」，管理员完全
+    不知道是 Key 填错了（错误编号也定位不到具体账号）。
+
+    这里在发请求**之前**拦下，映射成 `MODEL_AUTH_FAILED`（401 分支），文案明确
+    指向「我的 → 模型账号 → API Key」，且 **retryable=False**（重试一万次也不会
+    让中文变成合法 Header）。原始 Key 绝不写日志，只记长度与非 ASCII 字符数。
+    """
+    try:
+        api_key.encode("ascii")
+    except UnicodeEncodeError as exc:
+        bad = sum(1 for ch in api_key if ord(ch) > 127)
+        logger.warning(
+            "模型 api_key 含 %d 个非 ASCII 字符（len=%d, first_bad=%d）："
+            "HTTP Authorization 头无法编码，按 MODEL_AUTH_FAILED 处理；"
+            "请管理员在模型账号里重填纯 ASCII 的 Key",
+            bad, len(api_key), exc.start,
+        )
+        # status=401 走 upstream_payload 的 MODEL_AUTH_FAILED 分支（retryable=False）
+        raise UpstreamError(401, "api_key contains non-ASCII characters", None) from None
+
+
 def _max_attempts(provider=None) -> int:
     """总尝试次数（含首次）。优先级：模型配置 > 环境变量 AIOS_MODEL_RETRY_ATTEMPTS > 3。"""
     if provider is not None:
@@ -163,6 +190,8 @@ async def _post_stream(client_http: httpx.AsyncClient, provider, api_key: str,
     抛的（`resp.status_code != 200` 的检查在循环之前），所以天然安全；
     但**中途断流**（已经 yield 过 delta 再抛 UpstreamError/网络错）必须原样抛出。
     """
+    # 请求头编码校验放在重试循环之外：中文 Key 重试多少次都一样（retryable=False）。
+    _assert_ascii_key(api_key)
     attempts = _max_attempts(provider)
     for attempt in range(attempts):
         emitted = False
@@ -263,6 +292,8 @@ async def _post_non_stream(client_http: httpx.AsyncClient, provider, api_key: st
 
     与流式同口径做瞬时重试（非流式天然幂等，重试没有重复输出的风险）。
     """
+    # 与流式同口径：非 ASCII Key 在发请求前就拦下，映射 MODEL_AUTH_FAILED。
+    _assert_ascii_key(api_key)
     attempts = _max_attempts(provider)
     for attempt in range(attempts):
         try:

@@ -50,6 +50,19 @@ check("A7 docs/101 记录实测真因（agent 容器未启动）与第二层 MOD
       and "MODEL_STREAM_ERROR" in doc
       and "docker compose up -d agent" in doc)
 
+up = text("agent/aios_ai/llm/upstream.py")
+keytest = text("agent/tests/test_api_key_ascii.py")
+check("A8 upstream 有 _assert_ascii_key 且两条请求路径都在重试循环外调用",
+      "def _assert_ascii_key" in up
+      and "MODEL_AUTH_FAILED" in up
+      and up.count("_assert_ascii_key(api_key)") == 2)
+check("A9 中文 Key 回归单测存在（含不泄露明文断言）",
+      "超级密钥" in keytest and 'not in str(payload)' in keytest
+      and "test_stream_path_rejects_before_any_http_call" in keytest)
+check("A10 docs/101 记录 UnicodeEncodeError 真因与管理端 traceId 排查",
+      "UnicodeEncodeError" in doc and "04bee2cc19b4496b" in doc
+      and "d36b2a6b1c84e4" in doc)
+
 failed = [r for r in results if not r[1]]
 for name, ok, detail in results:
     print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  -- {detail}" if detail else ""))
