@@ -34,6 +34,7 @@
 | **配置界面全预设化（管理端+H5）** | `docs/94` · `PlatformConfigView.vue` · `modelCreateHtml()` · `_verify_add_model_form(24)` · `_verify_h5_model_form_preset(7)` · `2026-11-27` |
 | **历史只有提问没有回答** | `docs/95` · `RunService.markInterruptedIfRunning` · `_verify_history_no_answer(4)` · `2026-11-27` |
 | **模型异常分层/多Key/熔断/降级** | `docs/102` · `llm/resilience.py` · `_check_model_resilience(29)` · `2026-11-29` |
+| **回答富文本（图片/图表/思考）** | `docs/103` · `ansInline` 图片语法 · `pickThinkModelRef` 假 key · H5 打进 server 镜像须 `--build` · `_check_answer_rich_render(17)` · `2026-11-29` |
 | **门控/菜单/思考三问题/正文 DSML** | `docs/96`–`100` · V119 RESTRICTED · 菜单 60/60 · `_verify_think_scroll_and_clar.py`(11) · `dsml_sieve.py` 函数式判据 · `_drop_dsml_blocks` · `_verify_dsml_body_clean.py`(9) · `_verify_dsml_body_screenshot.py`(5) · pytest 443 · `2026-11-28` |
 
 ## 最常踩（全文见 iron-rules）
