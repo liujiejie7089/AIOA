@@ -127,7 +127,17 @@ def main() -> int:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         import pymysql
     except ImportError as exc:
-        print(f"✗ 缺少依赖：{exc}\n  安装：python3 -m pip install --quiet cryptography pymysql")
+        print(f"✗ 缺少依赖：{exc}")
+        print("  宿主机没有 pip 也能跑，任选一种：")
+        print("  A) 用 agent 镜像（自带 pip，推荐；在 deploy/ 目录执行，注意 --no-deps）")
+        print('     docker compose run --rm --no-deps -w /ops -v "$PWD:/ops" --entrypoint sh agent -c \\')
+        print("       'python -m pip install --quiet pymysql cryptography && \\")
+        print("        python /ops/ops/reencrypt-model-keys.py --dry-run'")
+        print("  B) 装系统包（Debian/Ubuntu，不需要 pip）")
+        print("     apt-get install -y python3-pymysql python3-cryptography")
+        print("  C) 补 pip 再装")
+        print("     python3 -m ensurepip --upgrade || apt-get install -y python3-pip")
+        print("     python3 -m pip install --quiet pymysql cryptography")
         return 2
 
     new_aes = AESGCM(derive(new_key))
