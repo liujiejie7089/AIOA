@@ -63,6 +63,17 @@ check("A10 docs/101 记录 UnicodeEncodeError 真因与管理端 traceId 排查"
       "UnicodeEncodeError" in doc and "04bee2cc19b4496b" in doc
       and "d36b2a6b1c84e4" in doc)
 
+svc = text("server/aios-admin/src/main/java/cn/aios/admin/service/ModelConfigService.java")
+fallback_test = text("server/aios-admin/src/test/java/cn/aios/admin/service/ModelConfigDecryptFallbackTest.java")
+check("A11 模型 Key 解密失败按行降级（不拖垮列表/推送）",
+      "private String decryptOrNull(" in svc
+      and "filter(java.util.Objects::nonNull)" in svc
+      and "listViewsDegradesUndecryptableRow" in fallback_test
+      and "pushSkipsUndecryptableRow" in fallback_test)
+check("A12 docs/101 记录 AEADBadTagException 与密钥恢复命令",
+      "AEADBadTagException" in doc and "AIOS_GITEE_TOKEN_ENC_KEY" in doc
+      and ".oldenv" in doc)
+
 failed = [r for r in results if not r[1]]
 for name, ok, detail in results:
     print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  -- {detail}" if detail else ""))

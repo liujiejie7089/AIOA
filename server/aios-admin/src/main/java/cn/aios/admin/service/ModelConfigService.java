@@ -200,7 +200,7 @@ public class ModelConfigService {
     }
 
     private ModelConfigView toView(ModelConfig cfg, Set<String> agentConfigured, String syncState) {
-        String plain = keyCodec.decrypt(cfg.getApiKey());
+        String plain = decryptOrNull(cfg);
         if (plain != null && !plain.isBlank()) {
             return ModelConfigView.of(cfg, plain, ModelConfigView.SOURCE_DB, syncState);
         }
@@ -260,11 +260,35 @@ public class ModelConfigService {
 
     /** 实际生效的 Key：管理端填写的优先，其次环境变量。 */
     private String effectiveKey(ModelConfig cfg) {
-        String plain = keyCodec.decrypt(cfg.getApiKey());
+        String plain = decryptOrNull(cfg);
         if (plain != null && !plain.isBlank()) {
             return plain;
         }
         return readEnvKey(cfg.getApiKeyEnv());
+    }
+
+    /**
+     * 解密 Key，**失败不抛**：返回 null 由调用方按「未配置」处理。
+     *
+     * <p>为什么不能让异常冒泡（2026-11-29 生产事故）：库里的密文是用旧
+     * {@code AIOS_GITEE_TOKEN_ENC_KEY} 加密的，部署时该密钥被换掉后
+     * {@code ModelKeyCodec.decrypt} 抛 {@code AEADBadTagException: Tag mismatch}，
+     * 经 {@code listViews()} 的 stream 一路冒到 Controller ⇒
+     * <b>GET /admin/models 直接 500</b>，管理端「模型管理」显示「暂无模型配置」，
+     * 管理员连页面都打不开、没法重新填 Key；同一份配置推 agent 时也会整批失败。</p>
+     *
+     * <p>一行坏数据不该拖垮整个配置面：这里降级为「该行 Key 不可用」，
+     * 其余行照常展示/推送，管理员可在页面上逐行重填。失败详情只进日志。</p>
+     */
+    private String decryptOrNull(ModelConfig cfg) {
+        try {
+            return keyCodec.decrypt(cfg.getApiKey());
+        } catch (IllegalStateException e) {
+            log.warn("模型 {} 的 API Key 解密失败（加密密钥与落库时不一致）：{}；"
+                            + "该行按未配置处理，请在管理端重新填写 Key",
+                    cfg.getProviderKey(), e.getMessage());
+            return null;
+        }
     }
 
     // ---------- 写入 ----------
@@ -552,6 +576,20 @@ public class ModelConfigService {
         try {
             List<ModelConfig> all = list();
             List<Map<String, Object>> models = all.stream().map(m -> {
+                // 解密失败的行整条跳过：apiKey 传空串的语义是「清掉 agent 覆盖、回到环境变量」，
+                // 在「密钥被更换」的场景下那会把 agent 内存里可能仍可用的旧 Key 也抹掉。
+                // 跳过则 agent 保留现状，管理员重填 Key 后再推送即自愈。
+                String plainKey;
+                try {
+                    plainKey = keyCodec.decrypt(m.getApiKey());
+                } catch (IllegalStateException e) {
+                    log.warn("模型 {} 的 API Key 解密失败，本次推送跳过该条（agent 保留旧配置）：{}",
+                            m.getProviderKey(), e.getMessage());
+                    return null;
+                }
+                if (plainKey == null || plainKey.isBlank()) {
+                    plainKey = readEnvKey(m.getApiKeyEnv());
+                }
                 Map<String, Object> o = new LinkedHashMap<>();
                 o.put("key", m.getProviderKey());
                 o.put("providerType", m.getProviderType());
@@ -559,7 +597,7 @@ public class ModelConfigService {
                 o.put("model", m.getModelName());
                 o.put("apiKeyEnv", m.getApiKeyEnv());
                 // 明文仅在内网推送链路上出现（127.0.0.1:8000），不落盘、不回前端
-                o.put("apiKey", effectiveKey(m));
+                o.put("apiKey", plainKey);
                 o.put("temperature", m.getTemperature() == null ? null : m.getTemperature().doubleValue());
                 o.put("maxContext", m.getMaxContext() == null ? 0 : m.getMaxContext());
                 o.put("topP", m.getTopP() == null ? null : m.getTopP().doubleValue());
@@ -572,7 +610,7 @@ public class ModelConfigService {
                 o.put("enabled", Boolean.TRUE.equals(m.getEnabled()));
                 o.put("isDefault", Boolean.TRUE.equals(m.getIsDefault()));
                 return o;
-            }).toList();
+            }).filter(java.util.Objects::nonNull).toList();
             String body = objectMapper.writeValueAsString(Map.of("models", models, "default", defaultKey()));
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(agentBaseUrl + "/internal/v1/models/apply"))
