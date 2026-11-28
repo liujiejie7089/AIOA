@@ -45,8 +45,10 @@ check("A5 compose server.environment 显式透传该变量（否则 .env 空转�
       "AIOS_AGENT_RESPONSE_TIMEOUT_SECONDS: ${AIOS_AGENT_RESPONSE_TIMEOUT_SECONDS:-300}" in compose)
 check("A6 AGENT_STREAM_ERROR 日志带异常类名（区分超时/重置/非2xx）",
       'error.getClass().getSimpleName()' in run and "agent run {} failed (type={})" in run)
-check("A7 docs/101 记录 30s 撞车根因与 MCP 触发链",
-      "AGENT_STREAM_ERROR" in doc and "mcp" in doc.lower())
+check("A7 docs/101 记录实测真因（agent 容器未启动）与第二层 MODEL_STREAM_ERROR",
+      "Failed to resolve 'agent'" in doc
+      and "MODEL_STREAM_ERROR" in doc
+      and "docker compose up -d agent" in doc)
 
 failed = [r for r in results if not r[1]]
 for name, ok, detail in results:
