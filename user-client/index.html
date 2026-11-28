@@ -410,6 +410,21 @@
   .ans .ans-table th{background:var(--blue-soft);font-weight:800;color:var(--text)}
   .ans .ans-table td{color:var(--text-2)}
   .ans .ans-table tbody tr:nth-child(even) td{background:rgba(0,0,0,.015)}
+  /* Markdown 图片（![alt](url)）：随回答宽度自适应，圆角 + 细边，点开看原图。
+     高度上限 220px，避免一张大图把整条回答顶出屏幕；alt 作为图注留在下方。
+     加载失败时 .ans-img-broken 把破图换成可读提示（见 ansImgBoot 的捕获监听）。 */
+  .ans .ans-img-wrap{display:inline-flex;flex-direction:column;gap:3px;margin:7px 6px 7px 0;max-width:100%;vertical-align:top}
+  .ans .ans-img-link{display:block;line-height:0}
+  .ans .ans-img{
+    max-width:100%;max-height:220px;width:auto;height:auto;display:block;
+    border:1px solid var(--border);border-radius:8px;background:var(--surface-2);cursor:zoom-in
+  }
+  .ans .ans-img-cap{font-size:11px;color:var(--text-3);line-height:1.45;max-width:260px}
+  .ans .ans-img-broken .ans-img{display:none}
+  .ans .ans-img-broken::before{
+    content:'图片加载失败（外链可能已失效）';display:block;font-size:11px;color:var(--text-3);
+    border:1px dashed var(--border);border-radius:8px;padding:10px 12px;background:var(--surface-2)
+  }
   /* 查询结果自动图表：统计表格（分类+数值）就地渲染为 SVG 图，原始表格折叠保留供核对 */
   .ans .ans-chart{margin:8px 0;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);padding:10px 12px 7px}
   .ans .ans-chart-title{font-size:12.5px;font-weight:800;color:var(--text);line-height:1.5}
@@ -512,6 +527,8 @@
   .think-dots i{width:4px;height:4px;border-radius:50%;background:var(--text-3);animation:blink 1.2s infinite}
   .think-dots i:nth-child(2){animation-delay:.2s}.think-dots i:nth-child(3){animation-delay:.4s}
   .think-row{padding-left:12px;position:relative}
+  /* 「当前没有推理模型」的如实提示：用琥珀色区别于普通思路行，但不做成报错 */
+  .think-row.think-warn{color:#8a5a12;background:rgba(245,158,11,.10);border-radius:6px;padding:5px 8px;margin:5px 0}
   .think-row:before{content:'';position:absolute;left:3px;top:.72em;width:4px;height:4px;border-radius:50%;background:var(--brand)}
   .think-m{margin-top:5px;padding-top:5px;border-top:1px dashed var(--border);font-size:11px;color:var(--text-3)}
   /* 生成失败时保留思路：用户要看到「AI 已经分析到哪一步」，不能只剩一行红字。 */
@@ -8027,14 +8044,52 @@ async function resumeConversation(id){
    先整体转义，再做白名单转换，不引入任何 HTML 注入面（渲染全程不出现原始模型的裸文本）。
    适用范围：默认助手 / 租户专家 / 数字员工 / 会话记录回放，全部走这一个函数 —— 一处实现。
    ============================================================================ */
-/* 行内重点：**粗体** / `代码` → 加粗；数量·单位·百分比 → 放大加粗高亮 */
+/* 行内重点：**粗体** / `代码` → 加粗；数量·单位·百分比 → 放大加粗高亮
+   + Markdown 图片 ![alt](url) → 可点开大图。 */
+/* 图片语法此前**完全没有实现**（全文件搜不到 `![` 的解析）：模型即便按资料里的
+   封面地址写了 `![名称](https://…)`，也只会被当成普通文字显示成一个带方括号的行，
+   用户看到的正是「图片地址已随接口返回，但页面上一张图都没有」（2026-11-29 现场）。
+   实现要点：
+     1) 先把图片整段抠出来占位，再跑其它行内替换 —— 否则「数量·单位」高亮会把
+        URL 里的数字包成 <span>，把标签写坏；
+     2) 只放行 http(s) 与 data:image，`javascript:` / `file:` 一律按纯文本处理（不引入注入面）；
+     3) 外层用 <a target=_blank> 包裹，点击看原图，不额外写 JS；
+     4) loading=lazy + 失败降级（监听器见 ansImgBoot），网络图挂了不会留破图占位。 */
+var ANS_IMG_RE = /!\[([^\]]{0,80})\]\(\s*(https?:\/\/[^\s)]+|data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)\s*\)/g;
+function ansImgTag(alt, src){
+  var cap = alt ? '<span class="ans-img-cap">' + alt + '</span>' : '';
+  return '<span class="ans-img-wrap"><a class="ans-img-link" href="' + src +
+         '" target="_blank" rel="noopener noreferrer"><img class="ans-img" src="' + src +
+         '" alt="' + (alt || '图片') + '" loading="lazy" decoding="async" ' +
+         'referrerpolicy="no-referrer"></a>' + cap + '</span>';
+}
 function ansInline(s){
-  return s
+  var imgs = [];
+  var out = String(s).replace(ANS_IMG_RE, function(_, alt, src){
+    imgs.push(ansImgTag(alt, src));
+    return '\u0000IMG' + (imgs.length - 1) + '\u0000';
+  });
+  out = out
     .replace(/\*\*([^*]{1,40})\*\*/g, '<b>$1</b>')
     .replace(/`([^`]{1,40})`/g, '<b>$1</b>')
     .replace(/([0-9]+(?:\.[0-9]+)?\s*(?:个工作日|工作日|小时|天|日|%|％|元|次|人|份))/g,
              '<span class="ans-key">$1</span>');
+  return out.replace(/\u0000IMG(\d+)\u0000/g, function(_, i){ return imgs[+i]; });
 }
+/* 图片加载失败降级：error 事件不冒泡，必须用捕获阶段委托。
+   破图很常见（外链过期、防盗链），降级成一个「图片加载失败」的提示行，
+   比留一个 0×0 的空框更可解释。 */
+(function ansImgBoot(){
+  if(typeof document === 'undefined' || window.__ansImgBoot) return;
+  window.__ansImgBoot = 1;
+  document.addEventListener('error', function(e){
+    var t = e && e.target;
+    if(t && t.classList && t.classList.contains('ans-img')){
+      var w = t.closest && t.closest('.ans-img-wrap');
+      if(w) w.classList.add('ans-img-broken');
+    }
+  }, true);
+})();
 /* ---------------------------------------------------------------------------
    查询结果图表引擎（零外部依赖，纯 SVG）
    判定：agent 把统计类结果整理成规范三列表 `维度层级 | 数量 | 数据来源·备注`
@@ -8280,11 +8335,21 @@ function thinkPlanHtml(q, who, kbOn){
   if(/非遗|scfy|四川/.test(s)) focus += '；非遗走标准 MCP 数据源，先确认租户接入状态';
   const path = (who ? '由「' + esc(who) + '」' : '由当前数字人') +
     (kbOn === false ? '，仅用模型通用知识' : '，开启知识库检索') + '，先取数后作答、结论带出处';
+  /* 没有可用的推理模型时如实说明（2026-11-29）：否则用户开着思考却什么都看不到，
+     只会反复开关、以为是功能坏了。只能提示「没有思维链」，不能编造思考内容。 */
+  let warn = '';
+  try{
+    const selfPicked = state && state.modelKey && state.modelKey !== 'default';
+    if(thinkEnabled() && !selfPicked && !pickThinkModelRef()){
+      warn = '<div class="think-row think-warn">当前没有可用的推理模型，本轮只展示回答思路' +
+             '（不含模型思维链）。让管理员启用一个带推理能力的模型后即可看到思考过程。</div>';
+    }
+  }catch(e){}
   return '<div class="think" data-think="1">' +
     '<div class="think-h">正在分析问题<span class="think-dots"><i></i><i></i><i></i></span></div>' +
     '<div class="think-row">理解角度：' + angle + '</div>' +
     '<div class="think-row">关注信息：' + focus + '</div>' +
-    '<div class="think-row">执行路径：' + path + '</div>' +
+    '<div class="think-row">执行路径：' + path + '</div>' + warn +
     '<div class="think-m">以上是回答思路，数据与结论以正文为准<span data-think-model></span></div>' +
     '</div>';
 }
@@ -8296,18 +8361,27 @@ function thinkPlanHtml(q, who, kbOn){
         agent 会下发 think.delta，这里逐字渲染进「思考过程」块。
    ── 模型不支持思维链时不会凭空出现「思考过程」，只会保留第 1 层，这一点必须诚实。 */
 var THINK_KEY = 'aios_think_mode';
-/* 从模型目录里挑一个「已校验 + 名字/模型名带推理特征」的模型。
+/* 从模型目录里挑一个「带推理特征」的模型。
    目录由脚本块 2 的 ensureModelCatalog() 挂到 window.__aiosModelCatalog；
-   块 1 拿不到 S，只能走这个全局桥。目录还没加载时用默认值，后端会兜底。 */
-var THINK_MODEL_FALLBACK = 'deepseek-reasoner';
+   块 1 拿不到 S，只能走这个全局桥。
+   ⚠️ 这里**绝不能**返回一个「模型名」当 provider key。2026-11-29 线上现象是
+   「思考开了却一个字都不动」：旧代码兜底写死 'deepseek-reasoner'，而 model_ref 要的是
+   **注册表里的 provider key**；该 key 不存在时后端 resolve() 只打一行 unknown model_ref
+   警告就静默回落到默认模型（minimax / qwen-plus 都不返回 reasoning_content）⇒ 永远没有
+   think.delta。本地之所以「正常」，是因为本地注册表里恰好有这个 key。
+   现在：找不到就返回空串，调用方保持默认模型，并把「当前没有推理模型」如实告诉用户。 */
 function pickThinkModelRef(){
   var list = Array.isArray((window.__aiosModelCatalog && window.__aiosModelCatalog.models)) ? window.__aiosModelCatalog.models : [];
+  var loose = '';
   for(var i=0;i<list.length;i++){
     var m = list[i] || {};
+    if(!m.key) continue;
     var label = String(m.key||'') + ' ' + String(m.model||'') + ' ' + String(m.name||'');
-    if(m.verified && /reason|thinking|推理|思维链/i.test(label)) return String(m.key);
+    if(!/reason|thinking|推理|思维链/i.test(label)) continue;
+    if(m.verified) return String(m.key);   // 已校验的优先
+    if(!loose) loose = String(m.key);      // 退一步：名字像也算，但不声称已校验
   }
-  return THINK_MODEL_FALLBACK;
+  return loose;
 }
 function thinkEnabled(){
   try{ return localStorage.getItem(THINK_KEY) === '1'; }catch(e){ return false; }
