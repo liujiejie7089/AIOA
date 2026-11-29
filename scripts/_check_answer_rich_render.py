@@ -39,7 +39,7 @@ h = HTML.read_text(encoding="utf-8")
 # ---------------------------------------------------------------- E1 图片渲染
 check("E1.1 实现 Markdown 图片语法解析（此前完全没有）",
       "var ANS_IMG_RE" in h and "function ansImgTag" in h
-      and "String(s).replace(ANS_IMG_RE" in h)
+      and "replace(ANS_IMG_RE" in h)
 check("E1.2 图片先抠成占位再跑其它行内替换（防数字高亮写坏标签）",
       "\\u0000IMG" in h and "imgs.push(ansImgTag" in h
       and h.count("\\u0000IMG") >= 2)   # 写入占位 + 还原占位各一次
@@ -51,8 +51,9 @@ check("E1.4 懒加载（长回答多图不拖慢首屏）",
 
 m = re.search(r"var ANS_IMG_RE = (.+?);\n", h)
 pat = m.group(1) if m else ""
-check("E1.5 只放行 http(s) 与 data:image（不放行 javascript:/file:/相对路径）",
+check("E1.5 放行 http(s)/站内相对路径/data:image，拦截 javascript:/file:///`//host`",
       "https?:\\/\\/" in pat and "data:image\\/" in pat
+      and "\\/(?!\\/)" in pat          # 负向断言：协议相对地址（//host）不算站内
       and "javascript" not in pat.lower() and "file:" not in pat)
 
 # ---------------------------------------------------------------- E2 降级
@@ -91,6 +92,17 @@ check("E5.1 实时与历史回放共用 formatAnswer（>=3 处调用：实时/�
 check("E5.2 表格单元格同样走 ansInline（图片在表里也能渲染）",
       "ansInline(esc(c))" in h)
 
+# ---------------------------------------------- E6 AI 生成图 / 网上图 都要能显示
+check("E6.1 整行裸图片地址直接成图（模型常把地址单独贴一行）",
+      "var ANS_IMG_LINE_RE" in h
+      and "if(ANS_IMG_LINE_RE.test(raw.trim())) return ansImgTag('', raw.trim());" in h)
+check("E6.2 裸地址行按扩展名白名单判定（普通网页链接不会被当图片）",
+      "png|jpe?g|gif|webp|bmp|avif|svg" in h)
+check("E6.3 站内相对路径可显示（AI 生成/平台落盘的 /api/files/… 图）",
+      "\\/(?!\\/)" in pat)
+check("E6.4 流式输出期间不把「半截地址」判成加载失败",
+      "t.closest('.generating')" in h)
+
 # ------------------------------------- A 段：用真实函数跑行为（不复制实现）
 node = shutil.which("node")
 if node:
@@ -104,8 +116,14 @@ const cases = [
   ['![封面](https://a.com/x.jpg)', true],
   ['![封面](https://a.com/x.jpg?w=1&h=2)', true],
   ['![封面](https://a.com/a.WEBP)', true],
+  ['![生成图](/api/files/gen-1.png)', true],       // 站内相对路径（AI 生成/落盘）
+  ['![生成图](data:image/png;base64,iVBORw0KGgo=)', true],
+  ['https://a.com/photo.jpg', true],               // 整行裸地址 ⇒ 直接成图
+  ['/api/files/gen-2.png', true],
+  ['见 https://a.com/photo.jpg 这张', false],       // 混在文字里的地址不强行成图
+  ['https://a.com/doc.pdf', false],                // 非图片扩展名
   ['![x](javascript:alert(1))', false],
-  ['![x](/local/a.jpg)', false],
+  ['![x](//evil.com/a.jpg)', false],               // 协议相对：可能指向外站
   ['[doc](https://a.com/d.pdf)', false],
 ];
 let bad = 0;
@@ -123,7 +141,7 @@ process.exit(bad ? 1 : 0);
         f.write_text(js, encoding="utf-8")
         r = subprocess.run([node, str(f)], capture_output=True, text=True)
     ok = r.returncode == 0
-    check("A1 真实函数行为：4 类图片渲染 + 2 类不安全链接拦截 + 图文混排", ok,
+    check("A1 真实函数行为：网上图/生成图/裸地址/不安全链接 12 例 + 图文混排", ok,
           (r.stdout or r.stderr).strip()[:160])
 else:
     check("A1 真实函数行为断言", False, "未找到 node，无法执行（请安装 Node 或在本机跑）")

@@ -8052,10 +8052,15 @@ async function resumeConversation(id){
    实现要点：
      1) 先把图片整段抠出来占位，再跑其它行内替换 —— 否则「数量·单位」高亮会把
         URL 里的数字包成 <span>，把标签写坏；
-     2) 只放行 http(s) 与 data:image，`javascript:` / `file:` 一律按纯文本处理（不引入注入面）；
+     2) 只放行 http(s)、站内相对路径（/api/…，AI 生成或平台落盘的图都走这里）与
+        data:image，`javascript:` / `file:` / 协议相对 `//host` 一律按纯文本处理；
      3) 外层用 <a target=_blank> 包裹，点击看原图，不额外写 JS；
-     4) loading=lazy + 失败降级（监听器见 ansImgBoot），网络图挂了不会留破图占位。 */
-var ANS_IMG_RE = /!\[([^\]]{0,80})\]\(\s*(https?:\/\/[^\s)]+|data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)\s*\)/g;
+     4) loading=lazy + 失败降级（监听器见 ansImgBoot），网络图挂了不会留破图占位；
+     5) 整行只有一个图片地址时**直接成图**：模型（尤其生成类）常把地址单独贴一行，
+        原来会被当普通文字，用户看到一串 URL 却看不到图。 */
+var ANS_IMG_RE = /!\[([^\]]{0,80})\]\(\s*(https?:\/\/[^\s)"']+|\/(?!\/)[^\s)"']+|data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)\s*\)/g;
+/* 整行裸图片地址（含 ?query）：扩展名白名单，避免把普通网页链接误判成图片 */
+var ANS_IMG_LINE_RE = /^(?:https?:\/\/|\/(?!\/))[^\s<>"']+\.(?:png|jpe?g|gif|webp|bmp|avif|svg)(?:\?[^\s<>"']*)?$/i;
 function ansImgTag(alt, src){
   var cap = alt ? '<span class="ans-img-cap">' + alt + '</span>' : '';
   return '<span class="ans-img-wrap"><a class="ans-img-link" href="' + src +
@@ -8065,7 +8070,11 @@ function ansImgTag(alt, src){
 }
 function ansInline(s){
   var imgs = [];
-  var out = String(s).replace(ANS_IMG_RE, function(_, alt, src){
+  var raw = String(s);
+  /* 整行就是一个图片地址 ⇒ 直接当图片。放在最前面：这种行没有任何 markdown 结构，
+     走后面的替换也只会原样输出成文字。 */
+  if(ANS_IMG_LINE_RE.test(raw.trim())) return ansImgTag('', raw.trim());
+  var out = raw.replace(ANS_IMG_RE, function(_, alt, src){
     imgs.push(ansImgTag(alt, src));
     return '\u0000IMG' + (imgs.length - 1) + '\u0000';
   });
@@ -8078,16 +8087,19 @@ function ansInline(s){
 }
 /* 图片加载失败降级：error 事件不冒泡，必须用捕获阶段委托。
    破图很常见（外链过期、防盗链），降级成一个「图片加载失败」的提示行，
-   比留一个 0×0 的空框更可解释。 */
+   比留一个 0×0 的空框更可解释。
+   ★ 流式输出期间不判死：地址在一片片到达，`![封面](https://…/ab` 这种半截串必然
+     加载失败，但几帧后就是好地址。若此刻贴上 .ans-img-broken，用户会先看到
+     「图片加载失败」，等真正渲染完才消失，像是功能坏了。 */
 (function ansImgBoot(){
   if(typeof document === 'undefined' || window.__ansImgBoot) return;
   window.__ansImgBoot = 1;
   document.addEventListener('error', function(e){
     var t = e && e.target;
-    if(t && t.classList && t.classList.contains('ans-img')){
-      var w = t.closest && t.closest('.ans-img-wrap');
-      if(w) w.classList.add('ans-img-broken');
-    }
+    if(!t || !t.classList || !t.classList.contains('ans-img')) return;
+    if(t.closest && t.closest('.generating')) return;
+    var w = t.closest && t.closest('.ans-img-wrap');
+    if(w) w.classList.add('ans-img-broken');
   }, true);
 })();
 /* ---------------------------------------------------------------------------
@@ -15933,7 +15945,12 @@ function oaOpenDrawer(){
   oaClosePanels('drawer');
   var r = $o('oaRoot'); if(!r) return;
   r.classList.add('drawer-open');
-  renderDrawer();
+  renderDrawer();          // 先用现有数据立刻渲染，避免打开瞬间空白
+  /* 再异步拉一次真实列表（2026-11-29）：此前抽屉只读 state 里的旧快照，
+     而 state.conversations 只在「为空时」才去后端取（见 loadOaExtras），
+     于是一旦加载过一次就**永远不再刷新** —— 本轮新问的会话在抽屉里看不到，
+     必须整页刷新才出现。这里每次打开都对齐一次，静默失败（不打扰用户）。 */
+  oaReloadRecent(true);
 }
 function oaCloseDrawer(){ var r = $o('oaRoot'); if(r) r.classList.remove('drawer-open'); }
 function oaOpenSheet(){ oaClosePanels('sheet'); var r = $o('oaRoot'); if(r) r.classList.add('sheet-open'); fillSheet(); }
@@ -16085,14 +16102,16 @@ function oaCloseFind(){
   var mask = $o('oaConvMask'); if(mask) mask.classList.remove('on');
 }
 
-/* 列表刷新：置顶/重命名/删除之后都要重排，且「最近」整页与抽屉读的是同一份 state */
-async function oaReloadRecent(){
+/* 列表刷新：置顶/重命名/删除之后都要重排，且「最近」整页与抽屉读的是同一份 state。
+   silent=true 用于「后台对齐」（打开抽屉、一轮问答结束）：失败不弹 toast，
+   否则网络抖一下就会在用户刚发完问题时弹一句「刷新会话失败」，像功能坏了。 */
+async function oaReloadRecent(silent){
   try{
     state.conversations = arr(await API.listConversations(true));
     renderDrawer();
-    if(S.mode === 'oa' && S.view === 'recent'){ oaRender(); }
+    if(typeof S !== 'undefined' && S.mode === 'oa' && S.view === 'recent'){ oaRender(); }
   }catch(e){
-    toast('刷新会话失败：' + (e.message || '未知错误'));
+    if(!silent) toast('刷新会话失败：' + (e.message || '未知错误'));
   }
 }
 
@@ -16269,18 +16288,30 @@ async function oaResumeConversation(id, restored){
 }
 
 /* -------------------------------------------------------------- 11. 数据刷新 */
-/* 只补经典形态没加载的部分；其余一律读既有 state，避免第二份真值 */
-async function loadOaExtras(){
+/* 只补经典形态没加载的部分；其余一律读既有 state，避免第二份真值。
+   force=true ⇒ 会话列表也强制重取（2026-11-29 修：原来「非空即跳过」是永久跳过，
+   于是新建会话后列表永远不长出这条记录 —— 见下一条注释）。 */
+async function loadOaExtras(force){
+  var needConv = force || !arr(state.conversations).length;
   var r = await Promise.all([
     loadOrgAll().catch(function(){ return null; }),
     API.leaveMine().catch(function(){ return []; }),
-    (!arr(state.conversations).length ? API.listConversations(true).catch(function(){ return []; }) : Promise.resolve(state.conversations)),
+    // ★ 这里曾经写成 `!arr(...).length ? 拉取 : Promise.resolve(旧值)`：首次加载后列表非空，
+    //   之后**永远**走 Promise.resolve 分支，会话列表再也不刷新。表现就是「点了最近记录能跳转，
+    //   但刚聊完的这条记录不在列表里」。失败时返回 null（不是 []），下面据此判断「这次没拿到」
+    //   与「后端确实说没有」是两件事，不能混。
+    (needConv ? API.listConversations(true).catch(function(){ return null; }) : Promise.resolve(state.conversations)),
     // 日程 / 会议（真实业务数据）：失败在 loadPortalAgenda 内部吞掉并记 S.agendaErr，
     // 不能让它拖垮整批加载（OA 首页还有五个面板要渲染）。
     loadPortalAgenda().catch(function(){ return null; })
   ]);
   S.leave = arr(r[1]);
-  if(arr(r[2]).length) state.conversations = arr(r[2]);
+  if(r[2] !== null && r[2] !== undefined){
+    state.conversations = arr(r[2]);
+    // 抽屉里的「最近」读的就是这份 state：拿到新数据就应立刻重绘，
+    // 否则用户开着抽屉聊完，列表还是旧的（renderDrawer 自身对缺 DOM 是安全的）。
+    if(typeof renderDrawer === 'function'){ try{ renderDrawer(); }catch(e){} }
+  }
 }
 /* 审批决策后刷新：经典 commitApprovalDecision 已刷新 state，这里只需重绘 */
 function oaRefreshAfterDecide(){
@@ -16290,10 +16321,13 @@ function oaRefreshAfterDecide(){
   oaRender();
   loadOaExtras().then(function(){ if(S.mode === 'oa') oaRender(); });
 }
-/* 走一遍既有的 live 加载，保证 OA 与经典读的是同一份 state */
+/* 走一遍既有的 live 加载，保证 OA 与经典读的是同一份 state。
+   ★ force=true 是关键：本函数最主要的调用点是 oaSend 的 finally（一轮问答收口），
+     而「刚聊完的记录要出现在最近列表里」全靠这一步真的去后端取一次。旧实现传的是
+     不带参数的 loadOaExtras()，会话列表被「非空即跳过」挡住 ⇒ 列表停在上次快照。 */
 async function refreshShared(){
   try{ await loadLiveData(); }catch(e){}
-  try{ await loadOaExtras(); }catch(e){}
+  try{ await loadOaExtras(true); }catch(e){}
   if(S.mode === 'oa') oaRender();
 }
 

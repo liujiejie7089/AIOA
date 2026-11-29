@@ -197,3 +197,6 @@ web/apps/shell/dist_v*/
 # ---- 文档生成产物（产品介绍/系统说明 docx，由工具生成，可随时重生成）----
 # 锚定根目录，避免把源码里同名 output/ 目录一并吞掉。
 /output/
+
+# 截图 harness 的临时产物（可重跑 scripts/_shot_*.py 生成）
+.tmp_shots/
