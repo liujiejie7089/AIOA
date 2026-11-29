@@ -75,8 +75,10 @@ def test_registry_order_matches_hand_written_assembly(monkeypatch):
     tools, states = asyncio.run(reg.load({"mcp_tools": mcp_tools}))
 
     # 旧实现：mcp → + web → + hitl，最终 [ask_user, request_form, request_confirm, web_search, web_fetch, mcp...]
+    # 2026-11-29 非遗多维编排工具跟在 MCP 工具之后追加，既有工具的相对顺序逐项不变。
     assert names(tools) == ["ask_user", "request_form", "request_confirm",
-                            "web_search", "web_fetch", "mcp__mail__read"], names(tools)
+                            "web_search", "web_fetch", "mcp__mail__read",
+                            "heritage_query"], names(tools)
     assert all(s.state is LifecycleState.READY for s in states if s.spec.code != "skill")
 
 
@@ -206,7 +208,8 @@ def test_mcp_tools_from_ctx_and_source_aggregated(monkeypatch):
         {"name": "mcp__mail__read", "source": "mail"},
         {"name": "mcp__mail__send", "source": "mail"},
     ]}))
-    assert len(specs) == 1 and specs[0].tool_names == ["mcp__mail__read", "mcp__mail__send"]
+    assert len(specs) == 1 and specs[0].tool_names == [
+        "mcp__mail__read", "mcp__mail__send", "heritage_query"]
     assert specs[0].source == "mail"
     # 空清单 ⇒ 空 spec（不留一个 “假的 mcp 能力” 占着 READY）
     assert asyncio.run(p.list_specs({"mcp_tools": []})) == []

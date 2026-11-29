@@ -21,9 +21,9 @@ PASS T6 每次调用都实时回调 Java 2
 PASS T8 校验响应异常时拒绝 {'ok': False, 'serverCode': 'scfy', 'tool': 'project_count_by_area', 'accessDenied': True, 'errors': '接入受控：本租户未接入该能力'}
 PASS T8 未发非遗 GET 0
 PASS T9 首次被拒 {'ok': False, 'serverCode': 'scfy', 'tool': 'project_count_by_area', 'accessDenied': True, 'errors': '接入受控：本租户尚未接入 scfy'}
-PASS T9 启用后立即放行（deny 未缓存） {'ok': True, 'serverCode': 'scfy', 'tool': 'project_count_by_area', 'endpoint': '/show/project/getProjectCountByArea', 'source': 'scfy', 'data': [{'area': '甘孜州', 'count': 12}]}
+PASS T9 启用后立即放行（deny 未缓存） {'ok': True, 'serverCode': 'scfy', 'tool': 'project_count_by_area', 'endpoint': '/show/project/getProjectCountByArea', 'source': 'scfy', 'data': [{'area': '甘孜州', 'count': 12}], 'cacheHit': True}
 PASS T9 确实重新回调 Java 1
-PASS T10 首次放行 {'ok': True, 'serverCode': 'scfy', 'tool': 'project_count_by_area', 'endpoint': '/show/project/getProjectCountByArea', 'source': 'scfy', 'data': [{'area': '甘孜州', 'count': 12}]}
+PASS T10 首次放行 {'ok': True, 'serverCode': 'scfy', 'tool': 'project_count_by_area', 'endpoint': '/show/project/getProjectCountByArea', 'source': 'scfy', 'data': [{'area': '甘孜州', 'count': 12}], 'cacheHit': True}
 PASS T10 停用后立即被拒（allow 未缓存） {'ok': False, 'serverCode': 'scfy', 'tool': 'project_count_by_area', 'accessDenied': True, 'errors': '接入受控：本租户尚未接入 scfy'}
 PASS T10 未发非遗 GET 0
 RESULT: ALL PASS

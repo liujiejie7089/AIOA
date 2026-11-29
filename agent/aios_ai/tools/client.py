@@ -16,6 +16,7 @@ from dataclasses import dataclass
 import httpx
 
 from aios_ai.config import settings
+from aios_ai.tools import heritage_query as heritage_query_tool
 from aios_ai.tools import web_search as web_search_tool
 
 # MCP 连接器接入（契约 docs/59 §10）：把上游 MCP server 的工具变成 LangChain Tool，
@@ -266,6 +267,12 @@ class ToolClient:
         if web_search_tool.is_web_tool(name):
             ok, data, error = await web_search_tool.invoke(name, args)
             return ToolOutcome(name=name, arguments=args, ok=ok, data=data, error=error)
+        # ★ 非遗多维查询：本身不直连上游，内部复用本实例的 MCP 通道（租户闸门/熔断不绕开）。
+        #   传入 self.invoke 而不是另起一个 ToolClient，保证 token 与工具清单同源。
+        if heritage_query_tool.is_heritage_tool(name):
+            data = await heritage_query_tool.invoke(args, invoke_fn=self.invoke)
+            return ToolOutcome(name=name, arguments=args, ok=bool(data.get("ok")),
+                               data=data, error=data.get("error"))
         # ★ MCP 连接器分支：前缀分流。先查本实例（同一实例拉过清单，如哨兵 W3/W5），
         #   再查类级跨节点缓存（生产主路径：tools 节点拉清单、执行节点新实例）。
         #   找不到映射是负向判据（必须显式报错，不能回落 Java 网关）。

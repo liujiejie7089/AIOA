@@ -21,6 +21,7 @@ from aios_ai.capabilities.models import CapabilityKind, CapabilitySpec
 from aios_ai.capabilities.registry import CapabilityProvider
 from aios_ai.config import settings
 from aios_ai.tools import ask_user as ask_user_tool
+from aios_ai.tools import heritage_query as heritage_query_tool
 from aios_ai.tools import request_confirm as request_confirm_tool
 from aios_ai.tools import request_form as request_form_tool
 from aios_ai.tools import web_search as web_search_tool
@@ -91,13 +92,19 @@ class McpProvider(CapabilityProvider):
         tools = (ctx or {}).get("mcp_tools") or []
         sources = sorted({str(t.get("source") or "") for t in tools
                           if isinstance(t, dict) and t.get("source")})
+        if not tools:
+            return []
+        # 非遗多维编排工具跟着连接器清单一起出现（它内部调的就是这批 MCP 工具）。
+        # 放在 MCP 工具之后：不插队、不改变既有 69 个工具的相对顺序；
+        # 连接器没发现任何工具时也不注入，避免「看起来能查、实际全会失败」。
+        all_tools = list(tools) + [heritage_query_tool.HERITAGE_QUERY_TOOL]
         return [CapabilitySpec(
             code="mcp",
             kind=CapabilityKind.MCP,
             source=",".join(sources) or "mcp-hub",
-            description="MCP 连接器工具（运行时由 Java manifest 发现）",
-            tools=list(tools),
-        )] if tools else []
+            description="MCP 连接器工具（运行时由 Java manifest 发现）+ 非遗多维编排",
+            tools=all_tools,
+        )]
 
 
 class SkillProvider(CapabilityProvider):

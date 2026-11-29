@@ -1,0 +1,664 @@
+{
+  "base": "https://szbhpt.tsichuan.com/scfy",
+  "generatedAt": "2026-11-29T14:45:03.082537+00:00",
+  "before": {
+    "tool": "project_list_by_area",
+    "area": "成都市",
+    "totalCount": 146,
+    "pageRows": 100,
+    "sampleNames": [
+      "蜀锦织造技艺",
+      "蜀锦织造技艺",
+      "豆瓣传统制作技艺（郫县豆瓣传统制作技艺）",
+      "中药炮制技术（中药炮制技艺）",
+      "手工制鞋技艺（唐昌布鞋制作技艺）",
+      "道教音乐（成都道教音乐）",
+      "中医诊疗法（李仲愚杵针疗法）",
+      "西岭山歌"
+    ],
+    "levelParamIgnored": {
+      "level=county首条": "蜀锦织造技艺",
+      "不传level首条": "蜀锦织造技艺"
+    }
+  },
+  "after_project": {
+    "ok": true,
+    "tool": "heritage_query",
+    "mode": "api",
+    "query": {
+      "projectName": "蜀锦",
+      "area": "成都市",
+      "level": "country"
+    },
+    "results": [
+      {
+        "kind": "project",
+        "title": "蜀锦织造技艺",
+        "fields": {
+          "project_name": "蜀锦织造技艺",
+          "project_base_id": "2-GJ-88",
+          "project_level": "country",
+          "level_name": "国家级"
+        },
+        "source": {
+          "kind": "scfy",
+          "label": "四川非遗数据库（scfy）",
+          "tool": "mcp__scfy__project_list_by_area",
+          "endpoint": "/show/project/getProjectListByArea"
+        }
+      },
+      {
+        "kind": "stat",
+        "title": "联合国教科文组织",
+        "fields": {
+          "level_name": "联合国教科文组织",
+          "num": 16
+        },
+        "source": {
+          "kind": "scfy",
+          "label": "四川非遗数据库（scfy）",
+          "tool": "mcp__scfy__project_count_by_area",
+          "endpoint": "/show/project/getProjectCountByArea"
+        }
+      },
+      {
+        "kind": "stat",
+        "title": "国家级",
+        "fields": {
+          "level_name": "国家级",
+          "num": 153
+        },
+        "source": {
+          "kind": "scfy",
+          "label": "四川非遗数据库（scfy）",
+          "tool": "mcp__scfy__project_count_by_area",
+          "endpoint": "/show/project/getProjectCountByArea"
+        }
+      },
+      {
+        "kind": "stat",
+        "title": "省级",
+        "fields": {
+          "level_name": "省级",
+          "num": 1242
+        },
+        "source": {
+          "kind": "scfy",
+          "label": "四川非遗数据库（scfy）",
+          "tool": "mcp__scfy__project_count_by_area",
+          "endpoint": "/show/project/getProjectCountByArea"
+        }
+      }
+    ],
+    "sources": [
+      {
+        "kind": "scfy",
+        "label": "四川非遗数据库（scfy）",
+        "tool": "mcp__scfy__project_list_by_area",
+        "endpoint": "/show/project/getProjectListByArea"
+      },
+      {
+        "kind": "scfy",
+        "label": "四川非遗数据库（scfy）",
+        "tool": "mcp__scfy__project_count_by_area",
+        "endpoint": "/show/project/getProjectCountByArea"
+      }
+    ],
+    "stats": {
+      "levelCount": [
+        {
+          "level_name": "联合国教科文组织",
+          "num": 16
+        },
+        {
+          "level_name": "国家级",
+          "num": 153
+        },
+        {
+          "level_name": "省级",
+          "num": 1242
+        }
+      ]
+    },
+    "warnings": [],
+    "callCount": 2
+  },
+  "after_inheritor": {
+    "ok": true,
+    "tool": "heritage_query",
+    "mode": "api",
+    "query": {
+      "area": "成都市",
+      "inheritor": "樊德然"
+    },
+    "results": [
+      {
+        "kind": "inheritor",
+        "title": "樊德然",
+        "fields": {
+          "id": "6df60302-f201-4fee-8758-e93d0e4c3112_country",
+          "name": "樊德然",
+          "inheritor_base_id": "import_03-1297",
+          "inheritor_level": "country",
+          "level_name": "国家级"
+        },
+        "source": {
+          "kind": "scfy",
+          "label": "四川非遗数据库（scfy）",
+          "tool": "mcp__scfy__inheritor_list_by_area",
+          "endpoint": "/show/inheritor/getInheritorListByArea"
+        }
+      },
+      {
+        "kind": "inheritor",
+        "title": "樊德然",
+        "fields": {
+          "id": "7d6bb010-fa88-4ff9-a2a1-0e1c3be929d4_province",
+          "name": "樊德然",
+          "inheritor_base_id": "import_03-1297",
+          "inheritor_level": "province",
+          "level_name": "省级"
+        },
+        "source": {
+          "kind": "scfy",
+          "label": "四川非遗数据库（scfy）",
+          "tool": "mcp__scfy__inheritor_list_by_area",
+          "endpoint": "/show/inheritor/getInheritorListByArea"
+        }
+      }
+    ],
+    "sources": [
+      {
+        "kind": "scfy",
+        "label": "四川非遗数据库（scfy）",
+        "tool": "mcp__scfy__inheritor_list_by_area",
+        "endpoint": "/show/inheritor/getInheritorListByArea"
+      }
+    ],
+    "stats": {},
+    "warnings": [],
+    "callCount": 1
+  },
+  "after_time": {
+    "ok": true,
+    "tool": "heritage_query",
+    "mode": "api",
+    "query": {
+      "timeRange": "第一批"
+    },
+    "results": [
+      {
+        "kind": "stat",
+        "title": "第一批",
+        "fields": {
+          "name": "第一批",
+          "value": 287
+        },
+        "source": {
+          "kind": "scfy",
+          "label": "四川非遗数据库（scfy）",
+          "tool": "mcp__scfy__project_batch_data",
+          "endpoint": "/show/project/getProjectBatchData"
+        }
+      },
+      {
+        "kind": "stat",
+        "title": "第二批",
+        "fields": {
+          "name": "第二批",
+          "value": 484
+        },
+        "source": {
+          "kind": "scfy",
+          "label": "四川非遗数据库（scfy）",
+          "tool": "mcp__scfy__project_batch_data",
+          "endpoint": "/show/project/getProjectBatchData"
+        }
+      },
+      {
+        "kind": "stat",
+        "title": "第三批",
+        "fields": {
+          "name": "第三批",
+          "value": 638
+        },
+        "source": {
+          "kind": "scfy",
+          "label": "四川非遗数据库（scfy）",
+          "tool": "mcp__scfy__project_batch_data",
+          "endpoint": "/show/project/getProjectBatchData"
+        }
+      },
+      {
+        "kind": "stat",
+        "title": "第四批",
+        "fields": {
+          "name": "第四批",
+          "value": 709
+        },
+        "source": {
+          "kind": "scfy",
+          "label": "四川非遗数据库（scfy）",
+          "tool": "mcp__scfy__project_batch_data",
+          "endpoint": "/show/project/getProjectBatchData"
+        }
+      },
+      {
+        "kind": "stat",
+        "title": "第五批",
+        "fields": {
+          "name": "第五批",
+          "value": 798
+        },
+        "source": {
+          "kind": "scfy",
+          "label": "四川非遗数据库（scfy）",
+          "tool": "mcp__scfy__project_batch_data",
+          "endpoint": "/show/project/getProjectBatchData"
+        }
+      }
+    ],
+    "sources": [
+      {
+        "kind": "scfy",
+        "label": "四川非遗数据库（scfy）",
+        "tool": "mcp__scfy__project_list_by_area",
+        "endpoint": "/show/project/getProjectListByArea"
+      },
+      {
+        "kind": "scfy",
+        "label": "四川非遗数据库（scfy）",
+        "tool": "mcp__scfy__project_batch_data",
+        "endpoint": "/show/project/getProjectBatchData"
+      }
+    ],
+    "stats": {
+      "batch": {
+        "line_province": [
+          {
+            "name": "第一批",
+            "value": 287
+          },
+          {
+            "name": "第二批",
+            "value": 484
+          },
+          {
+            "name": "第三批",
+            "value": 638
+          },
+          {
+            "name": "第四批",
+            "value": 709
+          },
+          {
+            "name": "第五批",
+            "value": 798
+          },
+          {
+            "name": "第六批",
+            "value": 1135
+          },
+          {
+            "name": "第七批",
+            "value": 1242
+          },
+          {
+            "name": "第八批",
+            "value": 1242
+          }
+        ],
+        "bar_country": [
+          {
+            "name": "第一批",
+            "value": 27
+          },
+          {
+            "name": "第二批",
+            "value": 78
+          },
+          {
+            "name": "第三批",
+            "value": 15
+          },
+          {
+            "name": "第四批",
+            "value": 19
+          },
+          {
+            "name": "第五批",
+            "value": 14
+          },
+          {
+            "name": "第六批",
+            "value": 0
+          },
+          {
+            "name": "第七批",
+            "value": 0
+          },
+          {
+            "name": "第八批",
+            "value": 0
+          }
+        ],
+        "bar_province": [
+          {
+            "name": "第一批",
+            "value": 287
+          },
+          {
+            "name": "第二批",
+            "value": 197
+          },
+          {
+            "name": "第三批",
+            "value": 154
+          },
+          {
+            "name": "第四批",
+            "value": 71
+          },
+          {
+            "name": "第五批",
+            "value": 89
+          },
+          {
+            "name": "第六批",
+            "value": 337
+          },
+          {
+            "name": "第七批",
+            "value": 107
+          },
+          {
+            "name": "第八批",
+            "value": 0
+          }
+        ],
+        "line_country": [
+          {
+            "name": "第一批",
+            "value": 27
+          },
+          {
+            "name": "第二批",
+            "value": 105
+          },
+          {
+            "name": "第三批",
+            "value": 120
+          },
+          {
+            "name": "第四批",
+            "value": 139
+          },
+          {
+            "name": "第五批",
+            "value": 153
+          },
+          {
+            "name": "第六批",
+            "value": 153
+          },
+          {
+            "name": "第七批",
+            "value": 153
+          },
+          {
+            "name": "第八批",
+            "value": 153
+          }
+        ]
+      }
+    },
+    "warnings": [],
+    "callCount": 2
+  },
+  "after_category": {
+    "ok": true,
+    "tool": "heritage_query",
+    "mode": "api",
+    "query": {
+      "area": "成都市",
+      "category": "传统技艺"
+    },
+    "results": [
+      {
+        "kind": "project",
+        "title": "蜀锦织造技艺",
+        "fields": {
+          "project_name": "蜀锦织造技艺",
+          "project_base_id": "2-UN-88",
+          "project_level": "un",
+          "level_name": "联合国教科文组织"
+        },
+        "source": {
+          "kind": "scfy",
+          "label": "四川非遗数据库（scfy）",
+          "tool": "mcp__scfy__project_list_by_area",
+          "endpoint": "/show/project/getProjectListByArea"
+        }
+      },
+      {
+        "kind": "project",
+        "title": "蜀锦织造技艺",
+        "fields": {
+          "project_name": "蜀锦织造技艺",
+          "project_base_id": "2-GJ-88",
+          "project_level": "country",
+          "level_name": "国家级"
+        },
+        "source": {
+          "kind": "scfy",
+          "label": "四川非遗数据库（scfy）",
+          "tool": "mcp__scfy__project_list_by_area",
+          "endpoint": "/show/project/getProjectListByArea"
+        }
+      },
+      {
+        "kind": "project",
+        "title": "豆瓣传统制作技艺（郫县豆瓣传统制作技艺）",
+        "fields": {
+          "project_name": "豆瓣传统制作技艺（郫县豆瓣传统制作技艺）",
+          "project_base_id": "2-GJ-113",
+          "project_level": "country",
+          "level_name": "国家级"
+        },
+        "source": {
+          "kind": "scfy",
+          "label": "四川非遗数据库（scfy）",
+          "tool": "mcp__scfy__project_list_by_area",
+          "endpoint": "/show/project/getProjectListByArea"
+        }
+      },
+      {
+        "kind": "project",
+        "title": "中药炮制技术（中药炮制技艺）",
+        "fields": {
+          "project_name": "中药炮制技术（中药炮制技艺）",
+          "project_base_id": "2-GJ-122",
+          "project_level": "country",
+          "level_name": "国家级"
+        },
+        "source": {
+          "kind": "scfy",
+          "label": "四川非遗数据库（scfy）",
+          "tool": "mcp__scfy__project_list_by_area",
+          "endpoint": "/show/project/getProjectListByArea"
+        }
+      },
+      {
+        "kind": "project",
+        "title": "手工制鞋技艺（唐昌布鞋制作技艺）",
+        "fields": {
+          "project_name": "手工制鞋技艺（唐昌布鞋制作技艺）",
+          "project_base_id": "2-GJ-151",
+          "project_level": "country",
+          "level_name": "国家级"
+        },
+        "source": {
+          "kind": "scfy",
+          "label": "四川非遗数据库（scfy）",
+          "tool": "mcp__scfy__project_list_by_area",
+          "endpoint": "/show/project/getProjectListByArea"
+        }
+      }
+    ],
+    "sources": [
+      {
+        "kind": "scfy",
+        "label": "四川非遗数据库（scfy）",
+        "tool": "mcp__scfy__project_list_by_area",
+        "endpoint": "/show/project/getProjectListByArea"
+      },
+      {
+        "kind": "scfy",
+        "label": "四川非遗数据库（scfy）",
+        "tool": "mcp__scfy__project_type_data",
+        "endpoint": "/show/project/getProjectTypeData"
+      }
+    ],
+    "stats": {
+      "categoryCount": {
+        "total": 153,
+        "data": [
+          {
+            "name": "民间文学",
+            "value": 7
+          },
+          {
+            "name": "传统音乐",
+            "value": 23
+          },
+          {
+            "name": "传统舞蹈",
+            "value": 20
+          },
+          {
+            "name": "传统戏剧",
+            "value": 11
+          },
+          {
+            "name": "曲艺",
+            "value": 6
+          },
+          {
+            "name": "传统体育、游艺与杂技",
+            "value": 4
+          },
+          {
+            "name": "传统美术",
+            "value": 25
+          },
+          {
+            "name": "传统技艺",
+            "value": 38
+          },
+          {
+            "name": "传统医药",
+            "value": 3
+          },
+          {
+            "name": "民俗",
+            "value": 16
+          }
+        ],
+        "projectTypeMap": {
+          "folkLiterature": 7,
+          "traditionalArt": 25,
+          "quyi": 6,
+          "sports": 4,
+          "traditionalDancing": 20,
+          "folk": 16,
+          "traditionalOpera": 11,
+          "medicine": 3,
+          "traditionalSkills": 38,
+          "classicalMusic": 23
+        },
+        "name": "非遗名录项目分析"
+      }
+    },
+    "warnings": [
+      "列表接口未返回门类字段，类别筛选仅依据门类统计"
+    ],
+    "callCount": 2
+  },
+  "after_web_fallback": {
+    "ok": true,
+    "tool": "heritage_query",
+    "mode": "web_fallback",
+    "query": {
+      "projectName": "根本不存在的非遗项目ZZZ999",
+      "area": "成都市"
+    },
+    "results": [
+      {
+        "kind": "web",
+        "title": "四川省_百度百科",
+        "fields": {
+          "title": "四川省_百度百科",
+          "摘要": "四川省河流众多，有“千河之省”之称，全省流域面积在50平方千米以上的河流有2873条，以长江水系为主， [38]可划分为10个主要水 …阅读更多"
+        },
+        "source": {
+          "kind": "web",
+          "label": "联网公开资料",
+          "url": "https://baike.baidu.com/item/%E5%9B%9B%E5%B7%9D%E7%9C%81/15626925"
+        }
+      },
+      {
+        "kind": "web",
+        "title": "四川省人民政府网站",
+        "fields": {
+          "title": "四川省人民政府网站",
+          "摘要": "消防宣传月四川活动精彩纷呈 寓教于乐提升全民自防自救能力 “万千气象看四川·开局向新见行动”系列主题新闻发布会（第二场）举行 …阅读更多"
+        },
+        "source": {
+          "kind": "web",
+          "label": "联网公开资料",
+          "url": "https://www.sc.gov.cn/"
+        }
+      },
+      {
+        "kind": "web",
+        "title": "四川省人力资源和社会保障厅人事考试专栏",
+        "fields": {
+          "title": "四川省人力资源和社会保障厅人事考试专栏",
+          "摘要": "四川省人事考试中心关于2026年度审计专业技术资格考试四川省拟取得资格证书相关人员承诺情况的公示 2026-11-18 关于公布四川 …阅读更多"
+        },
+        "source": {
+          "kind": "web",
+          "label": "联网公开资料",
+          "url": "https://www.scpta.com.cn/front"
+        }
+      }
+    ],
+    "sources": [
+      {
+        "kind": "scfy",
+        "label": "四川非遗数据库（scfy）",
+        "tool": "mcp__scfy__project_list_by_area",
+        "endpoint": "/show/project/getProjectListByArea"
+      },
+      {
+        "kind": "web",
+        "label": "联网公开资料",
+        "url": "https://baike.baidu.com/item/%E5%9B%9B%E5%B7%9D%E7%9C%81/15626925"
+      },
+      {
+        "kind": "web",
+        "label": "联网公开资料",
+        "url": "https://www.sc.gov.cn/"
+      },
+      {
+        "kind": "web",
+        "label": "联网公开资料",
+        "url": "https://www.scpta.com.cn/front"
+      }
+    ],
+    "warnings": [
+      "非遗接口未命中；以下为联网公开资料，未经四川非遗数据库核验，请以官方数据为准"
+    ],
+    "searchQuery": "四川 非遗 根本不存在的非遗项目ZZZ999 成都市"
+  }
+}
