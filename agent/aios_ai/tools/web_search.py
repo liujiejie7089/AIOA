@@ -16,10 +16,13 @@
 2. **免密钥**：走 Bing 结果页（`b_algo` 块）解析，不引入需要申请 key 的服务商 ——
    密钥缺失会让这条链在生产上悄悄失效，而它恰恰是最常被用到的一条。
    两个 host（`www.bing.com` / `cn.bing.com`）互为兜底，都失败才算失败。
-3. **两个工具而不是一个**：`web_search` 只回标题/链接/摘要（快），`web_fetch` 再读正文（准）。
-   合成一个「搜索并抓前三条」的工具会让每次调用都变慢，且模型无法按需取舍。
-   （2026-11-29 起两者都**附带图片地址**：`results[*].image` / `images`。此前只回纯文本，
-   用户说「搜索网络图片时无法返回图片信息」，根因就在这里 —— 模型手里从来没有地址。）
+3. **三个工具而不是一个**：`web_search` 回标题/链接/摘要（快），`web_fetch` 读正文（准），
+   `web_image_search` 专搜图片（2026-11-29）。合成一个「搜索并抓前三条」会让每次调用
+   都变慢，且模型无法按需取舍。
+   图片必须走**专用入口**：实测 Bing 普通搜索页只有 1 个站点图标、0 个 murl，
+   只解析 `b_algo` 的上一版虽然字段齐全却恒为空 —— 「接口有字段、用户仍看不到图」。
+   专用工具返回 `results[*].image`（Bing CDN 缩略图，可直接展示）、`original`
+   （来源站原图，部分防盗链）、`sourceUrl`（出处页面），不用模型猜地址。
 4. **失败必须可读、绝不伪装成功**：网络不通 / 反爬拦截 / 页面没有结果块，一律
    `ok=False` + 中文原因，由模型如实告知用户并按提示词走兜底；**绝不返回空列表冒充
    「没有搜到」**（这两件事对用户的意义完全不同）。
@@ -28,6 +31,7 @@ from __future__ import annotations
 
 import html as _html
 import ipaddress
+import json
 import logging
 import re
 import socket
@@ -40,7 +44,8 @@ logger = logging.getLogger("aios.agent.web_search")
 
 WEB_SEARCH_TOOL_NAME = "web_search"
 WEB_FETCH_TOOL_NAME = "web_fetch"
-WEB_TOOL_NAMES = (WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME)
+WEB_IMAGE_SEARCH_TOOL_NAME = "web_image_search"
+WEB_TOOL_NAMES = (WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_IMAGE_SEARCH_TOOL_NAME)
 
 # 浏览器 UA：Bing 对默认 httpx UA 会返回一个没有结果块的精简页（实测 2026-10-30）
 _UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -52,6 +57,15 @@ _HEADERS = {
 }
 
 _HOSTS = ("https://www.bing.com/search", "https://cn.bing.com/search")
+# 图片专用入口（2026-11-29）。普通搜索页实测只有 1 个站点图标 <img>、0 个 murl，
+# 靠解析 b_algo 永远拿不到图片；Bing 图片页把原图地址放在 <a class="iusc" m="…">
+# 的 HTML 转义 JSON 里，必须单独请求这个入口。
+_IMAGE_HOSTS = ("https://www.bing.com/images/search", "https://cn.bing.com/images/search")
+_IUSC = re.compile(r'class="iusc"[^>]*?\sm="([^"]+)"', re.I)
+# 用户明确要图才额外打一次图片搜索：普通政策/新闻查询不该多花这一跳。
+_WANTS_IMAGE = re.compile(
+    r"图片|图像|照片|配图|壁纸|看图|看看|长什么样|长啥样|肖像|海报|截图|"
+    r"\bimages?\b|\bphotos?\b|\bpictures?\b|\bpics?\b", re.I)
 
 # 单个结果块：<li class="b_algo"> 后到下一个 b_algo 之间（Bing 的 li 内会再嵌 ul/li，
 # 用 `</li>` 收尾会截断，故按「下一个块起点」切）
@@ -125,6 +139,37 @@ WEB_FETCH_TOOL: dict = {
                 "max_chars": {"type": "integer", "description": "正文上限字符数，默认 3000"},
             },
             "required": ["url"],
+        },
+    },
+}
+
+# 2026-11-29 用户反馈「用户端还是不能爬取网上图片信息」后的专用工具。
+# 关键：results[*].image 是可直接展示的缩略图（Bing CDN，不防盗链），
+# results[*].original 是来源站原图（可能 403），results[*].sourceUrl 是出处页面。
+# 提示词要求「先写 image 让用户看见图，再附 sourceUrl 标出处」，避免只给一张
+# 打不开的原图地址 —— 那正是上一版「接口有字段、用户仍看不到图」的最后一个坑。
+WEB_IMAGE_SEARCH_TOOL: dict = {
+    "type": "function",
+    "function": {
+        "name": WEB_IMAGE_SEARCH_TOOL_NAME,
+        "description": (
+            "联网搜索公开图片（真实请求图片搜索页，非模型记忆）。"
+            "用户说「找图片/搜图/配图/看看长什么样/给我几张图」时**必须**用本工具；"
+            "web_search 的普通网页结果通常没有图片，不能拿它代替。"
+            "返回 results[*].image（可直接展示的缩略图地址）、original（来源站原图，"
+            "部分站点防盗链打不开）、sourceUrl（图片出处页面）、title（图片标题），"
+            "顶层 images 是可展示地址列表。"
+            "回答时用 ![名称](results[*].image) 把图**真的写出来**（最多 8 张），"
+            "并在图下注明 sourceUrl 出处；不得把 original 当成已验证可访问的地址，"
+            "更不得编造图片地址。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "图片搜索词，中文自然语言即可"},
+                "count": {"type": "integer", "description": "返回张数，1-10，默认 6"},
+            },
+            "required": ["query"],
         },
     },
 }
@@ -220,6 +265,41 @@ def _page_images(page: str, base: str = "", limit: int = 8) -> list:
     return out
 
 
+def _parse_bing_images(page: str, limit: int) -> list[dict]:
+    """从 Bing 图片搜索页抽图片条目；抽不到返回 []（由调用方判失败）。
+
+    条目形状固定为 ``{title, image, original, sourceUrl}``：
+      * ``image``  = turl（Bing CDN），用于 Markdown 渲染，实测不防盗链；
+      * ``original`` = murl（来源站原图），如实带出但**不承诺可展示**；
+      * ``sourceUrl`` = purl（图片出处页面），用于标来源、不编造。
+    三者都逐字取自上游 JSON，缺失即空串 —— 不用缩略图去猜原图，也不拼域名。
+    """
+    out: list[dict] = []
+    for m in _IUSC.finditer(page or ""):
+        try:
+            d = json.loads(_html.unescape(m.group(1)))
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(d, dict):
+            continue
+        original = _abs_img(str(d.get("murl") or ""), "https://www.bing.com")
+        image = _abs_img(str(d.get("turl") or ""), "https://www.bing.com") or original
+        if not image:
+            continue
+        source = str(d.get("purl") or "")
+        if not source.startswith(("http://", "https://")):
+            source = ""
+        out.append({
+            "title": _clean(str(d.get("t") or ""))[:200] or "网络图片",
+            "image": image[:600],
+            "original": original[:600],
+            "sourceUrl": source[:600],
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _parse_bing(page: str, limit: int) -> list[dict]:
     """从 Bing 结果页里抽 [{title,url,snippet,image}]。抽不到就返回 []（由调用方判失败）。"""
     out: list[dict] = []
@@ -297,6 +377,36 @@ async def _get(url: str, timeout: float, *, follow_redirects: bool = True) -> st
         return resp.text
 
 
+async def run_image_search(query: str, count: int = 6) -> dict:
+    """联网搜图片。返回可展示的缩略图 + 来源站原图 + 出处，失败抛 RuntimeError。"""
+    q = (query or "").strip()
+    if not q:
+        raise RuntimeError("图片搜索词为空")
+    limit = max(1, min(int(count or 6), 10))
+    last = ""
+    for host in _IMAGE_HOSTS:
+        url = f"{host}?q={quote_plus(q)}&form=HDRSC2&first=1"
+        try:
+            page = await _get(url, timeout=10.0)
+        except Exception as exc:                      # noqa: BLE001
+            last = f"{type(exc).__name__}: {exc}"
+            continue
+        results = _parse_bing_images(page, limit)
+        if results:
+            return {
+                "query": q,
+                "engine": urlparse(host).netloc,
+                "count": len(results),
+                "results": results,
+                # 给提示词/前端的稳定入口：images 恒为「能展示的地址」
+                "images": [r["image"] for r in results],
+                "imageCount": len(results),
+                "originals": [r["original"] for r in results if r["original"]],
+            }
+        last = "图片页里没有可解析的条目（可能被反爬拦截）"
+    raise RuntimeError(last or "图片搜索失败")
+
+
 async def run_search(query: str, count: int = 6) -> dict:
     """联网搜索。返回 {...} 或抛 RuntimeError（由 invoke 包装成 ok=False）。"""
     q = (query or "").strip()
@@ -315,10 +425,19 @@ async def run_search(query: str, count: int = 6) -> dict:
         results = _parse_bing(page, limit)
         if results:
             imgs = _page_images(page, "https://www.bing.com")
+            # 普通搜索页实测 0 张图（只有站点图标），所以「找图片」类问题再打一次
+            # 图片搜索入口。失败不影响正文结果：宁可 images 为空，也不能让整次
+            # 网页检索失败 —— 用户问的是资料，图只是附加信息。
+            if not imgs and _WANTS_IMAGE.search(q):
+                try:
+                    pic = await run_image_search(q, limit)
+                    imgs = list(pic.get("images") or [])
+                except Exception as exc:              # noqa: BLE001
+                    logger.warning("web_search 附带图片搜索失败 query=%s：%s", q, exc)
             return {"query": q, "engine": urlparse(host).netloc, "count": len(results),
                     "results": results,
-                    # 页面级的原图（Bing「相关图片」区）。results[*].image 是缩略图，
-                    # 这里是原图，两处都可以直接用；都没有就是空列表，不编造。
+                    # images 恒为「可展示地址」：可能来自页面 murl，也可能来自图片搜索的
+                    # Bing 缩略图。results[*].image 字段仍保留既有语义，不回归。
                     "images": imgs,
                     "imageCount": len(imgs)}
         last = "结果页里没有可解析的条目（可能被反爬拦截）"
@@ -356,6 +475,9 @@ async def invoke(name: str, arguments: dict) -> tuple[bool, object, str | None]:
             return True, data, None
         if name == WEB_FETCH_TOOL_NAME:
             data = await run_fetch(str(args.get("url") or ""), args.get("max_chars") or 3000)
+            return True, data, None
+        if name == WEB_IMAGE_SEARCH_TOOL_NAME:
+            data = await run_image_search(str(args.get("query") or ""), args.get("count") or 6)
             return True, data, None
         return False, None, f"未知的联网工具：{name}"
     except RuntimeError as exc:

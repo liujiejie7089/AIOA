@@ -92,13 +92,7 @@ public class ConnectorTenantAccessService {
      * 处理（保持历史行为，不因为一行配置缺失把整个系统锁死）。</p>
      */
     public boolean requiresTenantAccess(String code) {
-        if (code == null || code.isBlank()) {
-            return false;
-        }
-        ConnectorDef def = defMapper.selectOne(new LambdaQueryWrapper<ConnectorDef>()
-                .eq(ConnectorDef::getTenantId, 0L)
-                .eq(ConnectorDef::getCode, code)
-                .eq(ConnectorDef::getStatus, ConnectorDef.STATUS_ACTIVE));
+        ConnectorDef def = findDef(code);
         if (def == null) {
             return false;
         }
@@ -106,16 +100,30 @@ public class ConnectorTenantAccessService {
         return ACCESS_TENANT.equalsIgnoreCase(mode) || ACCESS_RESTRICTED.equalsIgnoreCase(mode);
     }
 
-    /** 该连接器是否为 RESTRICTED（平台白名单模式）；读同一份 connector_def，不引入第二套开关源。 */
-    private boolean isRestricted(String code) {
+    /** 平台定义行（tenant_id=0 且 ACTIVE）唯一事实源；脏数据按「无定义」处理，不锁死系统。 */
+    private ConnectorDef findDef(String code) {
         if (code == null || code.isBlank()) {
-            return false;
+            return null;
         }
-        ConnectorDef def = defMapper.selectOne(new LambdaQueryWrapper<ConnectorDef>()
+        return defMapper.selectOne(new LambdaQueryWrapper<ConnectorDef>()
                 .eq(ConnectorDef::getTenantId, 0L)
                 .eq(ConnectorDef::getCode, code)
                 .eq(ConnectorDef::getStatus, ConnectorDef.STATUS_ACTIVE));
+    }
+
+    /** 该连接器是否为 RESTRICTED（平台白名单模式）；读同一份 connector_def，不引入第二套开关源。 */
+    private boolean isRestricted(String code) {
+        ConnectorDef def = findDef(code);
         return def != null && ACCESS_RESTRICTED.equalsIgnoreCase(def.getAccessMode());
+    }
+
+    /**
+     * V120：平台管理员直调总开关。开关只是必要条件，放行还必须同时满足
+     * {@link PermissionCatalog#isPlatformAdmin(AuthUser)}（角色来自 JWT，不接受请求参数）。
+     */
+    public boolean platformCallEnabled(String code) {
+        ConnectorDef def = findDef(code);
+        return def != null && Boolean.TRUE.equals(def.getPlatformCallEnabled());
     }
 
     /**
@@ -179,10 +187,16 @@ public class ConnectorTenantAccessService {
             return Decision.deny("缺少登录身份，无法调用该连接器");
         }
         if (!requiresTenantAccess(code)) {
-            return Decision.ok(tenantId(user), null);
+            return Decision.ok(tenantId(user), null, "TENANT", tenantId(user));
         }
         if (!PermissionCatalog.holds(user, PermissionCatalog.CHAT_BASIC)) {
             return Decision.deny("当前用户没有对话权限，无法调用该连接器");
+        }
+        // V120 平台直调分支（docs/106 §3）：角色与总开关双重条件，跳过租户四层，
+        // 但不跳审计与脱敏；baseUrl 固定为 null ⇒ hub 只用平台默认数据源，
+        // 绝不读任何租户的 config_json.baseUrl（否则跨租户串数据）。
+        if (PermissionCatalog.isPlatformAdmin(user) && platformCallEnabled(code)) {
+            return Decision.ok(0L, null, "PLATFORM", 0L);
         }
         Long tid = tenantId(user);
         ConfigReady ready = tenantReady(code, tid);
@@ -205,7 +219,7 @@ public class ConnectorTenantAccessService {
         if (!allowedUsers.isEmpty() && !allowedUsers.contains(user.getUserId())) {
             return Decision.deny("当前用户不在「" + code + "」的允许调用名单内，请联系租户管理员");
         }
-        return Decision.ok(tid, configString(a.getConfigJson(), "baseUrl"));
+        return Decision.ok(tid, configString(a.getConfigJson(), "baseUrl"), "TENANT", tid);
     }
 
     /**
@@ -218,9 +232,10 @@ public class ConnectorTenantAccessService {
     public CheckResult check(AuthUser user, String code, String tool) {
         long start = System.currentTimeMillis();
         Decision d = decide(user, code, tool);
-        writeAudit(user, code, tool, d.ok(), d.reason(), System.currentTimeMillis() - start);
+        writeAudit(user, code, tool, d, System.currentTimeMillis() - start);
         return new CheckResult(d.ok(), d.reason(), user == null ? null : tenantId(user),
-                user == null ? null : user.getUserId(), d.baseUrl());
+                user == null ? null : user.getUserId(), d.baseUrl(),
+                d.callerScope(), d.effectiveTenantId());
     }
 
     // ---------------- 管理端（租户管理员） ----------------
@@ -297,6 +312,40 @@ public class ConnectorTenantAccessService {
         return upsert(admin, code, null, scope, config);
     }
 
+    /**
+     * V120：平台身份硬闸（docs/106）。只认 JWT 里的 ROLE_ADMIN，绝不接受请求参数里的
+     * tenantId / roles / isPlatform —— 否则租户管理员改个 body 就能给自己授权。
+     */
+    public void requirePlatform(AuthUser admin) {
+        if (admin == null) {
+            throw BizException.forbidden("需要登录");
+        }
+        if (!PermissionCatalog.isPlatformAdmin(admin)) {
+            throw BizException.forbidden("连接器授权分配仅平台管理员可执行");
+        }
+    }
+
+    /**
+     * V120：平台给目标租户代启用接入（PROVISIONED 分配方式专用）。
+     * 复用与租户自助启用完全相同的 upsert 逻辑，不在第二处重写判据/软删处理。
+     */
+    @Transactional
+    public AccessView provisionForTenant(AuthUser platformAdmin, String code, Long targetTenantId,
+                                         List<Long> scope, Map<String, Object> config) {
+        requirePlatform(platformAdmin);
+        if (!requiresTenantAccess(code)) {
+            throw BizException.badRequest("该连接器不是按租户接入模式，无需代启用：" + code);
+        }
+        return upsert(targetTenantId, platformAdmin, code, true, scope, config);
+    }
+
+    /** V120：平台停用目标租户接入（撤销分配时同步调用，保证下一次调用即被拒）。 */
+    @Transactional
+    public AccessView disableForTenant(AuthUser platformAdmin, String code, Long targetTenantId) {
+        requirePlatform(platformAdmin);
+        return upsert(targetTenantId, platformAdmin, code, false, null, null);
+    }
+
     private void requireManage(AuthUser admin, String code) {
         if (admin == null) {
             throw BizException.forbidden("需要登录");
@@ -318,9 +367,13 @@ public class ConnectorTenantAccessService {
      * upsert：唯一键不含 deleted_at，软删行会永久占位 ⇒ 先探场，命中死行走裸 SQL 复活
      * （与 {@code ConnectorTenantConfigMapper} / {@code McpServerMapper} 同款坑，见 pitfalls 80）。
      */
-    private AccessView upsert(AuthUser admin, String code, Boolean enabled,
+    private AccessView upsert(AuthUser actor, String code, Boolean enabled,
                               List<Long> scope, Map<String, Object> config) {
-        Long tid = tenantId(admin);
+        return upsert(tenantId(actor), actor, code, enabled, scope, config);
+    }
+
+    private AccessView upsert(Long tid, AuthUser actor, String code, Boolean enabled,
+                              List<Long> scope, Map<String, Object> config) {
         LocalDateTime now = LocalDateTime.now();
         ConnectorTenantAccess dead = accessMapper.selectIncludingDeleted(tid, code);
 
@@ -341,15 +394,15 @@ public class ConnectorTenantAccessService {
 
         if (dead != null && dead.getDeletedAt() != null) {
             accessMapper.reviveAndUpdate(dead.getId(), finalEnabled, scopeJson, configJson,
-                    admin.getUserId(), now);
+                    actor.getUserId(), now);
         } else if (dead != null) {
             dead.setEnabled(finalEnabled);
             dead.setScopeInstitutions(scopeJson);
             dead.setConfigJson(configJson);
-            dead.setUpdatedBy(admin.getUserId());
+            dead.setUpdatedBy(actor.getUserId());
             dead.setUpdatedAt(now);
             if (Boolean.TRUE.equals(finalEnabled)) {
-                dead.setEnabledBy(admin.getUserId());
+                dead.setEnabledBy(actor.getUserId());
                 dead.setEnabledAt(now);
             }
             accessMapper.updateById(dead);
@@ -360,18 +413,18 @@ public class ConnectorTenantAccessService {
             a.setEnabled(finalEnabled);
             a.setScopeInstitutions(scopeJson);
             a.setConfigJson(configJson);
-            a.setCreatedBy(admin.getUserId());
-            a.setUpdatedBy(admin.getUserId());
+            a.setCreatedBy(actor.getUserId());
+            a.setUpdatedBy(actor.getUserId());
             a.setCreatedAt(now);
             a.setUpdatedAt(now);
             if (Boolean.TRUE.equals(finalEnabled)) {
-                a.setEnabledBy(admin.getUserId());
+                a.setEnabledBy(actor.getUserId());
                 a.setEnabledAt(now);
             }
             accessMapper.insert(a);
         }
         log.info("租户接入配置更新 tenantId={} code={} enabled={} by={}", tid, code, finalEnabled,
-                admin.getUserId());
+                actor.getUserId());
         return view(tid, code);
     }
 
@@ -478,18 +531,20 @@ public class ConnectorTenantAccessService {
         }
     }
 
-    private void writeAudit(AuthUser user, String code, String tool, boolean ok,
-                            String reason, long duration) {
+    private void writeAudit(AuthUser user, String code, String tool, Decision d, long duration) {
         try {
             McpToolAudit a = new McpToolAudit();
-            a.setTenantId(user == null ? 0L : tenantId(user));
+            a.setTenantId(d.effectiveTenantId() == null
+                    ? (user == null ? 0L : tenantId(user)) : d.effectiveTenantId());
             a.setUserId(user == null ? null : user.getUserId());
             a.setServerCode(code);
             a.setToolName(tool == null || tool.isBlank() ? "(access-check)" : tool);
             a.setArgsDigest("-");   // check 端点拿不到工具入参，绝不编造摘要
-            a.setOk(ok ? 1 : 0);
-            a.setError(ok ? null : truncate(reason, 512));
+            a.setOk(d.ok() ? 1 : 0);
+            a.setError(d.ok() ? null : truncate(d.reason(), 512));
             a.setDurationMs(duration);
+            a.setCallerScope(d.callerScope() == null ? "TENANT" : d.callerScope());
+            a.setEffectiveTenantId(a.getTenantId());
             a.setCreatedAt(LocalDateTime.now());
             auditMapper.insert(a);
         } catch (Exception e) {
@@ -525,19 +580,24 @@ public class ConnectorTenantAccessService {
     public record ConfigReady(boolean ready, String hint) {
     }
 
-    /** 判定结果。baseUrl 为租户级数据源覆盖（null = 用平台默认），hub 侧据此选地址。 */
-    public record Decision(boolean ok, String reason, Long tenantId, String baseUrl) {
-        static Decision ok(Long tid, String baseUrl) {
-            return new Decision(true, null, tid, baseUrl);
+    /**
+     * 判定结果。baseUrl 为租户级数据源覆盖（null = 用平台默认），hub 侧据此选地址。
+     * V120 起带 caller_scope / effective_tenant_id，供 hub 与审计区分平台直调与租户调用。
+     */
+    public record Decision(boolean ok, String reason, Long tenantId, String baseUrl,
+                           String callerScope, Long effectiveTenantId) {
+        static Decision ok(Long tid, String baseUrl, String scope, Long effectiveTenantId) {
+            return new Decision(true, null, tid, baseUrl, scope, effectiveTenantId);
         }
 
         static Decision deny(String reason) {
-            return new Decision(false, reason, null, null);
+            return new Decision(false, reason, null, null, "TENANT", 0L);
         }
     }
 
-    /** hub 回调的返回体。 */
-    public record CheckResult(boolean ok, String reason, Long tenantId, Long userId, String baseUrl) {
+    /** hub 回调的返回体。平台直调时 baseUrl 恒为 null。 */
+    public record CheckResult(boolean ok, String reason, Long tenantId, Long userId, String baseUrl,
+                              String callerScope, Long effectiveTenantId) {
     }
 
     /** 管理端视图：四态 + 是否需要租户接入 + 平台白名单资格 + 机构白名单 + 可编辑配置。 */

@@ -33,7 +33,8 @@
 | **新增模型表单** | `docs/72 §9` · `applyPreset` 整组联动 |
 | **配置界面全预设化（管理端+H5）** | `docs/94` · `PlatformConfigView.vue` · `modelCreateHtml()` · `_verify_add_model_form(24)` · `_verify_h5_model_form_preset(7)` · `2026-11-27` |
 | **历史只有提问没有回答** | `docs/95` · `RunService.markInterruptedIfRunning` · `_verify_history_no_answer(4)` · `2026-11-27` |
-| **搜索图片/最近记录/AI图展示** | `docs/104` · `web_search.images` · `ANS_IMG_LINE_RE` · `loadOaExtras(force)` · `_check_web_image_and_recent(27)` · `2026-11-29` |
+| **搜索图片/最近记录/AI图展示** | `docs/104` · `web_image_search`(/images/search) · `images/original/sourceUrl` · `ANS_IMG_LINE_RE` · `loadOaExtras(force)` · `_check_web_image_and_recent(32)` · `2026-11-29` |
+| **非遗平台直调/租户分配（已实现）** | `docs/106 §12` · V120 · `ConnectorGrantService/Controller` · `/connector-grants` 菜单 · `_verify_scfy_platform_grant(22)` · 截图 `scfy-platform-grant/` · `2026-11-29` |
 | **非遗多维查询/联网兜底** | `docs/105` · `heritage_query.py` · `_verify_scfy_multi_query(14)` · `mode=web_fallback/denied/error` · `2026-11-29` |
 | **模型异常分层/多Key/熔断/降级** | `docs/102` · `llm/resilience.py` · `_check_model_resilience(29)` · `2026-11-29` |
 | **回答富文本（图片/图表/思考）** | `docs/103` · `ansInline` 图片语法 · `pickThinkModelRef` 假 key · H5 打进 server 镜像须 `--build` · `_check_answer_rich_render(17)` · `2026-11-29` |

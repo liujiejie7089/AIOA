@@ -70,8 +70,9 @@ class WebProvider(CapabilityProvider):
             code="web",
             kind=CapabilityKind.BUILTIN,
             source="aios_ai.tools.web_search",
-            description="内置联网检索（免密钥）：联网搜索 / 抓取正文",
-            tools=[web_search_tool.WEB_SEARCH_TOOL, web_search_tool.WEB_FETCH_TOOL],
+            description="内置联网检索（免密钥）：联网搜索 / 抓取正文 / 图片搜索",
+            tools=[web_search_tool.WEB_SEARCH_TOOL, web_search_tool.WEB_FETCH_TOOL,
+                   web_search_tool.WEB_IMAGE_SEARCH_TOOL],
         )]
 
 

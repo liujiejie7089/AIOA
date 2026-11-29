@@ -26,6 +26,14 @@ public class ConnectorAllowedTenant {
     /** 1 = 允许该租户接入；0 = 平台停用（等同于不在白名单）。 */
     private Boolean enabled;
     private String remark;
+    /** V120 分配方式：ELIGIBILITY_ONLY = 仅给资格；PROVISIONED = 平台代租户启用。 */
+    private String grantMode;
+    /** V120 分配/撤销原因（管理端必填，落审计）。 */
+    private String reason;
+    private Long assignedBy;
+    private LocalDateTime assignedAt;
+    private Long revokedBy;
+    private LocalDateTime revokedAt;
     private Long createdBy;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

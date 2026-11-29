@@ -25,5 +25,9 @@ public class McpToolAudit {
     private Integer ok;
     private String error;
     private Long durationMs;
+    /** V120：PLATFORM = 平台管理员直调；TENANT = 租户用户调用（历史行默认 TENANT）。 */
+    private String callerScope;
+    /** V120：调用归属租户；平台调用恒为 0。 */
+    private Long effectiveTenantId;
     private LocalDateTime createdAt;
 }

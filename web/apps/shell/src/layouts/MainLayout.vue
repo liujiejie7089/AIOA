@@ -226,6 +226,8 @@
               守卫沿用 showTenantMenu，与路由 meta.allowRoles=TENANT_SCOPE_ROLES 同源，可见集合不变。
             -->
             <el-menu-item v-if="showTenantMenu" index="/connector-configs">连接器配置</el-menu-item>
+            <!-- 平台管理员把专项连接器指定给租户（V120 / docs/106）：与租户自己的接入开关分工不同。 -->
+            <el-menu-item v-if="isPlatformAdmin" index="/connector-grants">连接器授权</el-menu-item>
           </el-sub-menu>
 
           <!-- 成果与项目：成果沉淀 + 项目管理 -->
@@ -587,6 +589,7 @@ const PATH_GROUP: Record<string, string> = {
   '/tools': 'svc',
   '/biz-systems': 'svc',
   '/connector-configs': 'svc',
+  '/connector-grants': 'svc',
   // 成果与项目
   '/results': 'output',
   '/pm/projects': 'output',

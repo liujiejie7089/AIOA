@@ -147,44 +147,50 @@ def main() -> int:
 
     admin = login("admin", "Admin@123", "默认租户")
     check("L1 平台管理员登录", bool(admin), "tenant=0")
-    if not admin:
+    # V120 起平台管理员可直调（docs/106），不能再拿它当「非白名单租户」的反例；
+    # 反例改用 tenant 2 的真实租户用户。
+    tenant = login("ttt", "User@123", "某某市某某区大数据管理局")
+    check("L2 tenant 2 用户登录", bool(tenant), "tenant=2")
+    if not (admin and tenant):
         return finish()
+    orig_deleted = _one("SELECT deleted_at FROM connector_tenant_access "
+                        "WHERE tenant_id=2 AND connector_code='scfy';")
 
     try:
         # ---- 反向：非白名单租户全链拒绝 ----
-        codes = manifest_codes(admin)
+        codes = manifest_codes(tenant)
         check("N1 非白名单租户 manifest 不含 scfy", "scfy" not in codes, codes)
-        vd = check_endpoint(admin)
+        vd = check_endpoint(tenant)
         check("N2 check 判定 ok=false", vd.get("ok") is False, vd)
         reason = str(vd.get("reason") or "")
         check("N3 拒绝文案指平台白名单（可执行）",
               "专项能力" in reason or "平台授权名单" in reason, reason)
-        r = hub_call(admin)
+        r = hub_call(tenant)
         check("N4 hub 直调被拒（accessDenied）",
               r.get("ok") is False and r.get("accessDenied") is True, str(r)[:220])
-        st, body = api("POST", "/api/v1/admin/connector-access/scfy/enable", admin)
+        st, body = api("POST", "/api/v1/admin/connector-access/scfy/enable", tenant)
         check("N5 非白名单租户管理端启用被拒（403/400）",
               st in (400, 403), (st, str(body)[:160]))
 
         # ---- 正向：加入平台白名单后立即恢复（证明白名单是真闸门）----
         sql("INSERT INTO connector_allowed_tenant (connector_code, tenant_id, enabled, remark, created_by) "
-            "VALUES ('scfy', 0, 1, 'verify-temp', 0) "
+            "VALUES ('scfy', 2, 1, 'verify-temp', 0) "
             "ON DUPLICATE KEY UPDATE enabled=1;")
         # 软删行复活（唯一键占位，需裸 SQL 复活）
         sql("UPDATE connector_tenant_access SET enabled=1, deleted_at=NULL, updated_at=NOW(6) "
-            "WHERE tenant_id=0 AND connector_code='scfy';")
-        codes_on = manifest_codes(admin)
+            "WHERE tenant_id=2 AND connector_code='scfy';")
+        codes_on = manifest_codes(tenant)
         check("P1 加入白名单后 manifest 立即含 scfy", "scfy" in codes_on, codes_on)
-        r_on = hub_call(admin)
+        r_on = hub_call(tenant)
         check("P2 加入白名单后 hub 直调恢复",
               r_on.get("ok") is True and bool(r_on.get("data")), str(r_on)[:220])
 
         # ---- 收口：移除白名单后再次失效（实时生效）----
         sql("UPDATE connector_allowed_tenant SET enabled=0 "
-            "WHERE connector_code='scfy' AND tenant_id=0;")
-        codes_off2 = manifest_codes(admin)
+            "WHERE connector_code='scfy' AND tenant_id=2;")
+        codes_off2 = manifest_codes(tenant)
         check("P3 移除白名单后 manifest 立即不含 scfy", "scfy" not in codes_off2, codes_off2)
-        r_off2 = hub_call(admin)
+        r_off2 = hub_call(tenant)
         check("P4 移除白名单后 hub 立即被拒",
               r_off2.get("ok") is False and r_off2.get("accessDenied") is True,
               str(r_off2)[:220])
@@ -198,12 +204,12 @@ def main() -> int:
                              params={"tool": "project_count_by_area"})
         check("S1 check 端点拒绝匿名", r_anon.status_code in (401, 403), r_anon.status_code)
     finally:
-        # 恢复现场：删除临时白名单行；把 tenant 0 接入行恢复回「软删/停用」原状
+        # 恢复现场：删除临时白名单行；把 tenant 2 接入行恢复回「软删/停用」原状
         try:
             sql("DELETE FROM connector_allowed_tenant "
-                "WHERE connector_code='scfy' AND tenant_id=0 AND remark='verify-temp';")
-            sql("UPDATE connector_tenant_access SET enabled=0, deleted_at=NOW(6) "
-                "WHERE tenant_id=0 AND connector_code='scfy';")
+                "WHERE connector_code='scfy' AND tenant_id=2 AND remark='verify-temp';")
+            sql("UPDATE connector_tenant_access SET enabled=0, deleted_at='" + orig_deleted + "' "
+                "WHERE tenant_id=2 AND connector_code='scfy';")
             left = _one("SELECT COUNT(*) FROM connector_allowed_tenant "
                         "WHERE connector_code='scfy' AND enabled=1;")
             check("R1 现场恢复：白名单仅剩 tenant 5", left == "1", "rows=" + left)

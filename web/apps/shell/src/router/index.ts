@@ -182,6 +182,13 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '连接器配置', allowRoles: TENANT_SCOPE_ROLES }
       },
       {
+        // V120 平台管理员把专项连接器分配给租户；后端每个端点再判 ROLE_ADMIN。
+        path: 'connector-grants',
+        name: 'connector-grants',
+        component: () => import('@/views/ConnectorGrantView.vue'),
+        meta: { title: '连接器授权', allowRoles: PLATFORM_ONLY_ROLES }
+      },
+      {
         path: 'sys-permissions',
         redirect: '/sys-roles',
         meta: { title: '权限点', allowRoles: PLATFORM_ONLY_ROLES }

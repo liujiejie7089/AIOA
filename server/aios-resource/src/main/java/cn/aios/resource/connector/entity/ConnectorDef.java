@@ -49,6 +49,11 @@ public class ConnectorDef {
      * 判据集中在 {@code ConnectorTenantAccessService}（docs/92 阶段 1~4）。
      */
     public static final String ACCESS_MODE_TENANT = "TENANT";
+    /**
+     * 接入模式：在 TENANT 之上再加平台白名单硬闸（V119）；V120 起平台管理员可在
+     * 开关允许时用平台身份直调，但普通租户判据不变。
+     */
+    public static final String ACCESS_MODE_RESTRICTED = "RESTRICTED";
 
     @TableId(type = IdType.AUTO)
     private Long id;
@@ -64,6 +69,10 @@ public class ConnectorDef {
      * TENANT 表示该连接器的可见性与调用权按租户接入配置收口，见 docs/92。
      */
     private String accessMode;
+    /** V120：平台管理员直调总开关（还需 AuthUser 角色判据为 ROLE_ADMIN）。 */
+    private Boolean platformCallEnabled;
+    private Long platformCallBy;
+    private LocalDateTime platformCallAt;
     /** 应用配置键（JSON 数组文本，如 ["corpId","agentId","corpSecret"]）；读时按需要解析。 */
     private String configKeys;
     private String helpText;

@@ -75,10 +75,11 @@ def test_registry_order_matches_hand_written_assembly(monkeypatch):
     tools, states = asyncio.run(reg.load({"mcp_tools": mcp_tools}))
 
     # 旧实现：mcp → + web → + hitl，最终 [ask_user, request_form, request_confirm, web_search, web_fetch, mcp...]
-    # 2026-11-29 非遗多维编排工具跟在 MCP 工具之后追加，既有工具的相对顺序逐项不变。
+    # 2026-11-29 图片搜索跟在 web_fetch 之后；非遗多维编排工具跟在 MCP 工具之后追加，
+    # 既有工具的相对顺序逐项不变。
     assert names(tools) == ["ask_user", "request_form", "request_confirm",
-                            "web_search", "web_fetch", "mcp__mail__read",
-                            "heritage_query"], names(tools)
+                            "web_search", "web_fetch", "web_image_search",
+                            "mcp__mail__read", "heritage_query"], names(tools)
     assert all(s.state is LifecycleState.READY for s in states if s.spec.code != "skill")
 
 
@@ -274,4 +275,5 @@ def test_hitl_and_web_providers_respect_switches(monkeypatch):
     monkeypatch.setattr(settings, "web_search_enabled", False, raising=False)
     assert WebProvider().available() is False
     monkeypatch.setattr(settings, "web_search_enabled", True, raising=False)
-    assert asyncio.run(WebProvider().list_specs({}))[0].tool_names == ["web_search", "web_fetch"]
+    assert asyncio.run(WebProvider().list_specs({}))[0].tool_names == [
+        "web_search", "web_fetch", "web_image_search"]

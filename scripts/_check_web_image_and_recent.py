@@ -167,6 +167,68 @@ check("W16 web_fetch 工具描述同样说明 images",
 check("W17 抓图失败不影响正文返回（无图页面 images=[]，不抛错）",
       ws._html_images("<html><body><p>纯文字</p></body></html>") == [])
 
+# W18–W22：2026-11-29 第二轮反馈。上一版字段齐全却恒空 —— 真实 b_algo 里
+# 没有 <img>/murl。这里锁「图片专用入口」的解析、注册与失败降级。
+IMAGE_PAGE = """
+<html><body>
+<a class="iusc" m="{&quot;t&quot;:&quot;大熊猫实拍&quot;,&quot;murl&quot;:&quot;https://img.example.com/panda.jpg&quot;,&quot;turl&quot;:&quot;https://ts1.mm.bing.net/th?id=OIP.aaa&amp;pid=15.1&quot;,&quot;purl&quot;:&quot;https://page.example.com/panda&quot;}"></a>
+<a class="iusc" m="{bad json}"></a>
+</body></html>
+"""
+img_parsed = ws._parse_bing_images(IMAGE_PAGE, 6)
+check("W18 图片搜索页解析 HTML 转义 JSON（坏条目跳过，不整页失败）",
+      len(img_parsed) == 1
+      and img_parsed[0]["image"] == "https://ts1.mm.bing.net/th?id=OIP.aaa&pid=15.1"
+      and img_parsed[0]["original"] == "https://img.example.com/panda.jpg"
+      and img_parsed[0]["sourceUrl"] == "https://page.example.com/panda", str(img_parsed))
+
+
+def _run_image_search() -> dict:
+    async def fake_get(url, timeout, *, follow_redirects=True):
+        return IMAGE_PAGE
+
+    real_get = ws._get
+    ws._get = fake_get
+    try:
+        return asyncio.run(ws.run_image_search("大熊猫 图片", 6))
+    finally:
+        ws._get = real_get
+
+
+img_data = _run_image_search()
+check("W19 web_image_search 返回可展示图 + 原图 + 出处，images 恒为可展示地址",
+      img_data["imageCount"] == 1
+      and img_data["images"] == [img_parsed[0]["image"]]
+      and img_data["originals"] == [img_parsed[0]["original"]], str(img_data)[:120])
+check("W20 web_image_search 已注册进内置工具（ToolClient 按 is_web_tool 分流）",
+      ws.is_web_tool("web_image_search")
+      and ws.WEB_IMAGE_SEARCH_TOOL["function"]["name"] == "web_image_search")
+check("W21 工具描述明确「先展示缩略图、再标 sourceUrl」，不以防盗链原图充数",
+      "sourceUrl" in str(ws.WEB_IMAGE_SEARCH_TOOL)
+      and "original" in str(ws.WEB_IMAGE_SEARCH_TOOL))
+
+
+def _run_search_with_images() -> dict:
+    import re
+
+    plain_web = re.sub(r"<script>.*?</script>", "", PAGE, flags=re.S)
+
+    async def fake_get(url, timeout, *, follow_redirects=True):
+        return IMAGE_PAGE if "/images/search" in url else plain_web
+
+    real_get = ws._get
+    ws._get = fake_get
+    try:
+        return asyncio.run(ws.run_search("大熊猫 图片", 6))
+    finally:
+        ws._get = real_get
+
+
+with_img = _run_search_with_images()
+check("W22 用户问图片时 web_search 自动补图，正文仍不失败",
+      with_img["count"] == 3 and with_img["imageCount"] == 1
+      and with_img["images"] == [img_parsed[0]["image"]], str(with_img.get("images")))
+
 # =========================================================== R 段：最近记录刷新
 check("R1 loadOaExtras 支持 force 参数（可强制重取会话列表）",
       "async function loadOaExtras(force)" in h)

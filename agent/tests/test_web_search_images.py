@@ -148,3 +148,105 @@ def test_prompt_tells_model_both_kinds_of_image_paths():
     assert "/api/files" in rules          # 站内相对路径（生成图/落盘图）
     assert "相对路径" in rules
     assert "没有取到图片" in rules         # 拿不到就明说，不许编地址
+
+
+# ---------------------------------------------------------------- 图片专用入口
+# 2026-11-29 第二轮反馈：上一版只解析普通搜索页，真实 Bing 页面里 <img> 只有站点图标、
+# murl 为 0，所以「字段齐了」但用户还是看不到图。图片必须走 /images/search 专用页。
+IMAGE_PAGE = """
+<html><body>
+<a class="iusc" m="{&quot;t&quot;:&quot;大熊猫实拍&quot;,&quot;murl&quot;:&quot;https://img.example.com/panda.jpg&quot;,&quot;turl&quot;:&quot;https://ts1.mm.bing.net/th?id=OIP.aaa&amp;pid=15.1&quot;,&quot;purl&quot;:&quot;https://page.example.com/panda&quot;}"></a>
+<a class="iusc" m="{&quot;t&quot;:&quot;九寨沟风光&quot;,&quot;murl&quot;:&quot;https://img.example.com/jzg.png&quot;,&quot;turl&quot;:&quot;&quot;,&quot;purl&quot;:&quot;https://page.example.com/jzg&quot;}"></a>
+<a class="iusc" m="{broken json}"></a>
+</body></html>
+"""
+
+
+def test_parse_bing_images_reads_escaped_json_and_keeps_sources():
+    out = ws._parse_bing_images(IMAGE_PAGE, 6)
+    assert len(out) == 2                       # 坏 JSON 跳过，不把整页判失败
+    assert out[0] == {
+        "title": "大熊猫实拍",
+        "image": "https://ts1.mm.bing.net/th?id=OIP.aaa&pid=15.1",
+        "original": "https://img.example.com/panda.jpg",
+        "sourceUrl": "https://page.example.com/panda",
+    }
+    # 没有缩略图时回落到原图，仍不编造第三个地址
+    assert out[1]["image"] == "https://img.example.com/jzg.png"
+    assert out[1]["original"] == "https://img.example.com/jzg.png"
+
+
+def test_run_image_search_returns_displayable_images(monkeypatch):
+    async def fake_get(url, timeout, *, follow_redirects=True):
+        assert "/images/search" in url
+        return IMAGE_PAGE
+
+    monkeypatch.setattr(ws, "_get", fake_get)
+    data = asyncio.run(ws.run_image_search("大熊猫 图片", 6))
+    assert data["count"] == 2 and data["imageCount"] == 2
+    assert data["images"] == [r["image"] for r in data["results"]]
+    assert data["originals"] == ["https://img.example.com/panda.jpg",
+                                 "https://img.example.com/jzg.png"]
+    assert "engine" in data and "query" in data
+
+
+def test_web_image_search_is_registered_and_dispatched(monkeypatch):
+    assert ws.is_web_tool("web_image_search")
+    assert ws.WEB_IMAGE_SEARCH_TOOL["function"]["name"] == "web_image_search"
+
+    async def fake_get(url, timeout, *, follow_redirects=True):
+        return IMAGE_PAGE
+
+    monkeypatch.setattr(ws, "_get", fake_get)
+    ok, data, err = asyncio.run(ws.invoke("web_image_search", {"query": "大熊猫"}))
+    assert ok and err is None and data["imageCount"] == 2
+
+
+PLAIN_BING_PAGE = BING_PAGE.replace(
+    '<script>var rel={"murl&quot;:&quot;https://img.example.com/origin1.jpg&quot;};</script>',
+    "").replace('<img class="rms_img" width="180" height="120" '
+                'src="https://tse1.mm.bing.net/th?id=OIP.aaa&amp;pid=Api">', "")
+
+
+def test_run_search_falls_back_to_image_search_only_when_asked(monkeypatch):
+    calls = []
+
+    async def fake_get(url, timeout, *, follow_redirects=True):
+        calls.append(url)
+        return IMAGE_PAGE if "/images/search" in url else PLAIN_BING_PAGE
+
+    monkeypatch.setattr(ws, "_get", fake_get)
+    plain = asyncio.run(ws.run_search("秋季花卉", 6))
+    assert len(calls) == 1 and plain["images"] == []
+
+    calls.clear()
+    pictured = asyncio.run(ws.run_search("秋季花卉 图片", 6))
+    assert len(calls) == 2
+    assert pictured["images"] == ["https://ts1.mm.bing.net/th?id=OIP.aaa&pid=15.1",
+                                  "https://img.example.com/jzg.png"]
+
+
+def test_image_search_failure_does_not_break_web_search(monkeypatch):
+    async def fake_get(url, timeout, *, follow_redirects=True):
+        if "/images/search" in url:
+            raise RuntimeError("图片页 403")
+        return PLAIN_BING_PAGE
+
+    monkeypatch.setattr(ws, "_get", fake_get)
+    data = asyncio.run(ws.run_search("花卉 图片", 6))
+    assert data["count"] == 3 and data["images"] == []
+
+
+def test_prompt_and_spec_force_image_search_tool():
+    from aios_ai.contracts import RunRequest, UserContext
+    from aios_ai.prompt import answer, builder
+
+    assert "web_image_search" in str(ws.WEB_IMAGE_SEARCH_TOOL)
+    assert "sourceUrl" in str(ws.WEB_IMAGE_SEARCH_TOOL)
+    assert "web_image_search" in "\n".join(answer.rules())
+    req = RunRequest(run_id="r_img", conversation_id=1, text="找图片",
+                     user_context=UserContext(user_id=1, tenant_id=0,
+                                              roles=["ROLE_USER"], trace_id="t"))
+    sys_text = "\n".join(str(m.get("content") or "") for m in builder.build_messages(req)
+                         if m.get("role") == "system")
+    assert "web_image_search" in sys_text
