@@ -237,6 +237,24 @@ def test_image_search_failure_does_not_break_web_search(monkeypatch):
     assert data["count"] == 3 and data["images"] == []
 
 
+def test_l3_non_integer_count_uses_default_without_leaking_exception(monkeypatch):
+    """L3（2026-11-30）：模型传中文/非数字 count 时取默认值，不抛 ValueError、
+    不把异常类型回显给用户。"""
+    assert ws._safe_int("很多", 6, 1, 10) == 6
+    assert ws._safe_int(None, 6, 1, 10) == 6
+    assert ws._safe_int(999, 6, 1, 10) == 10
+    assert ws._safe_int(-5, 6, 1, 10) == 1
+
+    async def fake_get(url, timeout, *, follow_redirects=True):
+        if "/images/search" in url:
+            return "<a class=\"iusc\" m=\"&quot;bad json&quot;\"></a>"
+        return PLAIN_BING_PAGE
+
+    monkeypatch.setattr(ws, "_get", fake_get)
+    out = asyncio.run(ws.run_search("花卉", "很多"))
+    assert out["count"] == 3  # 用默认 6，正文不受影响
+
+
 def test_prompt_and_spec_force_image_search_tool():
     from aios_ai.contracts import RunRequest, UserContext
     from aios_ai.prompt import answer, builder

@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -238,6 +239,10 @@ public class McpRegistryService {
                 throw BizException.badRequest("STDIO 传输必须提供 command");
             }
             requireAllowedCommand(req.command());
+            // ★ H1（2026-11-30）：C3 只白名单了 command，args/env 原样下发 = 白名单形同虚设。
+            //   白名单里的 python/node/npx 本身就是解释器/包运行器，参数即代码，必须一并收口。
+            requireSafeArgs(req.command(), req.args());
+            requireSafeEnv(req.env());
             s.setCommand(req.command());
             s.setArgsJson(toJson(req.args()));
             s.setEnvEnc(encryptMap(req.env()));
@@ -293,6 +298,91 @@ public class McpRegistryService {
             throw BizException.badRequest(
                     "STDIO 的 command 不在白名单内：" + command
                             + "（允许：" + String.join(", ", ALLOWED_STDIO_COMMANDS) + "）");
+        }
+    }
+
+    /** 内联代码参数标志（H1）：解释器执行其后紧跟的字符串 = 在网关主机跑任意代码。 */
+    private static final Set<String> INLINE_CODE_FLAGS = Set.of(
+            "-c", "-e", "--eval", "--command", "--exec", "-exec", "-encodedcommand");
+
+    /** 会改变模块搜索路径 / 注入预加载代码的 env 键（H1）。 */
+    private static final Set<String> DANGEROUS_ENV_KEYS = Set.of(
+            "PATH", "NODE_OPTIONS", "NODE_PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP",
+            "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "BASH_ENV", "ENV",
+            "CLASSPATH", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "PERL5LIB", "RUBYOPT");
+
+    /** 脚本文件后缀：作为独立参数出现时等价于「执行任意脚本」。 */
+    private static final Pattern SCRIPT_ARG =
+            Pattern.compile("(?i).*\\.(py|js|mjs|cjs|ts|sh|ps1|bat|cmd|jar)$");
+
+    /** npm/uv 包名：只允许 registry 名（含 @scope），拒绝 URL / git+ / 本地路径。 */
+    private static final Pattern PACKAGE_ARG =
+            Pattern.compile("^@?[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)?(?:@[A-Za-z0-9._^-]+)?$");
+
+    /**
+     * H1：校验 STDIO 的 args。白名单里的都是解释器/包运行器，参数本身就是代码。
+     *
+     * <p>口径：禁内联代码标志、禁路径分隔符（挡任意脚本与 URL）、禁脚本后缀；
+     * 仅 npx/uvx 放宽到严格的 registry 包名（scoped 包含单个 `/`）。</p>
+     */
+    static void requireSafeArgs(String command, List<String> args) {
+        if (args == null || args.isEmpty()) {
+            return;
+        }
+        String c = command == null ? "" : command.trim().toLowerCase(Locale.ROOT);
+        for (String ext : new String[]{".exe", ".cmd", ".bat", ".ps1", ".sh"}) {
+            if (c.endsWith(ext)) {
+                c = c.substring(0, c.length() - ext.length());
+                break;
+            }
+        }
+        boolean packageRunner = "npx".equals(c) || "uvx".equals(c);
+        for (String raw : args) {
+            String a = raw == null ? "" : raw.trim();
+            if (a.isEmpty()) {
+                continue;
+            }
+            if (a.length() > 512 || a.contains("\n") || a.contains("\r") || a.contains("\0")) {
+                throw BizException.badRequest("STDIO 参数过长或含控制字符，已拒绝");
+            }
+            String low = a.toLowerCase(Locale.ROOT);
+            int eq = low.indexOf('=');
+            String flag = eq >= 0 ? low.substring(0, eq) : low;
+            if (INLINE_CODE_FLAGS.contains(flag)) {
+                throw BizException.badRequest("STDIO 不允许内联代码参数（" + flag + "）；请写成脚本文件后再注册");
+            }
+            if (a.startsWith("-") && packageRunner) {
+                continue;   // npx -y / uvx --from 等标志是合法用法
+            }
+            if (packageRunner && PACKAGE_ARG.matcher(a).matches()) {
+                continue;   // registry 包名（含 @scope/name）
+            }
+            if (a.contains("/") || a.contains("\\") || SCRIPT_ARG.matcher(a).matches()
+                    || low.startsWith("git+") || low.startsWith("file:")) {
+                throw BizException.badRequest(
+                        "STDIO 参数不允许脚本路径 / URL / git+ 来源：" + a);
+            }
+        }
+    }
+
+    /** H1：校验 env 键与值，挡住通过环境变量注入代码或改写模块搜索路径。 */
+    static void requireSafeEnv(Map<String, String> env) {
+        if (env == null || env.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<String, String> e : env.entrySet()) {
+            String key = e.getKey();
+            if (key == null || !key.matches("[A-Za-z_][A-Za-z0-9_]*")) {
+                throw BizException.badRequest("STDIO env 键 illegal：" + key);
+            }
+            if (DANGEROUS_ENV_KEYS.contains(key.toUpperCase(Locale.ROOT))) {
+                throw BizException.badRequest("STDIO env 不允许设置 " + key + "（可注入代码）");
+            }
+            String val = e.getValue();
+            if (val != null && (val.length() > 1024 || val.contains("\n") || val.contains("\r")
+                    || val.contains("\0"))) {
+                throw BizException.badRequest("STDIO env " + key + " 的值过长或含控制字符");
+            }
         }
     }
 

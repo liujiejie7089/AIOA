@@ -348,28 +348,33 @@ async def _post_stream(client_http: httpx.AsyncClient, provider, api_key: str,
     ok, why = BREAKER.allow(_pkey(provider))
     if not ok:
         raise CircuitOpenError(_pkey(provider), why, getattr(provider, "model", None))
-
-    emitted = False
-    fb = None
+    # H3：allow() 放行的半开探测必须在**所有**出口释放 _probing，否则该 provider
+    # 永久卡在「已有探测在途」。finally 覆盖成功 / 鉴权失败 / 降级 / 中途断流全部路径；
+    # end_probe 幂等，与 record_success/record_failure 里的 discard 不冲突。
     try:
-        async for item in _stream_primary(client_http, provider, api_key,
-                                          messages, tools, temperature):
-            if item[0] in ("delta", "think"):
-                emitted = True
-            yield item
-        return
-    except UpstreamError as exc:
-        if emitted:
-            raise          # 已产出正文：换模型会把两段不同模型的回答拼在一起
-        fb = _fallback_provider(provider)
-        if fb is None:
-            raise
-        logger.warning("模型 %s 失败（%s）⇒ 按 AIOS_MODEL_FALLBACK_REF 降级到 %s",
-                       _pkey(provider), exc.error_code, _pkey(fb))
+        emitted = False
+        fb = None
+        try:
+            async for item in _stream_primary(client_http, provider, api_key,
+                                              messages, tools, temperature):
+                if item[0] in ("delta", "think"):
+                    emitted = True
+                yield item
+            return
+        except UpstreamError as exc:
+            if emitted:
+                raise          # 已产出正文：换模型会把两段不同模型的回答拼在一起
+            fb = _fallback_provider(provider)
+            if fb is None:
+                raise
+            logger.warning("模型 %s 失败（%s）⇒ 按 AIOS_MODEL_FALLBACK_REF 降级到 %s",
+                           _pkey(provider), exc.error_code, _pkey(fb))
 
-    async for item in _stream_primary(client_http, fb, fb.api_key(),
-                                      messages, tools, temperature):
-        yield item
+        async for item in _stream_primary(client_http, fb, fb.api_key(),
+                                          messages, tools, temperature):
+            yield item
+    finally:
+        BREAKER.end_probe(_pkey(provider))
 
 
 async def _post_stream_once(client_http: httpx.AsyncClient, provider, api_key: str,
@@ -452,19 +457,22 @@ async def _post_non_stream(client_http: httpx.AsyncClient, provider, api_key: st
     ok, why = BREAKER.allow(_pkey(provider))
     if not ok:
         raise CircuitOpenError(_pkey(provider), why, getattr(provider, "model", None))
-
-    fb = None
+    # H3：与流式同口径 —— 半开探测在所有出口释放，鉴权失败/降级也不留残态。
     try:
-        return await _complete_primary(client_http, provider, api_key,
+        fb = None
+        try:
+            return await _complete_primary(client_http, provider, api_key,
+                                           messages, tools, temperature, max_tokens)
+        except UpstreamError as exc:
+            fb = _fallback_provider(provider)
+            if fb is None:
+                raise
+            logger.warning("模型 %s 失败（%s）⇒ 按 AIOS_MODEL_FALLBACK_REF 降级到 %s",
+                           _pkey(provider), exc.error_code, _pkey(fb))
+        return await _complete_primary(client_http, fb, fb.api_key(),
                                        messages, tools, temperature, max_tokens)
-    except UpstreamError as exc:
-        fb = _fallback_provider(provider)
-        if fb is None:
-            raise
-        logger.warning("模型 %s 失败（%s）⇒ 按 AIOS_MODEL_FALLBACK_REF 降级到 %s",
-                       _pkey(provider), exc.error_code, _pkey(fb))
-    return await _complete_primary(client_http, fb, fb.api_key(),
-                                   messages, tools, temperature, max_tokens)
+    finally:
+        BREAKER.end_probe(_pkey(provider))
 
 
 async def _complete_primary(client_http: httpx.AsyncClient, provider, api_key: str,

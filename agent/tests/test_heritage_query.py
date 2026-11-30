@@ -16,6 +16,8 @@ class Outcome:
     ok: bool
     data: Any = None
     error: str = ""
+    # M3（2026-11-30）：接入受控走结构化布尔，不再靠 error 文案关键词猜
+    accessDenied: bool = False
 
 
 PROJECT_PAYLOAD = {
@@ -162,9 +164,23 @@ def test_access_denied_never_falls_back_to_web():
     async def search(_):
         pytest.fail("接入受控时不得联网兜底")
 
+    # M3：用 ToolOutcome.accessDenied 结构化信号（client.py 从载荷布尔字段透传）
     out = run({"projectName": "蜀锦"}, {
         "mcp__scfy__project_list_by_area":
-            Outcome(False, None, "接入受控：本机构未开通该连接器")
+            Outcome(False, None, "接入受控：本机构未开通该连接器", accessDenied=True)
+    }, search_fn=search)
+    assert not out["ok"] and out["mode"] == "denied"
+    assert out["results"] == []
+
+
+def test_payload_access_denied_flag_never_falls_back_to_web():
+    """M3：ok=true 但载荷 accessDenied=true（部分成功+部分拒绝）也必须 deny。"""
+    async def search(_):
+        pytest.fail("载荷带 accessDenied=true 时不得联网兜底")
+
+    denied_payload = {"ok": True, "accessDenied": True, "errors": "接入受控：机构范围不符"}
+    out = run({"projectName": "蜀锦"}, {
+        "mcp__scfy__project_list_by_area": Outcome(True, denied_payload)
     }, search_fn=search)
     assert not out["ok"] and out["mode"] == "denied"
     assert out["results"] == []

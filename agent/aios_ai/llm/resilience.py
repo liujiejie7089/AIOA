@@ -207,6 +207,17 @@ class CircuitBreaker:
         if reopened or was:
             logger.info("模型 %s 恢复正常（此前连续失败 %d 次）", name, was)
 
+    def end_probe(self, name: str) -> None:
+        """结束一次半开探测，只清理「探测在途」标记（H3）。
+
+        与 record_success/record_failure 的区别：**不增减 failures、不开合熔断器**。
+        鉴权失败 / 全 Key 冷却 / 降级这些出口不该算成 provider 故障，但必须释放
+        `_probing` —— 否则冷却结束放行的那一次探测无论怎么收口，后续请求都会被
+        「已有探测在途」永久拒绝（2026-11-30 审查 H3）。调用幂等。
+        """
+        with self._lock:
+            self._probing.discard((name or "").lower())
+
     def record_failure(self, name: str) -> None:
         name = (name or "").lower()
         with self._lock:

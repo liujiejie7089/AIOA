@@ -219,14 +219,20 @@ async def invoke(
 
     for step in plan:
         outcome = await invoke_fn(step["tool"], step["args"])
+        # M3（2026-11-30）：接入受控改为结构化信号。旧实现靠错误文案关键词猜，
+        #   payload 里 accessDenied=true 却只被记成 warning 时漏判 ⇒ 联网兜底绕过租户闸门。
+        #   以 ToolOutcome.accessDenied（client.py 从载荷布尔字段透传）为准。
+        if getattr(outcome, "accessDenied", False):
+            denied = True
         if not getattr(outcome, "ok", False):
             err = str(getattr(outcome, "error", "") or "")
-            if "接入受控" in err or "accessDenied" in err or "未授权" in err:
-                denied = True
             upstream_error = upstream_error or err
             warnings.append(f"{step['tool']} 调用失败：{err[:120] or '未知原因'}")
             continue
-        payload = _payload_failed(getattr(outcome, "data", None), warnings, step["tool"])
+        payload, payload_denied = _payload_failed(getattr(outcome, "data", None), warnings,
+                                                  step["tool"])
+        if payload_denied:
+            denied = True
         if payload is None:
             continue
         src = _source(payload, step["tool"])
@@ -317,12 +323,14 @@ async def invoke(
             "warnings": warnings, "callCount": len(plan)}
 
 
-def _payload_failed(data: Any, warnings: list[str], tool: str) -> dict | None:
+def _payload_failed(data: Any, warnings: list[str], tool: str) -> tuple[dict | None, bool]:
+    """返回 (载荷或 None, 是否接入受控)。M3：denied 必须是结构化布尔，不靠文案。"""
     payload = _parse_payload(data)
-    if payload.get("ok") is False or payload.get("accessDenied") is True:
+    denied = payload.get("accessDenied") is True
+    if payload.get("ok") is False or denied:
         warnings.append(f"{tool} 返回业务失败：{str(payload.get('errors') or '')[:120]}")
-        return None
-    return payload
+        return None, denied
+    return payload, False
 
 
 async def _web_fallback(filters: dict, limit: int, search_fn: Callable | None,

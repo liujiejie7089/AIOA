@@ -377,12 +377,26 @@ async def _get(url: str, timeout: float, *, follow_redirects: bool = True) -> st
         return resp.text
 
 
+def _safe_int(value: object, default: int, lo: int, hi: int) -> int:
+    """把模型传来的数字参数安全收敛到 [lo, hi]（L3，2026-11-30）。
+
+    模型可能传 "很多" / null / 列表等非整数；直接 int() 会抛 ValueError，
+    被 invoke 的宽泛 except 回显成「联网检索失败：ValueError: …」——
+    既误导用户（以为网络断了）又外泄内部异常细节。失败一律取默认值。
+    """
+    try:
+        n = int(value or default)          # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(n, hi))
+
+
 async def run_image_search(query: str, count: int = 6) -> dict:
     """联网搜图片。返回可展示的缩略图 + 来源站原图 + 出处，失败抛 RuntimeError。"""
     q = (query or "").strip()
     if not q:
         raise RuntimeError("图片搜索词为空")
-    limit = max(1, min(int(count or 6), 10))
+    limit = _safe_int(count, 6, 1, 10)
     last = ""
     for host in _IMAGE_HOSTS:
         url = f"{host}?q={quote_plus(q)}&form=HDRSC2&first=1"
@@ -412,7 +426,7 @@ async def run_search(query: str, count: int = 6) -> dict:
     q = (query or "").strip()
     if not q:
         raise RuntimeError("搜索词为空")
-    limit = max(1, min(int(count or 6), 10))
+    limit = _safe_int(count, 6, 1, 10)
     last = ""
     for host in _HOSTS:
         url = (f"{host}?q={quote_plus(q)}&count={limit}"
@@ -448,7 +462,7 @@ async def run_fetch(url: str, max_chars: int = 3000) -> dict:
     """抓网页正文纯文本（附正文里的图片地址）。"""
     u = (url or "").strip()
     _assert_public_url(u)  # SSRF：先校验，禁用跟随重定向（见下方 _get 调用）
-    cap = max(300, min(int(max_chars or 3000), 8000))
+    cap = _safe_int(max_chars, 3000, 300, 8000)
     started = time.monotonic()
     page = await _get(u, timeout=10.0, follow_redirects=False)
     # ★ 图片必须在剥标签**之前**取：下面 _clean 会把 <img> 连地址一起抹掉，
@@ -485,5 +499,6 @@ async def invoke(name: str, arguments: dict) -> tuple[bool, object, str | None]:
         logger.warning("web tool %s failed: %s", name, exc)
         return False, None, f"联网检索失败：{exc}"
     except Exception as exc:                          # noqa: BLE001
+        # L3：原始异常类型/消息只进日志，不外泄给用户（errors.py 同口径）
         logger.warning("web tool %s crashed: %s", name, exc)
-        return False, None, f"联网检索失败：{type(exc).__name__}: {exc}"
+        return False, None, "联网检索出现内部错误，请稍后重试"

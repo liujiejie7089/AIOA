@@ -1044,9 +1044,17 @@ public class RunService {
                 //   就能读到别的租户上传的合同/名单正文，而且这些正文会被塞进 prompt、
                 //   可能被模型复述出来。跨租户一律当作「文件不存在」，不暴露存在性。
                 long fileTenant = rec.getTenantId() == null ? 0L : rec.getTenantId();
-                if (fileTenant != tenantId) {
-                    log.warn("resolve attachment: cross-tenant access blocked id={} fileTenant={} actorTenant={}",
-                            id, fileTenant, tenantId);
+                // ★ M2（2026-11-30）：H2 只堵了跨租户，漏了同租户跨用户。fileId 自增可遍历，
+                //   把同事的 id 塞进附件就能让其正文进 prompt、被模型复述。与 FileController
+                //   list/download 的「仅本人文件」口径对齐：用户不符也按「文件不存在」处理，
+                //   不暴露存在性。
+                Long fileOwner = rec.getUserId();
+                Long actorId = user == null ? null : user.getUserId();
+                if (fileTenant != tenantId || fileOwner == null
+                        || actorId == null || !fileOwner.equals(actorId)) {
+                    log.warn("resolve attachment: access blocked id={} fileTenant={} actorTenant={} "
+                                    + "fileOwner={} actorId={}",
+                            id, fileTenant, tenantId, fileOwner, actorId);
                     entry.put("name", "");
                     entry.put("text", "");
                     entry.put("truncated", false);

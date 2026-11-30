@@ -79,11 +79,27 @@ class SqlQueryToolGuardTest {
     }
 
     @Test
-    @DisplayName("C2：白名单内的常规查询仍然放行（别把闸门关死）")
+    @DisplayName("C2：白名单内的常规单表查询仍然放行（别把闸门关死）")
     void allowedQueryStillPasses() {
         assertDoesNotThrow(() -> new SqlQueryToolService(null).validate(
-                "select t.name, sum(t.amount) from biz_sales_order t join biz_customer c "
-                        + "on c.id = t.customer_id group by t.name limit 20"));
+                "select name, sum(amount) from biz_sales_order group by name limit 20"));
+    }
+
+    // ---------------------------------------------------------------- H2（2026-11-30）
+
+    @Test
+    @DisplayName("H2：JOIN 从表没有租户过滤 ⇒ 整类拒绝（含白名单表之间）")
+    void joinIsRejectedEvenBetweenAllowedTables() {
+        BizException e = assertThrows(BizException.class, () -> new SqlQueryToolService(null)
+                .validate("select * from biz_customer c join biz_payment p on 1=1"));
+        assertTrue(String.valueOf(e.getMessage()).contains("JOIN"), e.getMessage());
+    }
+
+    @Test
+    @DisplayName("H2：逗号多表同样被拒绝（从表无 tenant_id 条件）")
+    void commaMultiTableIsRejected() {
+        assertThrows(BizException.class, () -> new SqlQueryToolService(null)
+                .validate("select * from biz_customer c, biz_payment p"));
     }
 
     @Test

@@ -7,12 +7,12 @@ PASS N1 非白名单租户 manifest 不含 scfy []
 PASS N2 check 判定 ok=false {'ok': False, 'reason': '「scfy」为专项能力，当前租户未在平台授权名单内，暂不可使用', 'tenantId': 2, 'userId': 3375, 'callerScope': 'TENANT', 'effectiveTenantId': 0}
 PASS N3 拒绝文案指平台白名单（可执行） 「scfy」为专项能力，当前租户未在平台授权名单内，暂不可使用
 PASS N4 hub 直调被拒（accessDenied） {'ok': False, 'serverCode': 'scfy', 'tool': 'project_count_by_area', 'accessDenied': True, 'errors': '接入受控：「scfy」为专项能力，当前租户未在平台授权名单内，暂不可使用'}
-PASS N5 非白名单租户管理端启用被拒（403/400） (403, "{'code': 403, 'message': '需要租户管理员权限才能配置连接器接入', 'traceId': '130a61a77cb34fd2', 'errorCode': 'PERMISSION_DENIED', 'category': 'PERMISSION', 'suggestion': '换用有权限的账")
+PASS N5 非白名单租户管理端启用被拒（403/400） (403, "{'code': 403, 'message': '需要租户管理员权限才能配置连接器接入', 'traceId': '49a3e40bada047bf', 'errorCode': 'PERMISSION_DENIED', 'category': 'PERMISSION', 'suggestion': '换用有权限的账")
 PASS P1 加入白名单后 manifest 立即含 scfy ['scfy']
 PASS P2 加入白名单后 hub 直调恢复 {'ok': True, 'serverCode': 'scfy', 'tool': 'project_count_by_area', 'endpoint': '/show/project/getProjectCountByArea', 'source': 'scfy', 'data': [{'level_name': '联合国教科文组织', 'num': 6}, {'level_name': '国家级', 'num': 25}, {'
 PASS P3 移除白名单后 manifest 立即不含 scfy []
 PASS P4 移除白名单后 hub 立即被拒 {'ok': False, 'serverCode': 'scfy', 'tool': 'project_count_by_area', 'accessDenied': True, 'errors': '接入受控：「scfy」为专项能力，当前租户未在平台授权名单内，暂不可使用'}
-PASS A1 准入判定按 tenant=0 留痕 rows=180
+PASS A1 准入判定按 tenant=0 留痕 rows=197
 PASS S1 check 端点拒绝匿名 401
 PASS R1 现场恢复：白名单仅剩 tenant 5 rows=1
 RESULT: ALL PASS

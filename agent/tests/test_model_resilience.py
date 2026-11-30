@@ -254,6 +254,67 @@ def test_requirement4_half_open_allows_exactly_one_probe(monkeypatch):
     assert cb.state("m") == "closed" and cb.failures("m") == 0
 
 
+def test_h3_half_open_auth_failure_releases_probe(monkeypatch):
+    """H3（2026-11-30）：半开探测撞鉴权失败后，下一次 allow 必须能重新探测。
+
+    旧实现只有 record_success/record_failure 清 _probing，而鉴权失败直接换 Key
+    并 raise，不调用任何 record ⇒ 探测标记永久残留，provider 再也不能自愈。
+    """
+    monkeypatch.setenv("AIOS_MODEL_BREAKER_THRESHOLD", "1")
+    monkeypatch.setenv("AIOS_MODEL_BREAKER_COOLDOWN_SECONDS", "10")
+    now = [0.0]
+    cb = resilience.CircuitBreaker(clock=lambda: now[0])
+    cb.record_failure("m")
+    now[0] = 11.0
+    assert cb.allow("m")[0] is True
+    assert cb.allow("m")[0] is False
+    cb.end_probe("m")                  # 鉴权失败出口必须调用（end_probe 幂等）
+    cb.end_probe("m")
+    assert cb.allow("m")[0] is True    # 可再次探测，不再被「已有探测在途」卡死
+    assert cb.failures("m") == 1       # end_probe 不动失败计数（鉴权不算 provider 故障）
+
+
+def test_h3_stream_auth_failure_releases_probe(monkeypatch):
+    """H3 端到端：_post_stream 全出口 finally 释放探测（鉴权 401 场景）。"""
+    monkeypatch.setenv("AIOS_MODEL_BREAKER_THRESHOLD", "1")
+    monkeypatch.setenv("AIOS_MODEL_BREAKER_COOLDOWN_SECONDS", "10")
+    resilience.BREAKER.reset()
+    resilience.reset_keys()
+
+    mode = {"auth": False}
+    up = {"status": 503}
+
+    async def _stub(*args, **kwargs):
+        # _post_stream_once 是 async generator；先 yield 再抛，确保桩形态一致
+        if False:
+            yield ("delta", "unreachable")
+        if mode["auth"]:
+            raise upstream.UpstreamError(401, "invalid api key", "m")
+        raise upstream.UpstreamError(up["status"], "upstream down", "m")
+
+    monkeypatch.setattr(upstream, "_post_stream_once", _stub)
+    monkeypatch.setattr(upstream, "_fallback_provider", lambda p: None)
+    monkeypatch.setattr(upstream, "_backoff_seconds", lambda i: 0.0)
+    provider = _P(env="H3KEY", retry_attempts=1)
+
+    # ① 上游 5xx 开路（_post_stream 是 async generator，必须 async for 消费）
+    with pytest.raises(upstream.UpstreamError):
+        _drain(provider, "sk-x")
+    key = upstream._pkey(provider)
+    assert resilience.BREAKER.state(key) == "open"
+
+    # ② 冷却结束后放行一个探测；探测撞鉴权失败（不 record，旧实现会永久卡住）
+    with resilience.BREAKER._lock:
+        resilience.BREAKER._opened_at[key] -= 100.0
+    mode["auth"] = True
+    with pytest.raises(upstream.UpstreamError):
+        _drain(provider, "sk-x")
+
+    # ③ 探测标记必须已由 finally 的 end_probe 释放，下一次 allow 可重新探测
+    ok, why = resilience.BREAKER.allow(key)
+    assert ok is True, why
+
+
 # ------------------------------------- 要求 2：只影响本次任务、不阻塞、不退出进程
 
 

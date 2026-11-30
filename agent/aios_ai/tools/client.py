@@ -30,6 +30,22 @@ logger = logging.getLogger("aios.agent.tools")
 MAX_TOOL_ROUNDS = 4
 
 
+def _payload_access_denied(text: str) -> bool:
+    """从连接器载荷里取结构化的 `accessDenied` 布尔标记（M3，2026-11-30）。
+
+    只认**明确的布尔 true**：缺失 / 字符串 "true" / 其它值都不算，避免把宽松载荷
+    误判成授权失败。载荷是 JSON 文本（FastMCP 归一后的 text block）。
+    """
+    s = (text or "").strip()
+    if not s.startswith("{"):
+        return False
+    try:
+        obj = json.loads(s)
+    except Exception:
+        return False
+    return isinstance(obj, dict) and obj.get("accessDenied") is True
+
+
 def _payload_failed(text: str) -> "str | None":
     """连接器工具载荷自带 `ok=false` 时返回错误文案，否则 None。
 
@@ -66,6 +82,9 @@ class ToolOutcome:
     ok: bool
     data: object = None
     error: str | None = None
+    # M3（2026-11-30）：接入受控是结构化信号，不靠错误文案关键词猜。
+    #   heritage_query 据此拒绝联网兜底（兜底会绕过租户闸门）。默认 False 兼容所有旧构造点。
+    accessDenied: bool = False
 
     def summary(self) -> str:
         """给事件流/日志用的单行摘要（截断，避免大 payload 刷屏）。"""
@@ -330,7 +349,8 @@ class ToolClient:
                     payload_ok = _payload_failed(data)
                     if payload_ok is not None:
                         return ToolOutcome(name=name, arguments=args, ok=False,
-                                           error=payload_ok[:1000] or "连接器返回失败", data=data)
+                                           error=payload_ok[:1000] or "连接器返回失败", data=data,
+                                           accessDenied=_payload_access_denied(data))
                     return ToolOutcome(name=name, arguments=args, ok=True, data=data)
                 return ToolOutcome(name=name, arguments=args, ok=True, data=resp)
             except Exception as exc:

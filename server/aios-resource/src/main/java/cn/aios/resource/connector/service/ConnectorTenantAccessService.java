@@ -1,10 +1,13 @@
 package cn.aios.resource.connector.service;
 
 import cn.aios.common.exception.BizException;
+import cn.aios.common.security.PublicUrlGuard;
 import cn.aios.common.security.SecretStrengthValidator;
+import cn.aios.resource.connector.entity.ConnectorAccessGrantLog;
 import cn.aios.resource.connector.entity.ConnectorAllowedTenant;
 import cn.aios.resource.connector.entity.ConnectorDef;
 import cn.aios.resource.connector.entity.ConnectorTenantAccess;
+import cn.aios.resource.connector.mapper.ConnectorAccessGrantLogMapper;
 import cn.aios.resource.connector.mapper.ConnectorAllowedTenantMapper;
 import cn.aios.resource.connector.mapper.ConnectorDefMapper;
 import cn.aios.resource.connector.mapper.ConnectorTenantAccessMapper;
@@ -80,6 +83,7 @@ public class ConnectorTenantAccessService {
     private final ConnectorDefMapper defMapper;
     private final ConnectorAllowedTenantMapper allowedTenantMapper;
     private final McpToolAuditMapper auditMapper;
+    private final ConnectorAccessGrantLogMapper grantLogMapper;
     private final Environment environment;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -374,8 +378,21 @@ public class ConnectorTenantAccessService {
 
     private AccessView upsert(Long tid, AuthUser actor, String code, Boolean enabled,
                               List<Long> scope, Map<String, Object> config) {
+        // ★ M1（2026-11-30）：租户级 baseUrl 会被 hub 当 _base_override 直接发 GET。
+        //   不校验就能让 hub 代打 169.254.169.254 / 127.0.0.1:8080 并回填响应体（SSRF）。
+        //   与通知网关 / MCP HTTP 注册同口径，复用 PublicUrlGuard（DNS 解析后判私网）。
+        if (config != null && config.containsKey("baseUrl")) {
+            Object raw = config.get("baseUrl");
+            if (raw != null && !String.valueOf(raw).isBlank()) {
+                String reason = PublicUrlGuard.check(String.valueOf(raw));
+                if (reason != null) {
+                    throw BizException.badRequest("baseUrl 不合法：" + reason);
+                }
+            }
+        }
         LocalDateTime now = LocalDateTime.now();
         ConnectorTenantAccess dead = accessMapper.selectIncludingDeleted(tid, code);
+        boolean wasEnabled = dead != null && Boolean.TRUE.equals(dead.getEnabled());
 
         Boolean finalEnabled = enabled;
         if (dead != null && finalEnabled == null) {
@@ -425,7 +442,33 @@ public class ConnectorTenantAccessService {
         }
         log.info("租户接入配置更新 tenantId={} code={} enabled={} by={}", tid, code, finalEnabled,
                 actor.getUserId());
+        // ★ L2（2026-11-30）：ENABLE/DISABLE 常量此前是死代码 —— 租户管理员自助启用/停用
+        //   RESTRICTED 连接器是一次实质授权变更，却只在 log.info 里，grant_log 查不到。
+        //   旧/新启用态翻转时补一条审计（平台代启用/撤销也走这里，一次写一行）。
+        boolean nowEnabled = Boolean.TRUE.equals(finalEnabled);
+        if (wasEnabled != nowEnabled) {
+            writeAccessLog(actor, code, tid,
+                    nowEnabled ? ConnectorAccessGrantLog.ACTION_ENABLE
+                               : ConnectorAccessGrantLog.ACTION_DISABLE);
+        }
         return view(tid, code);
+    }
+
+    /** L2：租户侧启用态翻转的审计落库（与 ConnectorGrantService 的审计表同源）。 */
+    private void writeAccessLog(AuthUser actor, String code, Long tid, String action) {
+        ConnectorAccessGrantLog row = new ConnectorAccessGrantLog();
+        row.setConnectorCode(code);
+        row.setTenantId(tid);
+        row.setAction(action);
+        row.setActorId(actor.getUserId());
+        row.setActorTenantId(actor.getTenantId());
+        row.setReason("租户接入启用态变更（" + action + "）");
+        row.setBeforeJson(action.equals(ConnectorAccessGrantLog.ACTION_ENABLE)
+                ? "{\"enabled\":false}" : "{\"enabled\":true}");
+        row.setAfterJson(action.equals(ConnectorAccessGrantLog.ACTION_ENABLE)
+                ? "{\"enabled\":true}" : "{\"enabled\":false}");
+        row.setCreatedAt(LocalDateTime.now());
+        grantLogMapper.insert(row);
     }
 
     // ---------------- 内部 ----------------

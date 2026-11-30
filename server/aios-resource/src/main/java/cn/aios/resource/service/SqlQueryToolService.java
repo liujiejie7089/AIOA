@@ -67,6 +67,9 @@ public class SqlQueryToolService {
     /** DESCRIBE 的目标表。 */
     private static final Pattern DESC_TARGET = Pattern.compile("^desc(?:ribe)?\\s+([a-z_][a-z0-9_]*)");
 
+    /** JOIN 关键字（H2：租户过滤只作用主表，从表会整表并入 ⇒ 直接拒绝 JOIN）。 */
+    private static final Pattern JOIN_WORD = Pattern.compile("\\bjoin\\b");
+
     /** 段首标识符（用于 FROM 逗号分段）。 */
     private static final Pattern LEADING_IDENT = Pattern.compile("^([a-z_][a-z0-9_]*)");
 
@@ -164,6 +167,13 @@ public class SqlQueryToolService {
         //   这个只读分析工具没有 union 的真实需求，直接拒绝，比"逐分支注入"稳。
         if (probe.contains("union")) {
             throw BizException.badRequest("SQL 不允许 UNION，请拆成多条查询");
+        }
+        // ★ H2（2026-11-30）：injectTenant 只给主表别名追加 tenant_id，JOIN / 逗号多表的
+        //   从表完全没有租户条件 —— `from biz_customer c join biz_payment p on 1=1`
+        //   会把全租户收款记录并入结果。只读分析工具无 JOIN 真实需求，直接拒绝，
+        //   比「解析所有表逐个注入」更稳（与 UNION 采用同一口径）。
+        if (JOIN_WORD.matcher(probe).find() || fromClauseSegments(probe).size() > 1) {
+            throw BizException.badRequest("SQL 不允许 JOIN / 多表查询，请拆成多条单表查询");
         }
         // SHOW / DESCRIBE 的形态收窄（M5）：放行后不注入 tenant 条件，所以必须自己校验目标表。
         if (probe.startsWith("show")) {

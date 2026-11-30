@@ -29,6 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 平台管理员把连接器「指定给租户使用」（V120 / docs/106）。
@@ -97,9 +98,53 @@ public class ConnectorGrantService {
                 new LambdaQueryWrapper<ConnectorAllowedTenant>()
                         .eq(ConnectorAllowedTenant::getConnectorCode, code)
                         .orderByAsc(ConnectorAllowedTenant::getTenantId));
+        // L1（2026-11-30）：原逐行 view() 每行发 2 条查询（租户名 + 接入态），N 行 1+2N 次。
+        // 改为两条批量查询一次取全，内存按 (tenantId) / (code,tenantId) join。
+        List<Long> tenantIds = rows.stream().map(ConnectorAllowedTenant::getTenantId)
+                .distinct().toList();
+        Map<Long, String> names = tenantNames(tenantIds);
+        Map<String, ConnectorTenantAccess> access = accessByCodeTenant(code, tenantIds);
         List<Map<String, Object>> out = new ArrayList<>();
         for (ConnectorAllowedTenant row : rows) {
-            out.add(view(row));
+            out.add(view(row, names.get(row.getTenantId()),
+                    access.get(code + ":" + row.getTenantId())));
+        }
+        return out;
+    }
+
+    /** L1：批量取租户名（一条 IN 查询取代逐行 queryForObject）。 */
+    private Map<Long, String> tenantNames(List<Long> ids) {
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> out = new LinkedHashMap<>();
+        try {
+            jdbc.query("SELECT id, name FROM sys_tenant WHERE id IN ("
+                            + ids.stream().map(x -> "?").collect(Collectors.joining(",")) + ")",
+                    rs -> {
+                        long id = rs.getLong("id");
+                        String name = rs.getString("name");
+                        if (name != null) {
+                            out.put(id, name);
+                        }
+                    }, ids.toArray());
+        } catch (Exception e) {
+            log.warn("批量取租户名失败，回退显示为 id：{}", e.getMessage());
+        }
+        return out;
+    }
+
+    /** L1：批量取该连接器在目标租户的接入态（一条 IN 查询取代逐行 selectOne）。 */
+    private Map<String, ConnectorTenantAccess> accessByCodeTenant(String code, List<Long> ids) {
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, ConnectorTenantAccess> out = new LinkedHashMap<>();
+        for (ConnectorTenantAccess a : accessMapper.selectList(
+                new LambdaQueryWrapper<ConnectorTenantAccess>()
+                        .eq(ConnectorTenantAccess::getConnectorCode, code)
+                        .in(ConnectorTenantAccess::getTenantId, ids))) {
+            out.put(code + ":" + a.getTenantId(), a);
         }
         return out;
     }
@@ -272,6 +317,17 @@ public class ConnectorGrantService {
     }
 
     private Map<String, Object> view(ConnectorAllowedTenant row) {
+        ConnectorTenantAccess access = accessMapper.selectOne(
+                new LambdaQueryWrapper<ConnectorTenantAccess>()
+                        .eq(ConnectorTenantAccess::getTenantId, row.getTenantId())
+                        .eq(ConnectorTenantAccess::getConnectorCode, row.getConnectorCode())
+                        .last("LIMIT 1"));
+        return view(row, tenantName(row.getTenantId()), access);
+    }
+
+    /** L1：带批量预取结果的视图组装（单次分配仍走上面的单行版本）。 */
+    private Map<String, Object> view(ConnectorAllowedTenant row, String name,
+                                     ConnectorTenantAccess access) {
         Map<String, Object> out = new LinkedHashMap<>();
         if (row == null) {
             return out;
@@ -279,7 +335,7 @@ public class ConnectorGrantService {
         out.put("id", row.getId());
         out.put("connectorCode", row.getConnectorCode());
         out.put("tenantId", row.getTenantId());
-        out.put("tenantName", tenantName(row.getTenantId()));
+        out.put("tenantName", name != null ? name : "(租户 " + row.getTenantId() + ")");
         out.put("enabled", Boolean.TRUE.equals(row.getEnabled()));
         out.put("grantMode", row.getGrantMode());
         out.put("reason", row.getReason());
@@ -287,11 +343,6 @@ public class ConnectorGrantService {
         out.put("assignedAt", row.getAssignedAt());
         out.put("revokedBy", row.getRevokedBy());
         out.put("revokedAt", row.getRevokedAt());
-        ConnectorTenantAccess access = accessMapper.selectOne(
-                new LambdaQueryWrapper<ConnectorTenantAccess>()
-                        .eq(ConnectorTenantAccess::getTenantId, row.getTenantId())
-                        .eq(ConnectorTenantAccess::getConnectorCode, row.getConnectorCode())
-                        .last("LIMIT 1"));
         out.put("tenantEnabled", access != null && Boolean.TRUE.equals(access.getEnabled()));
         return out;
     }
