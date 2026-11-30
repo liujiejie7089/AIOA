@@ -10,14 +10,17 @@
       </div>
 
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @keyup.enter="onSubmit">
+        <!-- 登录表单三个输入框一律不参与浏览器自动填充 / 密码管理器回填：
+             用户反馈「打开页面输入框就出现内容」，来源是 autocomplete 提示 + 上次租户名回填。
+             这里必须保持空白，由用户逐项显式输入。 -->
         <el-form-item label="租户 / 机构名称" prop="tenantName">
-          <el-input v-model="form.tenantName" autocomplete="organization" />
+          <el-input v-model="form.tenantName" autocomplete="off" />
         </el-form-item>
         <el-form-item label="用户名" prop="username">
-          <el-input v-model="form.username" autocomplete="username" />
+          <el-input v-model="form.username" autocomplete="off" />
         </el-form-item>
         <el-form-item label="密码" prop="password">
-          <el-input v-model="form.password" type="password" show-password autocomplete="current-password" />
+          <el-input v-model="form.password" type="password" show-password autocomplete="new-password" />
         </el-form-item>
         <el-button type="primary" class="login-btn" :loading="auth.loading" @click="onSubmit">登 录</el-button>
       </el-form>
@@ -36,12 +39,12 @@ const router = useRouter()
 const auth = useAuthStore()
 
 const formRef = ref<FormInstance>()
-/** 上次登录成功的租户名称：同一个租户反复登录时不用每次重敲。 */
-const LAST_TENANT_KEY = 'aios.lastTenant'
+// 不再从 localStorage 回填上次租户名：打开登录页时三个输入框必须全空，
+// 避免用户看到「页面一打开就自动出现内容」（浏览器 autofill + 本地回填叠加）。
 const form = reactive({
   username: '',
   password: '',
-  tenantName: localStorage.getItem(LAST_TENANT_KEY) || ''
+  tenantName: ''
 })
 
 const rules: FormRules<typeof form> = {
@@ -70,7 +73,6 @@ async function onSubmit() {
   try {
     const tenantName = form.tenantName.trim()
     await auth.login({ username: form.username, password: form.password, tenantName })
-    localStorage.setItem(LAST_TENANT_KEY, tenantName)
     ElMessage.success(`欢迎回来，${auth.displayName}`)
     // M5：redirect 只接受站内相对路径；//evil.com、http(s):// 外链一律回落 /home
     const raw = typeof route.query.redirect === 'string' ? route.query.redirect : '/home'
