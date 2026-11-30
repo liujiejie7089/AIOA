@@ -2312,3 +2312,21 @@ Element Plus 2.14 的 `el-select` 渲染 `<input class="el-select__input">`，
 run 在 `RunService.start()` 的准入闸直接 403 `QUOTA_EXCEEDED`，SSE 自然没有帧。
 临时 `quota_tokens=used_tokens+800000` 后 **46/46 ALL PASS**，验证完把 quota 恢复原值。
 判据：`rid` 为空 + 账本无行 + 被邀请人额度没动 ⇒ 就是准入闸拦的，不要改断言。
+
+## 127. H5 自动化：默认形态是 OA，`S` 不在 window 上
+
+登录后 `S.mode='oa'`（记忆在 `localStorage`），经典 `.tabbar` 此时 `display:none` ——
+Playwright 点它会 `element is not visible` 超时 30s。做 H5 自动化要先判形态，
+或显式 `page.evaluate("oaSetMode('classic')")` 再点经典 Tab。
+
+同时：经典 `state`（脚本里叫 `S`）与 `oaOpenDrawer` 都在 IIFE 内，**不是全局**，
+`page.evaluate("S.busy")` 直接 `ReferenceError`。判「回答收口」用
+`document.getElementById('oaDockList').innerText.length` 连续三次不变，
+不要伸手进内部状态（内部变量随时会重命名，探测点会静默失效）。
+
+## 128. 权限拦截要看 response，不能只看 console
+
+管理端「被拦」的表现是 `router.beforeEach` 直接回 `/home`，console 里**没有**任何红字。
+反过来，某些页面把 403 用 `catch` 静默吞掉，console 也只有一条 `Failed to load resource`。
+两条判据都要采：落地 URL ≠ 目标 path（排除 `/login` 回 `/home`）+ response 状态码 ≥400。
+只数 console 会把「静默 403 + 页面显示 0」这类假数据漏掉（本轮 D2/D3/D4 就是这么发现的）。

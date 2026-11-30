@@ -1,0 +1,200 @@
+{
+  "user": "dsj_admin",
+  "generatedAt": "2026-11-30 15:45:55",
+  "rows": [
+    {
+      "no": "01",
+      "name": "login",
+      "note": "登录页",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/01-login.png"
+    },
+    {
+      "no": "02",
+      "name": "oa-home",
+      "note": "OA 首页（数字人 + 四象限指标 + 非遗快捷问）",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/02-oa-home.png"
+    },
+    {
+      "no": "03",
+      "name": "oa-collab",
+      "note": "任务（任务/项目/审批/日程）",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/03-oa-collab.png"
+    },
+    {
+      "no": "04",
+      "name": "oa-kb",
+      "note": "知识库",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/04-oa-kb.png"
+    },
+    {
+      "no": "05",
+      "name": "oa-org",
+      "note": "部门",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/05-oa-org.png"
+    },
+    {
+      "no": "06",
+      "name": "oa-me",
+      "note": "我的",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/06-oa-me.png"
+    },
+    {
+      "no": "07",
+      "name": "oa-model",
+      "note": "模型账号",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/07-oa-model.png"
+    },
+    {
+      "no": "08",
+      "name": "oa-workers",
+      "note": "数字员工",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/08-oa-workers.png"
+    },
+    {
+      "no": "09",
+      "name": "oa-experts",
+      "note": "专家服务",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/09-oa-experts.png"
+    },
+    {
+      "no": "10",
+      "name": "oa-timers",
+      "note": "定时任务",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/10-oa-timers.png"
+    },
+    {
+      "no": "11",
+      "name": "oa-skills",
+      "note": "插件-技能-连接器",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/11-oa-skills.png"
+    },
+    {
+      "no": "12",
+      "name": "oa-recent",
+      "note": "最近会话",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/12-oa-recent.png"
+    },
+    {
+      "no": "13",
+      "name": "oa-bill",
+      "note": "账单与用量",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/13-oa-bill.png"
+    },
+    {
+      "no": "14",
+      "name": "oa-log",
+      "note": "运行日志",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/14-oa-log.png"
+    },
+    {
+      "no": "15",
+      "name": "oa-perm",
+      "note": "授权管理",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/15-oa-perm.png"
+    },
+    {
+      "no": "16",
+      "name": "oa-feedback",
+      "note": "意见反馈",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/16-oa-feedback.png"
+    },
+    {
+      "no": "17",
+      "name": "oa-drawer",
+      "note": "左侧目录抽屉",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/17-oa-drawer.png"
+    },
+    {
+      "no": "18",
+      "name": "oa-more-panel",
+      "note": "「+」更多：上传文档 / 连接器开关",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/18-oa-more-panel.png"
+    },
+    {
+      "no": "19",
+      "name": "oa-answer",
+      "note": "OA 形态真实问答（含思考/来源）",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/19-oa-answer.png"
+    },
+    {
+      "no": "20",
+      "name": "classic-home",
+      "note": "经典工作台首页",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/20-classic-home.png"
+    },
+    {
+      "no": "21",
+      "name": "classic-todo",
+      "note": "待办中心",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/21-classic-todo.png"
+    },
+    {
+      "no": "22",
+      "name": "classic-chat",
+      "note": "对话页",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/22-classic-chat.png"
+    },
+    {
+      "no": "23",
+      "name": "classic-agent",
+      "note": "数字员工 / 专家服务",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/23-classic-agent.png"
+    },
+    {
+      "no": "24",
+      "name": "classic-me",
+      "note": "我的",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/24-classic-me.png"
+    },
+    {
+      "no": "25",
+      "name": "classic-bill",
+      "note": "账单",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/25-classic-bill.png"
+    },
+    {
+      "no": "26",
+      "name": "classic-buy",
+      "note": "购买额度",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/26-classic-buy.png"
+    },
+    {
+      "no": "27",
+      "name": "classic-log",
+      "note": "运行日志",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/27-classic-log.png"
+    },
+    {
+      "no": "28",
+      "name": "classic-result",
+      "note": "成果",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/28-classic-result.png"
+    },
+    {
+      "no": "29",
+      "name": "classic-perm",
+      "note": "授权",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/29-classic-perm.png"
+    },
+    {
+      "no": "30",
+      "name": "classic-feedback",
+      "note": "反馈",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/30-classic-feedback.png"
+    },
+    {
+      "no": "31",
+      "name": "classic-think-on",
+      "note": "经典对话：思考模式已开",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/31-classic-think-on.png"
+    },
+    {
+      "no": "32",
+      "name": "classic-history",
+      "note": "经典对话：会话记录抽屉",
+      "shot": "docs/screenshots/full-feature-audit-2026-11-30/h5/32-classic-history.png"
+    }
+  ],
+  "api4xx5xx": [],
+  "console": []
+}

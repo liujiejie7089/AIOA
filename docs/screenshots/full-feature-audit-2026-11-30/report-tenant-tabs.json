@@ -1,0 +1,284 @@
+{
+  "role": "tenant",
+  "generatedAt": "2026-11-30 16:00:43",
+  "pages": [
+    {
+      "no": "t01",
+      "path": "/approvals",
+      "name": "审批中心",
+      "tabs": [
+        {
+          "tab": "待我审批（71）",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t01-1-待我审批（71）.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "我发起的",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t01-2-我发起的.png",
+          "http4xx5xx": [],
+          "console": []
+        }
+      ]
+    },
+    {
+      "no": "t02",
+      "path": "/kb",
+      "name": "知识库",
+      "tabs": [
+        {
+          "tab": "租户全部资料",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t02-1-租户全部资料.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "我的资料",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t02-2-我的资料.png",
+          "http4xx5xx": [],
+          "console": []
+        }
+      ]
+    },
+    {
+      "no": "t03",
+      "path": "/kb/sync",
+      "name": "主动缓存",
+      "tabs": [
+        {
+          "tab": "同步任务",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t03-1-同步任务.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "已同步文档（13）",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t03-2-已同步文档（13）.png",
+          "http4xx5xx": [],
+          "console": []
+        }
+      ]
+    },
+    {
+      "no": "t04",
+      "path": "/workers/grants",
+      "name": "数字人授权",
+      "tabs": [
+        {
+          "tab": "按部门开通",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t04-1-按部门开通.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "按岗位授权",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t04-2-按岗位授权.png",
+          "http4xx5xx": [],
+          "console": []
+        }
+      ]
+    },
+    {
+      "no": "t05",
+      "path": "/model-accounts",
+      "name": "模型账号",
+      "tabs": [
+        {
+          "tab": "我的账号",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t05-1-我的账号.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "公司账号",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t05-2-公司账号.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "共享给我",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t05-3-共享给我.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "邀请记录",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t05-4-邀请记录.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "用量归属",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t05-5-用量归属.png",
+          "http4xx5xx": [],
+          "console": []
+        }
+      ]
+    },
+    {
+      "no": "t06",
+      "path": "/accounts",
+      "name": "账号管理",
+      "tabs": [
+        {
+          "tab": "自有账号",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t06-1-自有账号.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "共享账号",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t06-2-共享账号.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "公司账号",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t06-3-公司账号.png",
+          "http4xx5xx": [],
+          "console": []
+        }
+      ]
+    },
+    {
+      "no": "t07",
+      "path": "/billing",
+      "name": "计费与用量",
+      "tabs": [
+        {
+          "tab": "计量明细",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t07-1-计量明细.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "四维统计",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t07-2-四维统计.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "配额与预警",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t07-3-配额与预警.png",
+          "http4xx5xx": [],
+          "console": []
+        }
+      ]
+    },
+    {
+      "no": "t08",
+      "path": "/resource-grants",
+      "name": "资源授权",
+      "tabs": [
+        {
+          "tab": "专家（29）",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t08-1-专家（29）.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "技能（0）",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t08-2-技能（0）.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "模型（8）",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t08-3-模型（8）.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "知识库（2）",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t08-4-知识库（2）.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "数字员工（43）",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t08-5-数字员工（43）.png",
+          "http4xx5xx": [],
+          "console": []
+        }
+      ]
+    },
+    {
+      "no": "t09",
+      "path": "/org-structure",
+      "name": "组织与员工",
+      "tabs": [
+        {
+          "tab": "组织与部门",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t09-1-组织与部门.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "人员管理",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t09-2-人员管理.png",
+          "http4xx5xx": [],
+          "console": []
+        }
+      ]
+    },
+    {
+      "no": "t10",
+      "path": "/notifications",
+      "name": "消息中心",
+      "tabs": [
+        {
+          "tab": "我的通知 92",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t10-1-我的通知-92.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "通道配置",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t10-2-通道配置.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "投递记录",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t10-3-投递记录.png",
+          "http4xx5xx": [],
+          "console": []
+        },
+        {
+          "tab": "个人偏好",
+          "shot": "docs/screenshots/full-feature-audit-2026-11-30/tenant/tabs/t10-4-个人偏好.png",
+          "http4xx5xx": [],
+          "console": []
+        }
+      ]
+    },
+    {
+      "no": "t11",
+      "path": "/sys-roles",
+      "name": "角色与权限",
+      "tabs": [],
+      "error": "redirected -> http://127.0.0.1:5173/home"
+    },
+    {
+      "no": "t12",
+      "path": "/sys-apps",
+      "name": "功能管理",
+      "tabs": [],
+      "error": "redirected -> http://127.0.0.1:5173/home"
+    },
+    {
+      "no": "t13",
+      "path": "/sys-models",
+      "name": "模型管理",
+      "tabs": [],
+      "error": "redirected -> http://127.0.0.1:5173/home"
+    },
+    {
+      "no": "t14",
+      "path": "/connector-grants",
+      "name": "连接器授权",
+      "tabs": [],
+      "error": "redirected -> http://127.0.0.1:5173/home"
+    }
+  ]
+}

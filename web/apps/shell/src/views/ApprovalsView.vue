@@ -198,6 +198,9 @@ import {
 import { APPROVER_TYPE_LABEL } from '@/constants/permissions'
 import { loadTenantScope } from '@/api/tenantScope'
 import { loadInstitutionScope } from '@/api/institutionScope'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
 
 /** 统一行模型：多级引擎与历史单级审批在同一个表格里呈现，用 source 区分决策入口。 */
 /**
@@ -364,8 +367,14 @@ async function loadTodo() {
     if (status !== 403) ElMessage.error('待办加载失败，请确认后端已启动')
   }
   try {
-    const legacy = (await listApprovals('todo')) || []
-    merged.push(...legacy.map((o) => ({ ...o, source: 'legacy' as const })))
+    // 单级待办池（legacy）只有租户级管理员读得到；普通成员/机构管理员一律 403。
+    // 之前无条件请求，随后静默 catch —— 接口确实不会炸，但每进一次审批中心
+    // 都会在浏览器留下一条红色 403（普通成员的真实体验是「页面在报错」）。
+    // 这里按角色前置闸门：不是租户/平台管理员就根本不发这一发。
+    if (auth.isTenantAdmin || auth.isPlatformAdmin) {
+      const legacy = (await listApprovals('todo')) || []
+      merged.push(...legacy.map((o) => ({ ...o, source: 'legacy' as const })))
+    }
   } catch {
     // 403：当前账号不是租户级管理员，属预期
   }

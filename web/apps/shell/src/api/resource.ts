@@ -539,6 +539,25 @@ export function listModels(): Promise<ModelItem[]> {
   return http.get('/admin/models').then((r) => unwrap<ModelItem[]>(r))
 }
 
+/**
+ * 平台模型目录（全员可读）。
+ *
+ * <p>`/admin/models` 是平台管理员专属（ModelConfigController 上 `requireAdmin()`），
+ * 租户管理员打开「系统参数」时调它会 403 —— 页面上「默认模型路由」下拉因此既丢掉候选、
+ * 又在控制台留一条红色报错。这里改读 aios-resource 的 `/model-catalog`：只回
+ * provider_key / name 等可展示字段（不含 base_url 与密钥），任何登录用户都能取。</p>
+ *
+ * <p>返回结构对齐 `ModelItem` 的最小集（providerKey / name），调用方无需再适配。</p>
+ */
+export function listModelCatalog(): Promise<Pick<ModelItem, 'providerKey' | 'name'>[]> {
+  return http.get('/model-catalog').then((r) => {
+    const data = unwrap<{ models?: { key?: string; name?: string }[] }>(r)
+    return (data?.models || [])
+      .filter((m) => !!m?.key)
+      .map((m) => ({ providerKey: String(m.key), name: String(m.name || m.key) }))
+  })
+}
+
 export function saveModel(body: Partial<ModelItem>): Promise<ModelItem> {
   if (body.id) {
     return http.put(`/admin/models/${body.providerKey}`, body).then((r) => unwrap<ModelItem>(r))

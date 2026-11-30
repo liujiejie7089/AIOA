@@ -180,15 +180,18 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   listConfigs,
+  listModelCatalog,
   listModels,
   resetAllConfigs,
   resetConfig,
   updateConfig,
-  type ModelItem,
   type SysConfigItem,
 } from '@/api/resource'
 // 危险操作：申请删除本租户（审批人 = 平台管理员；批准后才真删）
 import { requestTenantDelete } from '@/api/org'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
 
 const loading = ref(false)
 const saving = ref(false)
@@ -201,7 +204,7 @@ const groups = ref<Record<string, string>>({})
 const grouped = ref<Record<string, SysConfigItem[]>>({})
 const items = ref<SysConfigItem[]>([])
 const total = ref(0)
-const models = ref<ModelItem[]>([])
+const models = ref<{ providerKey: string; name: string }[]>([])
 
 /** 编辑草稿：key → value（字符串） */
 const draft = reactive<Record<string, string>>({})
@@ -346,8 +349,12 @@ async function doRequestTenantDelete() {
 
 onMounted(async () => {
   await load()
+  // 「默认模型路由」下拉的候选：
+  //   · 平台管理员：/admin/models（含未启用的，历史配置可能指向它们，口径不变）；
+  //   · 租户管理员及其它角色：/model-catalog（全员可读，只含已启用模型）。
+  // 之前不分角色一律调 /admin/models，租户管理员进本页会稳定 403，下拉同时变空。
   try {
-    models.value = (await listModels()) || []
+    models.value = auth.isPlatformAdmin ? (await listModels()) || [] : await listModelCatalog()
   } catch {
     models.value = []
   }

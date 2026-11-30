@@ -12,20 +12,23 @@
     <div class="stat-row">
       <div class="stat-card">
         <div class="stat-label">入库任务总数</div>
-        <div class="stat-value">{{ fmt(stats.total) }}</div>
+        <div class="stat-value">{{ canSeeStats ? fmt(stats.total) : '—' }}</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">成功</div>
-        <div class="stat-value ok">{{ fmt(stats.DONE) }}</div>
+        <div class="stat-value ok">{{ canSeeStats ? fmt(stats.DONE) : '—' }}</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">失败</div>
-        <div class="stat-value bad">{{ fmt(stats.FAILED) }}</div>
+        <div class="stat-value bad">{{ canSeeStats ? fmt(stats.FAILED) : '—' }}</div>
       </div>
       <div class="stat-card highlight">
         <div class="stat-label">成功率</div>
-        <div class="stat-value">{{ rate }}<span class="unit">%</span></div>
+        <div class="stat-value">{{ canSeeStats ? rate : '—' }}<span class="unit" v-if="canSeeStats">%</span></div>
       </div>
+    </div>
+    <div v-if="!canSeeStats" class="muted" style="margin: -4px 0 12px; font-size: 12px; color: #8a94a6">
+      入库任务统计仅租户管理员可见；下方仓库与提交记录为你可见的范围。
     </div>
 
     <el-card shadow="never" style="margin-bottom: 12px">
@@ -100,6 +103,16 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { giteeProjects, giteeTaskStats, type GiteeProject, type GiteeTaskStats } from '@/api/gitee'
+import { TENANT_SCOPE_ROLES, hasAnyRole } from '@/constants/permissions'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+/**
+ * 任务统计（`/gitee/tasks/stats`）是租户管理员专属接口（后端 requireTenantAdmin）。
+ * 以前不分角色一律请求再 catch 成空对象 —— 普通成员看到的是「0 次入库」这种**假数据**，
+ * 浏览器还留一条红色 403。改成前置闸门：没权限就不发请求，页面上直接说明。
+ */
+const canSeeStats = computed(() => hasAnyRole(auth.roles, TENANT_SCOPE_ROLES))
 
 const TASK_KEY = 'TASK-'
 const loading = ref(false)
@@ -133,10 +146,13 @@ async function load() {
   try {
     const res = await giteeProjects().catch(() => ({ items: [] as GiteeProject[], total: 0, canCreate: false }))
     repos.value = (res.items || []).filter((r) => r.status !== 'DELETED').slice(0, 8)
-    const s: GiteeTaskStats = (await giteeTaskStats().catch(() => ({}))) || {}
+    const s: GiteeTaskStats = canSeeStats.value
+      ? (await giteeTaskStats().catch(() => ({}))) || {}
+      : {}
     const done = Number(s.DONE || 0)
     const failed = Number(s.FAILED || 0)
-    stats.value = { DONE: done, FAILED: failed, total: done + failed }
+    // 无权限时不写 0（0 会被读成「入库过 0 次」这种事实），保持空对象让模板显示「—」
+    stats.value = canSeeStats.value ? { DONE: done, FAILED: failed, total: done + failed } : {}
   } catch (e: unknown) {
     ElMessage.error('加载失败：' + ((e as Error)?.message || '后端异常'))
   } finally {

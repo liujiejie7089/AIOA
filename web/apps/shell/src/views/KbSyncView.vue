@@ -135,6 +135,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listKbDocs, type KbDoc } from '@/api/resource'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
 
 const tab = ref('tasks')
 const loading = ref(false)
@@ -182,7 +185,10 @@ const tasks = [
 async function load() {
   loading.value = true
   try {
-    docs.value = (await listKbDocs('tenant').catch(() => [])) || []
+    // scope=tenant 只有租户级管理员能读（KbController 按 isAdmin 收口）；
+    // 普通成员无条件带 scope 会稳定 403。按角色取范围：非管理员退回「我的资料」，页面不空、也不报错。
+    const admin = auth.isTenantAdmin || auth.isPlatformAdmin
+    docs.value = (await listKbDocs(admin ? 'tenant' : undefined).catch(() => [])) || []
   } catch (e: unknown) {
     ElMessage.error('知识库文档加载失败：' + ((e as Error)?.message || '后端异常'))
   } finally {
