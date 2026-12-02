@@ -2366,3 +2366,20 @@ Playwright 点它会 `element is not visible` 超时 30s。做 H5 自动化要�
 删 12 位纯数字 id、丢同名重复全 0 统计行；`sources.call_citation` 不再把完整工具名
 写进 docId/action，未登记工具统一显示「数据查询」；提示词同时禁「缺失项/本轮未执行/
 数据源未返回」等过程说明。判据：回答只剩业务数据，来源显示「四川非遗数据库 · 数据查询」。
+
+## 133. H5 注入 session.user 会被 /auth/me 覆盖，门控截图必须 mock 接口
+
+2026-12-02 非遗租户 UI 截图验收：`sessionStorage` 注入 `tenantId=5` 的 user 后 reload，
+页面仍判为非非遗租户（4/14 失败）。根因是 `user-client/index.html` 的 `init()`（约 10843）
+在恢复会话后**用 `/v1/auth/me` 的真实返回覆盖** `state.user`（含 tenantId/tenantName），
+而 applyTenantTheme 只读 state.user。修正：`page.route('**/v1/auth/me', ...)` mock 成目标
+租户再 reload。同理，探测元素可见性要用 `getClientRects().length>0`，不能用
+`getComputedStyle(el).display!=='none'`（父容器 display:none 时子元素仍报 visible）。
+
+## 134. 租户专属前端改动必须三重门控 + 提供切回恢复
+
+2026-12-02 非遗 UI 改版：`applyTenantTheme()` 里换数字人图片时，用函数属性
+`applyTenantTheme._origSrc` 缓存首次读到的原 base64 src，切回通用租户时原样恢复，
+否则切账号后通用租户仍显示熊猫。定时任务用单例 `_waveTimer`（先 clearInterval 再建），
+避免多次调用 applyTenantTheme 叠加定时器。所有新 DOM/CSS 必须带 `.feiyi-tenant` 前缀，
+JS 里用 `document.body.classList.contains('feiyi-tenant')` 判定，保证其他租户零影响。

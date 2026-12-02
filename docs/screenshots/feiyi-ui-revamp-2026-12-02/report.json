@@ -1,0 +1,127 @@
+{
+  "base": "http://127.0.0.1:5181",
+  "feiyi": {
+    "feiyiBody": true,
+    "feiyiAttr": "1",
+    "title": "非遗小助手",
+    "sub": "四川非遗数据一键查 · 项目 / 传承人 / 工坊 / 保护区",
+    "hint": "点击熊猫，或用下方场景卡直接查询四川非遗数据",
+    "imgSrc": "assets/feiyi-panda.webp",
+    "isPanda": true,
+    "imgNatural": "596x434",
+    "kpiCount": 4,
+    "kpiVisible": 0,
+    "sceneCount": 4,
+    "sceneVisible": 4,
+    "sceneLabels": [
+      "非遗项目",
+      "传承人",
+      "非遗工坊",
+      "保护区"
+    ],
+    "hasWaveTimer": true
+  },
+  "normal": {
+    "feiyiBody": false,
+    "feiyiAttr": "0",
+    "title": "智能小助手",
+    "sub": "你的 AI 工作助手：查资料、问制度、办流程",
+    "hint": "点击数字人，选择「数字员工」或「专家」",
+    "imgSrc": "data:image/webp;base64,UklGRjjDAABXRUJQVlA4WAoAAAAQAAAALwIAF",
+    "isPanda": false,
+    "imgNatural": "560x789",
+    "kpiCount": 4,
+    "kpiVisible": 4,
+    "sceneCount": 4,
+    "sceneVisible": 0,
+    "sceneLabels": [],
+    "hasWaveTimer": false
+  },
+  "checks": [
+    {
+      "name": "非遗主题生效",
+      "pass": true
+    },
+    {
+      "name": "首页副标题非遗口径",
+      "pass": true
+    },
+    {
+      "name": "提示语非遗口径",
+      "pass": true
+    },
+    {
+      "name": "熊猫形象已加载",
+      "pass": true
+    },
+    {
+      "name": "四个OA指标卡隐藏",
+      "pass": true
+    },
+    {
+      "name": "四张场景卡显示",
+      "pass": true
+    },
+    {
+      "name": "定时欢迎定时器已建",
+      "pass": true
+    },
+    {
+      "name": "欢迎动效keyframes绑定",
+      "pass": true
+    },
+    {
+      "name": "场景卡点击发起对话",
+      "pass": true
+    },
+    {
+      "name": "普通租户无非遗主题",
+      "pass": true
+    },
+    {
+      "name": "普通租户四卡保留",
+      "pass": true
+    },
+    {
+      "name": "普通租户无场景卡",
+      "pass": true
+    },
+    {
+      "name": "普通租户原机器人形象",
+      "pass": true
+    },
+    {
+      "name": "无页面JS错误",
+      "pass": true
+    }
+  ],
+  "shots": [
+    {
+      "no": "01",
+      "name": "feiyi-home",
+      "note": "四川非遗租户首页：熊猫 + 场景卡 + 无四卡",
+      "shot": "docs/screenshots/feiyi-ui-revamp-2026-12-02/01-feiyi-home.png"
+    },
+    {
+      "no": "02",
+      "name": "panda-waving",
+      "note": "熊猫欢迎动效 animationName=panda-wave",
+      "shot": "docs/screenshots/feiyi-ui-revamp-2026-12-02/02-panda-waving.png"
+    },
+    {
+      "no": "03",
+      "name": "scene-card-click",
+      "note": "点场景卡：直接发起非遗项目问法对话",
+      "shot": "docs/screenshots/feiyi-ui-revamp-2026-12-02/03-scene-card-click.png"
+    },
+    {
+      "no": "04",
+      "name": "normal-tenant-home",
+      "note": "普通租户首页：原四卡 + 原机器人（零影响）",
+      "shot": "docs/screenshots/feiyi-ui-revamp-2026-12-02/04-normal-tenant-home.png"
+    }
+  ],
+  "waveAnimName": "panda-wave",
+  "sceneClickFilled": true,
+  "pageErrors": []
+}
