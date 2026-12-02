@@ -33,6 +33,21 @@ def test_scfy_question_drops_mail_and_wecom_tools():
     assert "project" in hint
 
 
+def test_unavailable_scfy_also_drops_web_tools():
+    """未授权/未启用/本次关闭非遗连接器时，不能让模型改用联网结果绕过闸门。"""
+    tools = [_tool("web_search"), _tool("web_fetch"), _tool("web_image_search"),
+             _tool("get_my_quota"), _tool("mcp__qq_mail__list_messages")]
+    kept, hint = filter_mcp_tools_by_intent(tools, "泸州的国家级非遗项目有哪些",
+                                            scfy_available=False)
+    names = [t["function"]["name"] for t in kept]
+    assert names == ["get_my_quota"]
+    assert "no-web" in hint
+    # 其它意图不受影响
+    mail_kept, mail_hint = filter_mcp_tools_by_intent(tools, "查一下邮箱", scfy_available=False)
+    assert "web_search" in [t["function"]["name"] for t in mail_kept]
+    assert "no-web" not in mail_hint
+
+
 def test_mail_and_wecom_keep_only_their_connector():
     tools = [_tool("mcp__scfy__a"), _tool("mcp__qq_mail__a"), _tool("mcp__wecom_cli__a")]
     mail_kept, mail_hint = filter_mcp_tools_by_intent(tools, "帮我查一下邮箱里的邮件")

@@ -39,7 +39,7 @@ from aios_ai.tools import entity_clarify as entity_clarify_tool
 from aios_ai.tools import request_confirm as request_confirm_tool
 from aios_ai.tools import request_form as request_form_tool
 from aios_ai.tools import web_search as web_search_tool
-from aios_ai.tools.intent_filter import filter_mcp_tools_by_intent
+from aios_ai.tools.intent_filter import detect_mcp_intent, filter_mcp_tools_by_intent
 from aios_ai.tools.client import MAX_TOOL_ROUNDS, ToolClient, ToolOutcome
 from aios_ai.tools.orchestrator import SubTask, stream_run
 
@@ -622,6 +622,13 @@ async def prepare(state: dict) -> dict:
     if disabled_connectors:
         effective["disabledConnectors"] = sorted(disabled_connectors)
 
+    # 非遗连接器是否在本次工具表里可用（未授权 / 未启用 / 本次对话已关闭都为 False）。
+    # 下游据此撤掉联网工具，防止 RESTRICTED 连接器被 web_search 绕过（2026-12-02）。
+    scfy_available = any(
+        str(((t.get("function") or {}).get("name") or "")).startswith("mcp__scfy__")
+        for t in mcp_tools if isinstance(t, dict)
+    )
+
     mcp_degraded = bool(settings.mcp_hub_enabled and tool_client.enabled and tool_client.mcp_error)
     if mcp_degraded:
         effective["mcpDegraded"] = True
@@ -764,7 +771,18 @@ async def prepare(state: dict) -> dict:
     # 工具按需注入（2026-11-27）：预取/聚都已经完成，这里才收窄交给模型的清单。
     # 非遗问答不再把企微 25 个 + 邮箱 6 个工具定义塞进每轮请求（实测基线 38k 输入词元的主因）。
     _tools_before = len(tools)
-    tools, mcp_filter = filter_mcp_tools_by_intent(tools, req.text)
+    tools, mcp_filter = filter_mcp_tools_by_intent(tools, req.text,
+                                                   scfy_available=scfy_available)
+    if "scfy" in detect_mcp_intent(req.text) and not scfy_available:
+        # 闸门的正向告知：不仅要撤工具，还要明确告诉模型「只能如实说明未开通」。
+        if messages:
+            messages[0]["content"] = (
+                (messages[0].get("content") or "")
+                + "\n\n【非遗数据源未开通】本租户/本次对话没有非遗连接器工具。"
+                "只能如实告知用户「非遗数据源未开通」，不得用联网搜索、网页资料、"
+                "知识库或自己的记忆补答非遗项目/传承人/数量，不得给出链接或编造数据。"
+            )
+        effective["scfyAvailable"] = False
     if _tools_before != len(tools):
         effective["mcpToolFilter"] = {"before": _tools_before, "after": len(tools), "keep": mcp_filter}
         logger.info("run %s: MCP 工具按意图收窄 %d→%d（keep=%s）",

@@ -1,0 +1,131 @@
+{
+  "verdict": "PASS",
+  "rows": [
+    {
+      "accessStatus": "NOT_CONNECTED",
+      "platformAllowed": false,
+      "manifestScfy": false,
+      "hqOk": false,
+      "hqMode": "error",
+      "hqError": "非遗数据源暂时不可用，请稍后重试",
+      "hqResults": [],
+      "workers": [],
+      "user": "dsj_admin",
+      "uid": 3,
+      "tenantId": 2,
+      "scenario": "未平台授权",
+      "expect": "NO_SCFY"
+    },
+    {
+      "accessStatus": "NOT_CONNECTED",
+      "platformAllowed": false,
+      "manifestScfy": false,
+      "hqOk": false,
+      "hqMode": "error",
+      "hqError": "非遗数据源暂时不可用，请稍后重试",
+      "hqResults": [],
+      "workers": [],
+      "user": "jyj_admin",
+      "uid": 3377,
+      "tenantId": 57,
+      "scenario": "未平台授权",
+      "expect": "NO_SCFY"
+    },
+    {
+      "accessStatus": "NOT_CONNECTED",
+      "platformAllowed": false,
+      "manifestScfy": false,
+      "hqOk": false,
+      "hqMode": "error",
+      "hqError": "非遗数据源暂时不可用，请稍后重试",
+      "hqResults": [],
+      "workers": [],
+      "user": "gaj_admin",
+      "uid": 3397,
+      "tenantId": 58,
+      "scenario": "未平台授权",
+      "expect": "NO_SCFY"
+    },
+    {
+      "accessStatus": "NOT_CONNECTED",
+      "platformAllowed": false,
+      "manifestScfy": false,
+      "hqOk": false,
+      "hqMode": "error",
+      "hqError": "非遗数据源暂时不可用，请稍后重试",
+      "hqResults": [],
+      "workers": [],
+      "user": "fagai_li",
+      "uid": 8,
+      "tenantId": 2,
+      "scenario": "未平台授权/普通成员",
+      "expect": "NO_SCFY"
+    },
+    {
+      "accessStatus": "ENABLED",
+      "platformAllowed": true,
+      "manifestScfy": true,
+      "hqOk": true,
+      "hqMode": "api",
+      "hqError": null,
+      "hqResults": [
+        "酱油酿造技艺（先市酱油酿造技艺）",
+        "伞制作技艺（油纸伞制作技艺）"
+      ],
+      "workers": [],
+      "user": "sc_ly",
+      "uid": 3376,
+      "tenantId": 56,
+      "scenario": "已授权启用/管理员",
+      "expect": "DATA"
+    },
+    {
+      "accessStatus": "ENABLED",
+      "platformAllowed": true,
+      "manifestScfy": true,
+      "hqOk": true,
+      "hqMode": "api",
+      "hqError": null,
+      "hqResults": [
+        "酱油酿造技艺（先市酱油酿造技艺）",
+        "伞制作技艺（油纸伞制作技艺）"
+      ],
+      "workers": [],
+      "user": "zhangdd",
+      "uid": 3481,
+      "tenantId": 56,
+      "scenario": "已授权启用/普通成员",
+      "expect": "DATA"
+    },
+    {
+      "accessStatus": "DISABLED",
+      "platformAllowed": true,
+      "manifestScfy": false,
+      "hqOk": false,
+      "hqMode": "error",
+      "hqError": "非遗数据源暂时不可用，请稍后重试",
+      "hqResults": [],
+      "workers": [],
+      "user": "sc_ly",
+      "uid": 3376,
+      "tenantId": 56,
+      "scenario": "平台授权但租户未启用",
+      "expect": "NO_SCFY"
+    },
+    {
+      "accessStatus": "ENABLED",
+      "platformAllowed": true,
+      "manifestScfy": false,
+      "hqOk": false,
+      "hqMode": "error",
+      "hqError": "非遗数据源暂时不可用，请稍后重试",
+      "hqResults": [],
+      "workers": [],
+      "user": "sc_ly",
+      "uid": 3376,
+      "tenantId": 56,
+      "scenario": "机构范围不符",
+      "expect": "NO_SCFY"
+    }
+  ]
+}

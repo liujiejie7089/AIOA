@@ -18,6 +18,11 @@ from typing import Any
 
 _MCP_PREFIX = "mcp__"
 
+# 联网三工具（与 aios_ai.tools.web_search.WEB_TOOL_NAMES 同口径，这里写常量避免循环 import）。
+# RESTRICTED 连接器未开通时**必须**一并撤掉：否则模型会拿联网/记忆结果冒充非遗库数据，
+# 绕过租户闸门（2026-12-02 真机：未授权租户 dsj_admin 用 web_search 编出「5 项」答案）。
+_WEB_TOOL_NAMES = frozenset({"web_search", "web_fetch", "web_image_search"})
+
 # 明确到连接器域的关键词。顺序无关，命中多个就都保留。
 _RULES: dict[str, re.Pattern[str]] = {
     "scfy": re.compile(r"非遗|scfy|文化遗产|四川省非遗", re.IGNORECASE),
@@ -46,6 +51,11 @@ _SCFY_FAMILIES: dict[str, re.Pattern[str]] = {
 def _scfy_tool_families(text: str | None) -> set[str]:
     s = str(text or "")
     return {family for family, pattern in _SCFY_FAMILIES.items() if pattern.search(s)}
+
+
+def _tool_name(tool: dict[str, Any] | None) -> str:
+    fn = tool.get("function") if isinstance(tool, dict) else None
+    return str(fn.get("name") or "") if isinstance(fn, dict) else ""
 
 
 def mcp_connector_code(tool: dict[str, Any] | None) -> str | None:
@@ -78,8 +88,16 @@ def detect_mcp_intent(text: str | None) -> set[str]:
 
 
 def filter_mcp_tools_by_intent(tools: list[dict[str, Any]] | None,
-                               text: str | None) -> tuple[list[dict[str, Any]], str]:
-    """返回 (过滤后的工具, 口径标记)。口径标记用于运行日志与 effective_params。"""
+                               text: str | None,
+                               *,
+                               scfy_available: bool | None = None,
+                               ) -> tuple[list[dict[str, Any]], str]:
+    """返回 (过滤后的工具, 口径标记)。口径标记用于运行日志与 effective_params。
+
+    ``scfy_available=False`` 表示本轮工具表里没有 scfy MCP 工具（未授权 / 未启用 /
+    本次对话已关闭）。此时非遗问句同时撤掉联网三工具，杜绝「非遗库查不到就上网编」。
+    ``None``（默认）保持旧行为，兼容所有未传该参数的调用点。
+    """
     items = list(tools or [])
     wanted = detect_mcp_intent(text)
     if not wanted:
@@ -98,7 +116,11 @@ def filter_mcp_tools_by_intent(tools: list[dict[str, Any]] | None,
             if not any(short == f or short.startswith(f + "_") for f in families):
                 continue
         kept.append(tool)
+    if "scfy" in wanted and scfy_available is False:
+        kept = [t for t in kept if _tool_name(t) not in _WEB_TOOL_NAMES]
     hint = ",".join(sorted(wanted))
     if families:
         hint += "/scfy:" + "+".join(sorted(families))
+    if "scfy" in wanted and scfy_available is False:
+        hint += "/no-web"
     return kept, hint

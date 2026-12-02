@@ -2345,3 +2345,13 @@ Playwright 点它会 `element is not visible` 超时 30s。做 H5 自动化要�
 会命中 `OA_PROJECT 项目助手数字人`（score=11），前端自动切过去后该员工拒绝非遗查询，
 表象是「连接器查不到数据」。修正：`WorkerIntakeService.matchWorkers` 对
 `非遗|代表性传承人|scfy` 问句跳过所有 `OA_*` 模糊命中（显式 100 分类型码仍尊重）。
+
+## 131. RESTRICTED 连接器未注入 ≠ 安全：模型会改用 web_search 绕过
+
+2026-12-02 跨租户测试：tenant 2/57/58 未授权 scfy，manifest 里没有 scfy 工具，
+但 `web_search` 仍在工具表且提示词只禁 `mode=denied` 的联网兜底 —— 模型直接联网作答，
+给出与真实非遗库不一致的 5 项（真实 6 项）、外部 URL 和「查看原始数据」链接。
+根因是「没工具」被当成「工具失败」，提示词的 denied 规则没触发。
+修正：`intent_filter.filter_mcp_tools_by_intent(..., scfy_available=False)` 对非遗问句
+同时撤掉 web_search/web_fetch/web_image_search，`nodes.py` 再注入「数据源未开通，
+不得用联网/记忆补答」的系统提示。判据：未授权租户只能回答「非遗数据源未开通。」。

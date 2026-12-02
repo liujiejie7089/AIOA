@@ -1,0 +1,30 @@
+{
+  "scenario": "其他租户非遗查询对照测试（2026-12-02）",
+  "before": {
+    "user": "dsj_admin",
+    "tenantId": 2,
+    "platformAllowed": false,
+    "question": "泸州的国家级非遗项目有哪些",
+    "answerFile": "dsj-unauthorized-answer.txt",
+    "screenshot": "dsj-unauthorized-heritage.png",
+    "problem": "非遗工具未注入后，模型直接调用 web_search 作答：给出与真实非遗库不一致的 5 项、外部 URL 和「查看原始数据」链接，绕过 RESTRICTED 连接器闸门"
+  },
+  "after": {
+    "unauthorized": {
+      "user": "fagai_admin",
+      "tenantId": 2,
+      "answer": "非遗数据源未开通。",
+      "answerFile": "unauthorized-after-fix.txt",
+      "screenshot": "unauthorized-after-fix.png",
+      "verdict": "PASS"
+    },
+    "authorized": {
+      "user": "zhangdd",
+      "tenantId": 56,
+      "answerFile": "authorized-member-after-fix.txt",
+      "screenshot": "authorized-member-after-fix.png",
+      "checks": ["6 条泸州真实项目", "无接口地址/工具名/原始响应", "无联网补答"]
+    }
+  },
+  "verdict": "PASS"
+}
