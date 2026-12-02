@@ -2330,3 +2330,18 @@ Playwright 点它会 `element is not visible` 超时 30s。做 H5 自动化要�
 反过来，某些页面把 403 用 `catch` 静默吞掉，console 也只有一条 `Failed to load resource`。
 两条判据都要采：落地 URL ≠ 目标 path（排除 `/login` 回 `/home`）+ response 状态码 ≥400。
 只数 console 会把「静默 403 + 页面显示 0」这类假数据漏掉（本轮 D2/D3/D4 就是这么发现的）。
+
+## 129. scfy 地区参数只认正式名，简称静默返回 0
+
+2026-12-02 真机：`project_list_by_area(area="泸州")` → 0 条，`area="泸州市"` → 84 条；
+成都/成都市=0/146，甘孜/甘孜州=0/179，四川/四川省=0/1411。**不报错、只给空集**。
+`heritage_query._AREA_ALIASES` 必须把 21 个市州简称映射到正式名；旧注释「上游只认简称」
+写反了。另 `project_count_by_area` 的 `area` 是必填，传 `{}` 会 pydantic 校验失败，
+再叠加「有 upstream_error 且无 results ⇒ mode=error」，整轮被误判成接口故障。
+
+## 130. 非遗问句别被 OA「项目」二字截走
+
+`/api/v1/workers/intent` 只做名称关键词匹配时，「泸州的国家级非遗项目有哪些」
+会命中 `OA_PROJECT 项目助手数字人`（score=11），前端自动切过去后该员工拒绝非遗查询，
+表象是「连接器查不到数据」。修正：`WorkerIntakeService.matchWorkers` 对
+`非遗|代表性传承人|scfy` 问句跳过所有 `OA_*` 模糊命中（显式 100 分类型码仍尊重）。

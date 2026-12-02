@@ -40,6 +40,7 @@
 | **回答富文本（图片/图表/思考）** | `docs/103` · `ansInline` 图片语法 · `pickThinkModelRef` 假 key · H5 打进 server 镜像须 `--build` · `_check_answer_rich_render(17)` · `2026-11-29` |
 | **门控/菜单/思考三问题/正文 DSML** | `docs/96`–`100` · V119 RESTRICTED · 菜单 60/60 · `_verify_think_scroll_and_clar.py`(11) · `dsml_sieve.py` 函数式判据 · `_drop_dsml_blocks` · `_verify_dsml_body_clean.py`(9) · `_verify_dsml_body_screenshot.py`(5) · pytest 443 · `2026-11-28` |
 | **全项目功能清单/逐页截图（256 张）** | `docs/107` · `_shot_full_feature_audit.py`(42×3 身份) · `_shot_tab_audit.py`(35) · `_shot_h5_feature_audit.py`(32×2) · `_extract_page_outline.py` · 三角色 0 报错 · `2026-11-30` |
+| **test 租户非遗查询修复** | `heritage_query.py` 市州正式名+计数必填 area · `WorkerIntakeService` 非遗不派 OA_PROJECT · `user-client/index.html` 来源组件收口 · `_verify_scfy_test_tenant_ui.py` · pitfalls 129/130 · `2026-12-02` |
 
 ## 最常踩（全文见 iron-rules）
 
