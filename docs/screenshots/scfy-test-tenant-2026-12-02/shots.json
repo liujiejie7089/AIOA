@@ -1,0 +1,20 @@
+[
+  {
+    "no": "01",
+    "name": "session-ready",
+    "note": "test 用户 / 租户 56 会话已建立",
+    "shot": "docs/screenshots/scfy-test-tenant-2026-12-02/01-session-ready.png"
+  },
+  {
+    "no": "02",
+    "name": "heritage-answer",
+    "note": "泸州国家级非遗项目（真实 scfy 数据）",
+    "shot": "docs/screenshots/scfy-test-tenant-2026-12-02/02-heritage-answer.png"
+  },
+  {
+    "no": "03",
+    "name": "think-mode-no-cite",
+    "note": "深度思考开启：数据来源组件不展示",
+    "shot": "docs/screenshots/scfy-test-tenant-2026-12-02/03-think-mode-no-cite.png"
+  }
+]

@@ -82,11 +82,20 @@ def test_plan_is_deterministic_and_bounded():
     ]
     assert len(plan) <= 4
     assert plan[0]["args"]["area"] == "成都市"
+    # 计数接口 area 必填，旧实现传 {} 会让整轮被误判成「接口失败」
+    assert plan[2]["args"]["area"] == "成都市"
 
 
-def test_area_full_name_normalized_to_short_name():
+def test_area_full_name_normalized_to_upstream_official_name():
     plan = hq.build_plan({"area": "甘孜藏族自治州"})
     assert plan[0]["args"]["area"] == "甘孜州"
+
+
+def test_city_short_name_normalized_to_upstream_official_name():
+    """2026-12-02：泸州=0 条、泸州市=84 条，简称静默空集是多用户查不到数据的主因。"""
+    plan = hq.build_plan({"area": "泸州"})
+    assert plan[0]["args"]["area"] == "泸州市"
+    assert hq.build_plan({"area": "四川"})[0]["args"]["area"] == "四川省"
 
 
 def test_empty_filters_still_yield_one_list_call():
@@ -101,7 +110,10 @@ def test_project_name_filter_removes_non_matching_rows():
     row = out["results"][0]
     assert row["fields"]["project_name"] == "蜀绣"
     assert row["source"]["kind"] == "scfy"
-    assert row["source"]["endpoint"] == "/show/project/getProjectListByArea"
+    # 用户可见来源不得带后端接口地址 / 内部工具名（2026-12-02）
+    assert "endpoint" not in row["source"]
+    assert "tool" not in row["source"]
+    assert "/show/" not in str(out)
 
 
 def test_inheritor_filter_keeps_only_named_person():
@@ -194,7 +206,10 @@ def test_upstream_failure_is_not_reported_as_no_data():
         "mcp__scfy__project_list_by_area": Outcome(False, None, "非遗服务返回 HTTP 500")
     }, search_fn=search)
     assert not out["ok"] and out["mode"] == "error"
-    assert "HTTP 500" in out["error"]
+    # 原始错误只进日志，用户可见文案不含状态码 / 工具名 / 调试信息
+    assert "HTTP 500" not in str(out)
+    assert "mcp__scfy__" not in str(out)
+    assert "请稍后重试" in out["error"]
 
 
 def test_web_failure_returns_error_not_empty_success():

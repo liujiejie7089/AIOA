@@ -127,6 +127,23 @@ class WorkerIntakeWorkerMatchTest {
     }
 
     @Test
+    @DisplayName("非遗问句不得被「项目」二字误派给 OA_PROJECT 项目助手")
+    void heritageQuestionDoesNotRouteToOaProject() {
+        List<AgentWorker> roster = List.of(
+                worker(6L, "项目助手数字人", "OA_PROJECT"),
+                worker(2L, "考勤管理数字人", "OA_ATTENDANCE"));
+        assertTrue(match(serviceWith(roster), "泸州的国家级非遗项目有哪些", "GENERAL").isEmpty(),
+                "非遗问句应留在通用问答走 heritage_query，不能被 OA 模块截走");
+        assertTrue(match(serviceWith(roster), "四川非遗代表性传承人", "GENERAL").isEmpty());
+        // 非非遗问句仍按原规则命中，避免闸门误伤
+        assertEquals("项目助手数字人",
+                match(serviceWith(roster), "帮我新建一个项目", "GENERAL").get(0).get("name"));
+        // 显式类型码（用户已选定 OA 模块）仍然优先
+        assertEquals("项目助手数字人",
+                match(serviceWith(roster), "非遗项目立项", "PROJECT").get(0).get("name"));
+    }
+
+    @Test
     @DisplayName("user / text 为空或 mapper 缺失时不抛（意图接口不能因为候选而整体失败）")
     void degradesQuietly() {
         WorkerIntakeService svc = new WorkerIntakeService(new ObjectMapper(), null, null, null, null,

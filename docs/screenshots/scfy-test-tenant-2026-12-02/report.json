@@ -1,0 +1,10 @@
+{
+  "user": "test",
+  "tenantId": 56,
+  "answerLen": 245,
+  "hasRealHeritageData": true,
+  "debugLeaks": [],
+  "citeWrapCountNormal": 0,
+  "citeHiddenInThinkMode": true,
+  "verdict": "PASS"
+}

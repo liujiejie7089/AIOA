@@ -62,10 +62,27 @@ def is_heritage_tool(name: str) -> bool:
     return str(name or "").strip() == TOOL_NAME
 
 
-# 上游只认市州简称；全称会静默返回 0 条（docs/89 §7 实测）
+# 上游只认市州**正式名**（成都市 / 泸州市 / 甘孜州 …）；口语简称会静默返回 0 条。
+# 2026-12-02 真机实测：泸州=0、泸州市=84；成都=0、成都市=146；甘孜=0、甘孜州=179。
+# 旧注释写反了（说「只认简称」），旧表也只处理了三个自治州全称，导致用户说「泸州」
+# 时静默空集，随后被误判成「接口失败」。这里按四川 21 个市州一次性收口。
 _AREA_ALIASES = {
+    # 口语简称 → 上游正式名
+    "成都": "成都市", "自贡": "自贡市", "攀枝花": "攀枝花市", "泸州": "泸州市",
+    "德阳": "德阳市", "绵阳": "绵阳市", "广元": "广元市", "遂宁": "遂宁市",
+    "内江": "内江市", "乐山": "乐山市", "南充": "南充市", "眉山": "眉山市",
+    "宜宾": "宜宾市", "广安": "广安市", "达州": "达州市", "雅安": "雅安市",
+    "巴中": "巴中市", "资阳": "资阳市",
+    "甘孜": "甘孜州", "阿坝": "阿坝州", "凉山": "凉山州",
+    "四川": "四川省",
+    # 自治州全称 → 上游正式名（沿用旧表口径）
     "甘孜藏族自治州": "甘孜州", "阿坝藏族羌族自治州": "阿坝州",
     "凉山彝族自治州": "凉山州",
+}
+# 用户可见文案：不出现工具名、接口路径、原始错误文本
+_PURPOSE_LABELS = {
+    "project": "项目清单", "inheritor": "传承人清单", "levelCount": "级别统计",
+    "categoryCount": "门类统计", "year": "年度活动", "batch": "批次统计",
 }
 _LEVEL_LABELS = {
     "un": ("联合国", "教科文"), "country": ("国家级", "国家"),
@@ -109,12 +126,14 @@ def _upstream_list(payload: dict) -> list:
 
 
 def _source(payload: dict, tool: str, *, url: str = "") -> dict:
-    out = {
-        "kind": "scfy",
-        "label": SOURCE_LABEL,
-        "tool": tool,
-        "endpoint": str(payload.get("endpoint") or ""),
-    }
+    """用户可见的来源标识。
+
+    2026-12-02 收口：旧实现把上游 ``endpoint``（如
+    ``/show/project/getProjectListByArea``）和内部 ``mcp__scfy__*`` 工具名直接塞进
+    结果。这些字段会通过工具结果回注模型，模型再写进回答 —— 用户看到后端接口地址
+    和调试信息。来源只需要「数据源名称」，调用细节留在服务端日志里。
+    """
+    out = {"kind": "scfy", "label": SOURCE_LABEL}
     if url:
         out["url"] = url
     return out
@@ -147,8 +166,11 @@ def build_plan(filters: dict) -> list[dict]:
                      "args": {"area": area, "pageNum": 1, "pageSize": 100},
                      "purpose": "project"})
     if filters.get("level"):
+        # 真机实测：project_count_by_area 的 area 是**必填**，旧实现传 {} ⇒
+        # pydantic 校验失败 ⇒ upstream_error 非空 ⇒ 有项目数据时只留 warning，
+        # 没项目数据时整轮被判成「接口失败」。空串代表全省（实测 total=1411）。
         plan.append({"tool": "mcp__scfy__project_count_by_area",
-                     "args": {}, "purpose": "levelCount"})
+                     "args": {"area": area}, "purpose": "levelCount"})
     if filters.get("category") and not filters.get("timeRange"):
         plan.append({"tool": "mcp__scfy__project_type_data",
                      "args": {"level": filters.get("level") or "country"},
@@ -160,7 +182,7 @@ def build_plan(filters: dict) -> list[dict]:
                          "args": {"year": t}, "purpose": "year"})
         else:
             plan.append({"tool": "mcp__scfy__project_batch_data",
-                         "args": {}, "purpose": "batch"})
+                         "args": {"area": area}, "purpose": "batch"})
     if not plan:
         # 没有任何过滤条件：给一个全省项目清单，避免空工具调用
         plan.append({"tool": "mcp__scfy__project_list_by_area",
@@ -227,7 +249,11 @@ async def invoke(
         if not getattr(outcome, "ok", False):
             err = str(getattr(outcome, "error", "") or "")
             upstream_error = upstream_error or err
-            warnings.append(f"{step['tool']} 调用失败：{err[:120] or '未知原因'}")
+            # 原始错误（含工具名 / pydantic 校验详情 / 上游 URL）只进服务端日志；
+            # 用户可见的 warning 只说哪一「类」数据没取到，不暴露调试信息。
+            logger.warning("heritage step failed: tool=%s err=%s", step["tool"], err[:500])
+            warnings.append(f"{_PURPOSE_LABELS.get(step['purpose'], '数据')}调用失败，"
+                            "本次结果可能不完整")
             continue
         payload, payload_denied = _payload_failed(getattr(outcome, "data", None), warnings,
                                                   step["tool"])
@@ -311,9 +337,10 @@ async def invoke(
                 "error": "非遗连接器接入受控，未执行查询；这类失败不能用联网结果替代"}
     if not results:
         if upstream_error and all("调用失败" in w for w in warnings):
+            logger.warning("heritage all steps failed: %s", upstream_error[:500])
             return {"ok": False, "tool": TOOL_NAME, "mode": "error", "query": filters,
                     "results": [], "sources": sources, "warnings": warnings,
-                    "error": "非遗接口调用失败：" + upstream_error[:200]}
+                    "error": "非遗数据源暂时不可用，请稍后重试"}
         fallback = await _web_fallback(filters, limit, search_fn, warnings)
         fallback["sources"] = sources + fallback["sources"]
         return fallback
@@ -328,7 +355,10 @@ def _payload_failed(data: Any, warnings: list[str], tool: str) -> tuple[dict | N
     payload = _parse_payload(data)
     denied = payload.get("accessDenied") is True
     if payload.get("ok") is False or denied:
-        warnings.append(f"{tool} 返回业务失败：{str(payload.get('errors') or '')[:120]}")
+        # 业务失败细节（errors 里可能带接口地址、鉴权原因）只留日志。
+        logger.warning("heritage payload failed: tool=%s errors=%s", tool,
+                       str(payload.get("errors") or "")[:500])
+        warnings.append("非遗数据源本次未返回该类数据，已跳过")
         return None, denied
     return payload, False
 
@@ -346,9 +376,11 @@ async def _web_fallback(filters: dict, limit: int, search_fn: Callable | None,
     else:
         ok, data, error = await search_fn({"query": query, "count": min(6, limit)})
     if not ok:
+        logger.warning("heritage web fallback failed: %s", str(error or "")[:500])
         return {"ok": False, "tool": TOOL_NAME, "mode": "web_failed", "query": filters,
-                "results": [], "sources": [], "warnings": warnings + [str(error or "联网检索失败")],
-                "error": "非遗接口未命中，联网兜底也失败：" + str(error or "未知原因")[:200]}
+                "results": [], "sources": [],
+                "warnings": warnings + ["联网检索暂不可用"],
+                "error": "非遗数据源未命中，联网检索也暂不可用，请稍后重试"}
     rows = (data or {}).get("results") or []
     results: list[dict] = []
     sources: list[dict] = []
@@ -359,7 +391,7 @@ async def _web_fallback(filters: dict, limit: int, search_fn: Callable | None,
             sources.append(src)
         results.append(_item("web", {"title": row.get("title") or "",
                                      "摘要": row.get("snippet") or ""}, src))
-    warnings.append("非遗接口未命中；以下为联网公开资料，未经四川非遗数据库核验，请以官方数据为准")
+    warnings.append("非遗数据源本次未命中；以下为联网公开资料，未经四川非遗数据库核验，请以官方数据为准")
+    logger.info("heritage web fallback query=%s hits=%s", query, len(results))
     return {"ok": True, "tool": TOOL_NAME, "mode": "web_fallback", "query": filters,
-            "results": results, "sources": sources, "warnings": warnings,
-            "searchQuery": query}
+            "results": results, "sources": sources, "warnings": warnings}

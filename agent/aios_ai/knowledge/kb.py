@@ -39,7 +39,9 @@ def _citations_from_tool(name: str, outcome) -> list[dict]:
             url = (item or {}).get("url")
             if url and url not in seen:
                 seen.add(url)
-                out.append({"docId": url, "title": str(item.get("title") or url),
+                # 标题缺失时不要回退成 URL：来源区会把 title 直接展示给用户，
+                # 回退 URL 等于把外部地址和检索细节暴露出来（2026-12-02 用户反馈）。
+                out.append({"docId": url, "title": str(item.get("title") or "联网资料"),
                             "source": "web", "label": sources.source_label("web"),
                             "action": "联网检索"})
         return out

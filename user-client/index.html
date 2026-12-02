@@ -4386,6 +4386,11 @@ const emptyBox = t => '<div class="empty">'+icon('inbox')+'<div>'+esc(t)+'</div>
    · 同一 (来源,标题) 去重：多个工具命中同一份文档时不该重复计数。
    · 传空数组返回空串，调用方据此决定是否插入节点（形状与改造前一致）。 */
 function citeHtml(cites){
+  /* 2026-12-02：深度思考模式下不展示「数据来源」组件（用户要求）；
+     同时任何模式下都不把 URL 当标题展示 —— 后端接口地址 / 外部链接 /
+     原始响应属于调试信息，不该出现在回答区。服务端已不再下发这些字段，这里
+     是前端兜底，避免历史记录里旧数据仍然漏出来。 */
+  if(typeof thinkEnabled === 'function' && thinkEnabled()) return '';
   const list = asArray(cites);
   if(!list.length) return '';
   const groups = new Map();
@@ -4393,6 +4398,9 @@ function citeHtml(cites){
     if(!c) continue;
     const label = String(c.label || c.source || '来源');
     let title = String(c.title || c.doc || c.docId || '');
+    if(/^https?:\/\//i.test(title)) continue;
+    /* 知识库里自动生成的 score_*.pdf 这类内部文件名不是可展示标题。 */
+    if(/^score_[0-9_]+\.[a-z0-9]+$/i.test(title)) continue;
     /* 调用级引用的标题是「来源 · 动作」（如「企业微信 · 会话消息」），
        分组标题已经写了来源，这里剥掉前缀只留动作，避免一行里出现两遍。 */
     const prefix = label + ' · ';
@@ -8410,6 +8418,12 @@ function toggleThinkMode(){
   var on = !thinkEnabled();
   try{ localStorage.setItem(THINK_KEY, on ? '1' : '0'); }catch(e){}
   thinkSyncChips();
+  /* 打开深度思考时，已渲染的历史「数据来源」组件也要立即收起（不回退历史消息本身）。 */
+  if(on){
+    try{
+      document.querySelectorAll('.cite-wrap').forEach(function(el){ el.remove(); });
+    }catch(e){}
+  }
   toast(on ? '思考模式已打开：本轮自动使用已校验的推理模型，思考过程会逐字实时展示'
            : '思考模式已关闭');
 }

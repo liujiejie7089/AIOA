@@ -38,6 +38,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -72,6 +73,14 @@ public class WorkerIntakeService {
 
     /** 权限申请的审批流业务类型（V37 已种租户默认流）。 */
     private static final String BIZ_PERMISSION_GRANT = "PERMISSION_GRANT";
+
+    /**
+     * 非遗问句标识（2026-12-02）：「泸州的国家级非遗项目有哪些」曾被名称关键词
+     * 「项目」误匹配到 OA_PROJECT「项目助手数字人」，前端自动切过去后该员工拒绝回答，
+     * 用户看到的就是「非遗连接器查不到数据」。这类问题应留在通用问答走 heritage_query。
+     */
+    private static final Pattern HERITAGE_QUESTION = Pattern.compile(
+            "非遗|非物质文化遗产|代表性传承人|四川非遗|scfy", Pattern.CASE_INSENSITIVE);
 
     /**
      * 类型 → 表单码 的唯一镜像（docs/52 P3）。
@@ -253,12 +262,19 @@ public class WorkerIntakeService {
         }
         String role = roleCode == null ? "" : roleCode.toUpperCase();
         Set<String> typeCodes = roleTypeCodes(role);
+        boolean heritageQuestion = HERITAGE_QUESTION.matcher(text).find();
         List<Map<String, Object>> scored = new ArrayList<>();
         for (AgentWorker w : rows) {
             int score = 0;
             String type = w.getWorkerType() == null ? "" : w.getWorkerType().toUpperCase();
             if (!typeCodes.isEmpty() && typeCodes.contains(type)) {
                 score += 100;
+            }
+            // 非遗是平台连接器能力，不是 OA 模块业务。仅靠名字里的「项目」二字
+            // 把问句派给 OA_PROJECT 会让前端自动切到项目助手，非遗查询就此断链。
+            // 显式指定 OA 类型码（100 分）时仍尊重用户选择，只挡模糊关键词命中。
+            if (heritageQuestion && score < 100 && type.startsWith("OA_")) {
+                continue;
             }
             for (String key : nameKeys(w.getName())) {
                 if (text.contains(key)) {
