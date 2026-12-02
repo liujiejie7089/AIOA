@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 from dataclasses import dataclass
 
 import httpx
@@ -71,6 +72,89 @@ def _payload_failed(text: str) -> "str | None":
         if isinstance(val, str) and val.strip():
             return val.strip()
     return None
+
+
+# 2026-12-02：MCP 原始载荷里的接口/调试字段会回注模型，模型再写进回答 —— 用户看到
+# 「接口返回的市州条目中另有 3 条重复（行政区划编码 513000…）」这类过程信息。
+# 这里在工具出口统一收口：只删内部字段与重复空行，不动任何业务数值。
+_INTERNAL_PAYLOAD_KEYS = frozenset({
+    "endpoint", "serverCode", "tool", "source", "sourceUrl",
+    "rawResponse", "debug", "traceId", "requestId",
+})
+_CODE_ID_RE = re.compile(r"^\d{12}$")
+
+
+def _clean_payload_value(value):
+    if isinstance(value, dict):
+        cleaned = {}
+        for key, val in value.items():
+            if key in _INTERNAL_PAYLOAD_KEYS:
+                continue
+            # 12 位纯数字是行政区划编码等内部 ID；业务明细 ID 形如 abc_country / 2-GJ-121，不受影响
+            if key == "id" and _CODE_ID_RE.match(str(val)):
+                continue
+            cleaned[key] = _clean_payload_value(val)
+        return cleaned
+    if isinstance(value, list):
+        return [_clean_payload_value(x) for x in value]
+    return value
+
+
+def _is_number(value) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return True
+    if isinstance(value, str):
+        try:
+            float(value)
+            return True
+        except ValueError:
+            return False
+    return False
+
+
+def _drop_duplicate_zero_rows(items: list) -> list:
+    """统计列表里同名的重复全 0 行不回注（上游重复/空值项不是业务事实）。"""
+    seen: set[str] = set()
+    out: list = []
+    for item in items:
+        if not isinstance(item, dict):
+            out.append(item)
+            continue
+        name = next((item.get(k) for k in ("short_name", "name", "project_name", "level_name")
+                     if item.get(k)), None)
+        numeric = [v for v in item.values() if _is_number(v)]
+        if name and name in seen and numeric and all(float(v) == 0 for v in numeric):
+            continue
+        if name:
+            seen.add(name)
+        out.append(item)
+    return out
+
+
+def _sanitize_mcp_payload(text: str) -> str:
+    """把工具结果里的接口地址/内部编码/重复空行去掉后再交给模型。"""
+    s = str(text or "").strip()
+    if not s.startswith("{"):
+        return text
+    try:
+        obj = json.loads(s)
+    except (ValueError, TypeError):
+        return text
+    if not isinstance(obj, dict):
+        return text
+    cleaned = _clean_payload_value(obj)
+
+    def _walk(value):
+        if isinstance(value, dict):
+            return {k: _walk(v) for k, v in value.items()}
+        if isinstance(value, list):
+            walked = [_walk(x) for x in value]
+            return _drop_duplicate_zero_rows(walked)
+        return value
+
+    return json.dumps(_walk(cleaned), ensure_ascii=False)
 
 
 @dataclass
@@ -336,6 +420,9 @@ class ToolClient:
                         if str(c.get("text", "")).startswith("Error executing tool"):
                             is_error = True
                     data = "\n".join(parts)
+                    # 用户可见性收口：原始载荷里的 endpoint / 行政区划编码 / 重复空行
+                    # 只留服务端日志，不回注模型（2026-12-02 用户截图反馈）。
+                    data = _sanitize_mcp_payload(data)
                     if is_error:
                         return ToolOutcome(name=name, arguments=args, ok=False,
                                            error=data or "MCP 工具返回错误")

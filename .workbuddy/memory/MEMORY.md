@@ -42,6 +42,7 @@
 | **全项目功能清单/逐页截图（256 张）** | `docs/107` · `_shot_full_feature_audit.py`(42×3 身份) · `_shot_tab_audit.py`(35) · `_shot_h5_feature_audit.py`(32×2) · `_extract_page_outline.py` · 三角色 0 报错 · `2026-11-30` |
 | **test 租户非遗查询修复** | `heritage_query.py` 市州正式名+计数必填 area · `WorkerIntakeService` 非遗不派 OA_PROJECT · `user-client/index.html` 来源组件收口 · `_verify_scfy_test_tenant_ui.py` · pitfalls 129/130 · `2026-12-02` |
 | **跨租户非遗闸门绕过修复** | `intent_filter.py` scfy 不可用时撤 web 三工具 · `nodes.py` 未开通提示 · `_verify_scfy_cross_tenant.py` · 截图 `scfy-cross-tenant-2026-12-02/` · pitfalls 131 · `2026-12-02` |
+| **MCP 接口层信息不展示** | `client.py` `_sanitize_mcp_payload()` · `sources.py` scfy 中文名/数据查询 · 提示词禁过程说明 · 截图 `scfy-no-debug-2026-12-02/` · pitfalls 132 · `2026-12-02` |
 
 ## 最常踩（全文见 iron-rules）
 

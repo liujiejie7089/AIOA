@@ -38,6 +38,7 @@ SOURCE_LABELS: dict[str, str] = {
     "todo": "待办",
     "biz_data": "业务数据库",
     "quota": "额度",
+    "scfy": "四川非遗数据库",
     # ---- 外部 ----
     "web": "网络",
 }
@@ -58,6 +59,7 @@ SOURCE_KINDS: dict[str, str] = {
     "todo": "oa",
     "biz_data": "data",
     "quota": "meta",
+    "scfy": "data",
 }
 
 
@@ -157,8 +159,10 @@ def tool_action_label(name: str) -> str:
         src = tool_source(name)
         parts = name.split("__", 2)
         tool = parts[2] if len(parts) >= 3 else name
-        return MCP_TOOL_LABELS.get((src, tool), tool)
-    return GATEWAY_TOOL_LABELS.get(name, name)
+        # 未登记的 69 个 scfy 工具（inheritor_count_by_area 等）不把内部工具名
+        # 直接写进引用区，统一显示为中文动作名（2026-12-02 用户反馈）。
+        return MCP_TOOL_LABELS.get((src, tool), "数据查询")
+    return GATEWAY_TOOL_LABELS.get(name, "数据查询")
 
 
 # ---------------------------------------------------------------------------
@@ -248,13 +252,14 @@ def item_citations(name: str, data) -> list[dict]:
 def call_citation(name: str, count: int | None = None) -> dict:
     """调用级引用：一个工具调用算一条来源（条目挖不出标题时的兜底）。
 
-    ``docId`` 用 ``<source>:<tool>``：同一次 run 里重复调用同一工具只算一条，
-    与 ``nodes.py`` 里按 docId 去重的口径一致。
+    ``docId`` 用 ``<source>:call``：同一次 run 里同源调用只算一条。
+    不再把完整工具名写进 docId —— 该字段会随 citations 落库，历史上曾被前端
+    在无 title 时回退展示（2026-12-02）。
     """
     src = tool_source(name)
     action = tool_action_label(name)
     title = f"{source_label(src)} · {action}"
     if count:
         title += f"（{count} 条）"
-    return {"docId": f"{src}:{name}", "title": title, "source": src,
+    return {"docId": f"{src}:call", "title": title, "source": src,
             "label": source_label(src), "action": action}

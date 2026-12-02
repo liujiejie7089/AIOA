@@ -54,6 +54,7 @@ def test_gateway_tool_source():
 def test_label_fallback():
     assert sources.source_label("wecom_cli") == "企业微信"
     assert sources.source_label("qq_mail") == "QQ邮箱"
+    assert sources.source_label("scfy") == "四川非遗数据库"
     # S7：未登记不空
     assert sources.source_label("feishu") == "feishu"
     assert sources.source_label(None) == ""
@@ -114,6 +115,15 @@ def test_dict_payload_gets_call_citation():
     out = _citations_from_tool("mcp__wecom_cli__whoami", _Outcome(data={"name": "张三"}))
     assert len(out) == 1
     assert out[0]["action"] == "当前身份"
+
+
+def test_unregistered_tool_name_never_leaks_to_citation():
+    """69 个 scfy 工具没逐个登记别名，也不能把内部工具名写进用户可见来源。"""
+    out = _citations_from_tool("mcp__scfy__inheritor_count_by_area",
+                               _Outcome(data=[{"short_name": "成都市", "all": 142}]))
+    assert out[0]["label"] == "四川非遗数据库"
+    assert out[0]["action"] == "数据查询"
+    assert "inheritor_count_by_area" not in str(out)
 
 
 # ---------------------------------------------------------------- S5 空结果

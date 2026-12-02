@@ -2355,3 +2355,14 @@ Playwright 点它会 `element is not visible` 超时 30s。做 H5 自动化要�
 修正：`intent_filter.filter_mcp_tools_by_intent(..., scfy_available=False)` 对非遗问句
 同时撤掉 web_search/web_fetch/web_image_search，`nodes.py` 再注入「数据源未开通，
 不得用联网/记忆补答」的系统提示。判据：未授权租户只能回答「非遗数据源未开通。」。
+
+## 132. 原始 MCP 载荷会回注模型，别指望提示词拦住接口细节
+
+2026-12-02 用户截图：回答里出现「接口返回的市州条目中另有 3 条名称重复为达州市、
+计数全为 0（行政区划编码 513000…）」「缺失项：该查询接口本轮未执行，非数据源故障，
+下一轮可再查」。根因是模型直接调原始 scfy 工具，`ToolClient.invoke` 把带 `endpoint`、
+`serverCode`、12 位行政区划编码、重复全 0 行的 JSON 原文回注模型 —— 提示词禁不住
+模型复述看到的字段。修正：在工具出口加 `_sanitize_mcp_payload()`，删内部字段、
+删 12 位纯数字 id、丢同名重复全 0 统计行；`sources.call_citation` 不再把完整工具名
+写进 docId/action，未登记工具统一显示「数据查询」；提示词同时禁「缺失项/本轮未执行/
+数据源未返回」等过程说明。判据：回答只剩业务数据，来源显示「四川非遗数据库 · 数据查询」。

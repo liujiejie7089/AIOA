@@ -4401,6 +4401,8 @@ function citeHtml(cites){
     if(/^https?:\/\//i.test(title)) continue;
     /* 知识库里自动生成的 score_*.pdf 这类内部文件名不是可展示标题。 */
     if(/^score_[0-9_]+\.[a-z0-9]+$/i.test(title)) continue;
+    /* 历史引用里可能还有 mcp__scfy__xxx / scfy · inheritor_count_by_area 这类内部工具名。 */
+    if(/^[a-z][a-z0-9_]*(\s*·\s*[a-z][a-z0-9_]*)?$/i.test(title)) continue;
     /* 调用级引用的标题是「来源 · 动作」（如「企业微信 · 会话消息」），
        分组标题已经写了来源，这里剥掉前缀只留动作，避免一行里出现两遍。 */
     const prefix = label + ' · ';
