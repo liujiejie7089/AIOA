@@ -1,0 +1,75 @@
+{
+  "base": "http://127.0.0.1:5181",
+  "shots": [
+    {
+      "no": "01",
+      "name": "real-login-home",
+      "note": "真实登录态非遗首页 feiyi=True",
+      "shot": "docs/screenshots/feiyi-local-tenant-2026-12-02/01-real-login-home.png"
+    },
+    {
+      "no": "02",
+      "name": "real-scfy-answer",
+      "note": "真实 scfy 查询 answer_len=352 leaks=[]",
+      "shot": "docs/screenshots/feiyi-local-tenant-2026-12-02/02-real-scfy-answer.png"
+    }
+  ],
+  "checks": [
+    {
+      "name": "真实登录态建立",
+      "pass": true
+    },
+    {
+      "name": "真实 /auth/me 驱动非遗门控",
+      "pass": true
+    },
+    {
+      "name": "用户 tenantId=5",
+      "pass": true
+    },
+    {
+      "name": "标题为非遗小助手",
+      "pass": true
+    },
+    {
+      "name": "熊猫形象显示",
+      "pass": true
+    },
+    {
+      "name": "四卡隐藏",
+      "pass": true
+    },
+    {
+      "name": "场景卡显示",
+      "pass": true
+    },
+    {
+      "name": "scfy 查询有回答",
+      "pass": true
+    },
+    {
+      "name": "无接口/调试信息泄漏",
+      "pass": true
+    },
+    {
+      "name": "无页面JS错误",
+      "pass": true
+    }
+  ],
+  "state": {
+    "auth": true,
+    "feiyi": true,
+    "feiyiAttr": "1",
+    "title": "非遗小助手",
+    "sub": "四川非遗数据一键查 · 项目 / 传承人 / 工坊 / 保护区",
+    "imgSrc": "assets/feiyi-panda.webp",
+    "isPanda": true,
+    "kpiVisible": 0,
+    "sceneVisible": 4,
+    "userTenant": 5
+  },
+  "answerLen": 352,
+  "leaks": [],
+  "hasData": true,
+  "pageErrors": []
+}
