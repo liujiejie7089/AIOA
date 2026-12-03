@@ -7924,11 +7924,15 @@ async function send(){
       if(typeof thinkLiveDone === 'function') thinkLiveDone(bubble);
       /* 服务端已完成帧里的 content 是**真值**：此前只认 delta 累积的 text，
          一旦 delta 因网络/断流没收到，界面就显示「（本次未返回内容）」而库里其实有答案
-         （2026-10-30 用户现场）。这里用完成帧兜底，界面与落库口径对齐。 */
-      if(!text){
-        const c = p && (p.content || (p.data && p.data.content));
-        if(c){ text = c; }
+         （2026-10-30 用户现场）。这里用完成帧兜底，界面与落库口径对齐。
+         2026-12-03：完成帧 content 还是清洗后的版本（agent 出口删内部工具名/参数/
+         「接口直接返回」话术），故有 content 就覆盖 delta 累积值，避免流式已发出的泄漏词留屏。 */
+      const sc = p && (p.content || (p.data && p.data.content));
+      if(sc && sc !== text){
+        text = sc;
+        if(!bubble.classList.contains('ans')) tx.textContent = text;
       }
+      if(!text && sc){ text = sc; }
       const cites = (p && (p.citations || (p.data && p.data.citations))) || [];
       if(cites && cites.length){
         const holder = document.createElement('div');
@@ -14954,11 +14958,13 @@ async function oaSend(){
     },
     onCompleted: function(p){
       if(typeof thinkLiveDone === 'function') thinkLiveDone(bubble);
-      // 与经典形态同口径：delta 没收到但服务端有正文时，以完成帧为准（防「本次未返回内容」）
-      if(!text){
-        var c = p && (p.content || (p.data && p.data.content));
-        if(c){ text = c; }
-      }
+      // 服务端完成帧的 content 是**清洗后**的正文：agent 出口会删内部工具名/参数/
+      // 「接口直接返回」等过程话术（answer_sanitize）。流式 delta 已逐帧发出、无法撤回，
+      // 故这里用完成帧覆盖，确保用户最终看到的是干净版本（2026-12-03 用户截图）。
+      // 仅在服务端确实给了 content 时覆盖；拿不到就保留本地 delta 累积值。
+      var sc = p && (p.content || (p.data && p.data.content));
+      if(sc && sc !== text){ text = sc; if(tx) tx.textContent = sc; }
+      if(!text && sc){ text = sc; }
       var cites = (p && (p.citations || (p.data && p.data.citations))) || [];
       if(cites && cites.length){
         var holder = document.createElement('div');

@@ -2401,3 +2401,15 @@ org_institution / org_department / org_member / org_member_account / tenant_reso
 的 `alive` 是 `VIRTUAL GENERATED`（由 deleted_at 是否为 NULL 生成）。INSERT 带 alive 会报
 `ERROR 3105: The value specified for generated column 'alive' ... is not allowed`。
 重建租户/机构的 seed 脚本只写业务列，别写 alive。
+
+## 137. 模型会主动复述工具名/参数：提示词挡不住，出口要确定性清洗
+
+2026-12-03 用户截图：回答出现 `mcp__scfy__project_type_data`、`level="country"`、
+`kb_table_query`、「所有数值均为接口直接返回」。与坑 132（工具结果载荷回注）不同，
+这次是模型把**工具 schema 里的名字/参数**当叙述写进正文，提示词禁令软约束挡不住。
+修正：`answer_sanitize.strip_internal_jargon()` 在回答出口做词级删除（工具名/参数字面量/
+数据源修饰）+ 过程说明句整句删除，保留业务数字与中文来源名。
+★ 接入位置坑：流式出口 `cleaned = _strip_call_text(cleaned) if calls else cleaned` —— 最终回答轮
+`calls` 为空，若只在 `_strip_call_text` 里清洗会漏（和 DSML 整块删除同一个坑），必须显式
+无条件调用 `strip_internal_jargon`。★ 流式 delta 已发出无法撤回，前端 `onCompleted`
+必须用服务端完成帧 content（清洗后）覆盖 delta 累积文本，否则泄漏词留屏。

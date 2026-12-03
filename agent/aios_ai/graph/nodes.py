@@ -25,6 +25,7 @@ from aios_ai import aggregate as aggregate_tool
 from aios_ai.config import settings
 from aios_ai.contracts import RunRequest
 from aios_ai.graph import delivery
+from aios_ai.graph.answer_sanitize import strip_internal_jargon
 from aios_ai.graph.dsml_sieve import DsmlThinkSieve, strip_dsml
 from aios_ai.guard import WallClock, check_text_len
 from aios_ai.intent import intake as worker_intake
@@ -484,6 +485,9 @@ def _strip_call_text(text: str) -> str:
     out = _drop_dsml_blocks(out)
     # 兜底：孤立的 DSML 标记（块不成对时）也清掉，避免半截标记留在答案里。
     out = strip_dsml(out)
+    # 内部术语清洗（2026-12-03）：模型会主动复述工具名/参数/过程话术
+    # （mcp__scfy__x / level="country" / 「接口直接返回」），提示词挡不住，出口确定性删除。
+    out = strip_internal_jargon(out)
     return out.strip()
 
 
@@ -1029,6 +1033,9 @@ async def agent(state: dict) -> dict:
         cleaned = _drop_dsml_blocks(round_text)
         cleaned = _strip_call_text(cleaned) if calls else cleaned
         cleaned = strip_dsml(cleaned)          # 兜底：孤立/半截标记
+        # 内部术语清洗**无条件执行**：最终回答轮 calls 为空，不能只在 _strip_call_text
+        # 里做——否则用户看到的正是最终回答里的 mcp__ 工具名与「接口直接返回」。
+        cleaned = strip_internal_jargon(cleaned)
         if cleaned != round_text:
             round_text = cleaned
         if len(round_text) > emitted:

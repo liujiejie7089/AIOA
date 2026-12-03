@@ -45,6 +45,7 @@
 | **MCP 接口层信息不展示** | `client.py` `_sanitize_mcp_payload()` · `sources.py` scfy 中文名/数据查询 · 提示词禁过程说明 · 截图 `scfy-no-debug-2026-12-02/` · pitfalls 132 · `2026-12-02` |
 | **四川非遗租户 UI 改版** | `user-client/index.html` 熊猫形象(assets/feiyi-panda.webp 27KB)+CSS 富动效 · 四卡隐藏改连接器场景卡 · `applyTenantTheme._origSrc/_waveTimer` · `_verify_feiyi_ui_revamp.py`(14) · 截图 `feiyi-ui-revamp-2026-12-02/` · pitfalls 133/134 · `2026-12-02` |
 | **本地非遗租户重建+统计口径bug** | `scripts/_seed_feiyi_tenant_local.py` tenant5(主键66)+机构+部门+scfy/000000 · `TenantController.list()` 用 getTenantId 非 id · `_verify_tenant_list_stats.py`(10) · 截图 `feiyi-tenant-rebuild-2026-12-03/` · pitfalls 135/136 · `2026-12-03` |
+| **回答内部术语出口清洗** | `answer_sanitize.py::strip_internal_jargon()` 删工具名/参数/接口话术 · `nodes.py` 流式出口无条件调 · 前端 onCompleted 用完成帧覆盖 · `_verify_no_internal_jargon.py`(4) · 截图 `no-internal-jargon-2026-12-03/` · pitfalls 137 · `2026-12-03` |
 
 ## 最常踩（全文见 iron-rules）
 
