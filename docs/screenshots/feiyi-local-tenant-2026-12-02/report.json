@@ -10,7 +10,7 @@
     {
       "no": "02",
       "name": "real-scfy-answer",
-      "note": "真实 scfy 查询 answer_len=352 leaks=[]",
+      "note": "真实 scfy 查询 answer_len=491 leaks=[]",
       "shot": "docs/screenshots/feiyi-local-tenant-2026-12-02/02-real-scfy-answer.png"
     }
   ],
@@ -68,7 +68,7 @@
     "sceneVisible": 4,
     "userTenant": 5
   },
-  "answerLen": 352,
+  "answerLen": 491,
   "leaks": [],
   "hasData": true,
   "pageErrors": []
