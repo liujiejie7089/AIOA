@@ -11,14 +11,15 @@
     "imgNatural": "596x434",
     "kpiCount": 4,
     "kpiVisible": 0,
-    "sceneCount": 4,
-    "sceneVisible": 4,
-    "sceneLabels": [
-      "锦绣名录",
-      "匠人谱",
-      "手作工坊",
-      "生态保护区"
-    ],
+    "sceneCount": 0,
+    "sceneVisible": 0,
+    "sceneLabels": [],
+    "rippleVisible": true,
+    "rippleAnim": "panda-ripple-idle",
+    "plateVisible": true,
+    "plateText": "四川非遗 数字推广大使",
+    "chipCount": 5,
+    "chipVisible": 5,
     "hasWaveTimer": true
   },
   "normal": {
@@ -32,9 +33,15 @@
     "imgNatural": "560x789",
     "kpiCount": 4,
     "kpiVisible": 4,
-    "sceneCount": 4,
+    "sceneCount": 0,
     "sceneVisible": 0,
     "sceneLabels": [],
+    "rippleVisible": false,
+    "rippleAnim": "none",
+    "plateVisible": false,
+    "plateText": "四川非遗数字推广大使",
+    "chipCount": 5,
+    "chipVisible": 0,
     "hasWaveTimer": false
   },
   "checks": [
@@ -59,7 +66,19 @@
       "pass": true
     },
     {
-      "name": "四张场景卡显示",
+      "name": "熊猫四周四卡已移除",
+      "pass": true
+    },
+    {
+      "name": "水面涟漪显示且有呼吸动画",
+      "pass": true
+    },
+    {
+      "name": "熊猫身份题签显示",
+      "pass": true
+    },
+    {
+      "name": "底部快捷问保留可点",
       "pass": true
     },
     {
@@ -71,7 +90,7 @@
       "pass": true
     },
     {
-      "name": "场景卡点击发起对话",
+      "name": "快捷问点击发起对话",
       "pass": true
     },
     {
@@ -110,9 +129,9 @@
     },
     {
       "no": "03",
-      "name": "scene-card-click",
-      "note": "点场景卡：直接发起非遗项目问法对话",
-      "shot": "docs/screenshots/feiyi-ui-revamp-2026-12-02/03-scene-card-click.png"
+      "name": "chip-click",
+      "note": "点底部快捷问：直接发起非遗项目问法对话",
+      "shot": "docs/screenshots/feiyi-ui-revamp-2026-12-02/03-chip-click.png"
     },
     {
       "no": "04",

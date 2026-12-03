@@ -79,6 +79,9 @@ def probe(page) -> dict:
         const img = document.getElementById('oaRobotImg');
         const kpis = Array.from(document.querySelectorAll('#v-home .kpi-float'));
         const scenes = Array.from(document.querySelectorAll('#oaFeiyiScenes .feiyi-scene'));
+        const ripple = document.querySelector('#oaRobot .panda-ripple');
+        const plate = document.querySelector('#v-home .panda-nameplate');
+        const chips = Array.from(document.querySelectorAll('#oaFeiyiChips .feiyi-chip'));
         return {
           feiyiBody: document.body.classList.contains('feiyi-tenant'),
           feiyiAttr: document.documentElement.getAttribute('data-feiyi-tenant'),
@@ -93,6 +96,12 @@ def probe(page) -> dict:
           sceneCount: scenes.length,
           sceneVisible: scenes.filter(vis).length,
           sceneLabels: scenes.filter(vis).map(s => s.querySelector('b')?.textContent),
+          rippleVisible: vis(ripple),
+          rippleAnim: ripple ? getComputedStyle(ripple.querySelector('i')).animationName : '',
+          plateVisible: vis(plate),
+          plateText: plate ? plate.innerText.replace(/\s+/g, ' ').trim() : '',
+          chipCount: chips.length,
+          chipVisible: chips.filter(vis).length,
           hasWaveTimer: !!(window.applyTenantTheme && applyTenantTheme._waveTimer),
         };
     }""")
@@ -127,13 +136,13 @@ def main() -> int:
         shot(page, "02", "panda-waving", f"熊猫欢迎动效 animationName={wave}")
         page.evaluate("() => { const r=document.getElementById('oaRobot'); if(r) r.classList.remove('waving'); }")
 
-        page.evaluate("() => { const s=document.querySelector('#oaFeiyiScenes .feiyi-scene'); if(s) s.click(); }")
+        page.evaluate("() => { const s=document.querySelector('#oaFeiyiChips .feiyi-chip'); if(s) s.click(); }")
         page.wait_for_timeout(600)
-        # 点击场景卡会直接 oaSend（输入框随即清空），因此断言看对话坞是否出现该问法
+        # 点击快捷问会直接 oaSend（输入框随即清空），因此断言看对话坞是否出现该问法
         dock = page.evaluate("() => document.getElementById('oaDockList').innerText || ''")
         result["sceneClickFilled"] = ("国家级非遗代表性项目" in dock) or \
                                      ("四川省有哪些国家级非遗" in dock)
-        shot(page, "03", "scene-card-click", "点场景卡：直接发起非遗项目问法对话")
+        shot(page, "03", "chip-click", "点底部快捷问：直接发起非遗项目问法对话")
 
         inject(page, NORMAL_ME)
         n = probe(page)
@@ -151,10 +160,13 @@ def main() -> int:
     checks.append(("提示语非遗口径", "熊猫" in (f["hint"] or "")))
     checks.append(("熊猫形象已加载", f["isPanda"] and "feiyi-panda" in f["imgSrc"] and f["imgNatural"].startswith("596")))
     checks.append(("四个OA指标卡隐藏", f["kpiVisible"] == 0))
-    checks.append(("四张场景卡显示", f["sceneVisible"] == 4 and len(f["sceneLabels"]) == 4))
+    checks.append(("熊猫四周四卡已移除", f["sceneVisible"] == 0))
+    checks.append(("水面涟漪显示且有呼吸动画", f["rippleVisible"] and "ripple" in (f["rippleAnim"] or "")))
+    checks.append(("熊猫身份题签显示", f["plateVisible"] and "四川非遗" in (f["plateText"] or "")))
+    checks.append(("底部快捷问保留可点", f["chipCount"] >= 4 and f["chipVisible"] == f["chipCount"]))
     checks.append(("定时欢迎定时器已建", f["hasWaveTimer"]))
     checks.append(("欢迎动效keyframes绑定", result.get("waveAnimName") == "panda-wave"))
-    checks.append(("场景卡点击发起对话", result.get("sceneClickFilled") is True))
+    checks.append(("快捷问点击发起对话", result.get("sceneClickFilled") is True))
     n = result["normal"]
     checks.append(("普通租户无非遗主题", not n["feiyiBody"] and n["feiyiAttr"] == "0"))
     checks.append(("普通租户四卡保留", n["kpiVisible"] == 4))
