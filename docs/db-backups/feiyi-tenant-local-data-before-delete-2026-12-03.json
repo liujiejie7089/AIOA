@@ -1,0 +1,549 @@
+[
+  {
+    "table": "agent_run",
+    "rows": [
+      {
+        "id": 2159,
+        "tenant_id": 5,
+        "run_id": "run_20261202235018_111236",
+        "conversation_id": 1929,
+        "user_id": 42,
+        "status": "SUCCEEDED",
+        "plan": null,
+        "current_step": 0,
+        "error": null,
+        "tokens_in": 31038,
+        "tokens_out": 334,
+        "started_at": "2026-12-02 23:50:18.143463",
+        "ended_at": "2026-12-02 23:50:29.112761",
+        "duration_ms": 10987,
+        "created_at": "2026-12-02 23:50:18.143463",
+        "updated_at": null,
+        "created_by": 42,
+        "deleted_at": null
+      },
+      {
+        "id": 2160,
+        "tenant_id": 5,
+        "run_id": "run_20261203112330_485893",
+        "conversation_id": 1930,
+        "user_id": 42,
+        "status": "SUCCEEDED",
+        "plan": null,
+        "current_step": 0,
+        "error": null,
+        "tokens_in": 31143,
+        "tokens_out": 458,
+        "started_at": "2026-12-03 11:23:30.797271",
+        "ended_at": "2026-12-03 11:23:45.291827",
+        "duration_ms": 14517,
+        "created_at": "2026-12-03 11:23:30.797271",
+        "updated_at": null,
+        "created_by": 42,
+        "deleted_at": null
+      }
+    ]
+  },
+  {
+    "table": "agent_run_step",
+    "rows": [
+      {
+        "id": 545,
+        "tenant_id": 5,
+        "run_id": "run_20261202235018_111236",
+        "step_seq": 1,
+        "step_type": "tool",
+        "agent_code": null,
+        "tool_code": "mcp__scfy__project_type_data",
+        "input_masked": "{\"level\": \"country\"}",
+        "output_digest": "{\"ok\": true, \"data\": {\"total\": 153, \"data\": [{\"name\": \"民间文学\", \"value\": 7}, {\"name\": \"传统音乐\", \"value\": 23}, {\"name\": \"传统舞蹈\", \"val…",
+        "status": "OK",
+        "duration_ms": null,
+        "created_at": "2026-12-02 23:50:29.125583",
+        "updated_at": null,
+        "created_by": 42,
+        "deleted_at": null
+      },
+      {
+        "id": 546,
+        "tenant_id": 5,
+        "run_id": "run_20261203112330_485893",
+        "step_seq": 1,
+        "step_type": "tool",
+        "agent_code": null,
+        "tool_code": "mcp__scfy__project_count_by_area",
+        "input_masked": "{\"area\": \"四川省\"}",
+        "output_digest": "{\"ok\": true, \"data\": [{\"level_name\": \"联合国教科文组织\", \"num\": 16}, {\"level_name\": \"国家级\", \"num\": 153}, {\"level_name\": \"省级\", \"num\": 124…",
+        "status": "OK",
+        "duration_ms": null,
+        "created_at": "2026-12-03 11:23:45.304770",
+        "updated_at": null,
+        "created_by": 42,
+        "deleted_at": null
+      },
+      {
+        "id": 547,
+        "tenant_id": 5,
+        "run_id": "run_20261203112330_485893",
+        "step_seq": 2,
+        "step_type": "tool",
+        "agent_code": null,
+        "tool_code": "mcp__scfy__project_type_data",
+        "input_masked": "{\"level\": \"country\"}",
+        "output_digest": "{\"ok\": true, \"data\": {\"total\": 153, \"data\": [{\"name\": \"民间文学\", \"value\": 7}, {\"name\": \"传统音乐\", \"value\": 23}, {\"name\": \"传统舞蹈\", \"val…",
+        "status": "OK",
+        "duration_ms": null,
+        "created_at": "2026-12-03 11:23:45.310770",
+        "updated_at": null,
+        "created_by": 42,
+        "deleted_at": null
+      }
+    ]
+  },
+  {
+    "table": "chat_conversation",
+    "rows": [
+      {
+        "id": 1929,
+        "tenant_id": 5,
+        "user_id": 42,
+        "title": "四川省有哪些国家级非遗代表性项目？按类别说说",
+        "agent_code": "main",
+        "app_code": "aios-client",
+        "model_ref": null,
+        "summary": null,
+        "context_turns": 10,
+        "msg_count": 2,
+        "status": "ACTIVE",
+        "last_msg_at": "2026-12-02 23:50:29.112761",
+        "created_at": "2026-12-02 23:50:18.108561",
+        "updated_at": null,
+        "created_by": 42,
+        "deleted_at": null,
+        "worker_id": null,
+        "expert_key": null,
+        "project_id": null,
+        "pinned": 0,
+        "pinned_at": null,
+        "title_source": "AUTO"
+      },
+      {
+        "id": 1930,
+        "tenant_id": 5,
+        "user_id": 42,
+        "title": "四川省有哪些国家级非遗代表性项目？按类别说说",
+        "agent_code": "main",
+        "app_code": "aios-client",
+        "model_ref": null,
+        "summary": null,
+        "context_turns": 10,
+        "msg_count": 2,
+        "status": "ACTIVE",
+        "last_msg_at": "2026-12-03 11:23:45.291827",
+        "created_at": "2026-12-03 11:23:30.735561",
+        "updated_at": null,
+        "created_by": 42,
+        "deleted_at": null,
+        "worker_id": null,
+        "expert_key": null,
+        "project_id": null,
+        "pinned": 0,
+        "pinned_at": null,
+        "title_source": "AUTO"
+      }
+    ]
+  },
+  {
+    "table": "chat_message",
+    "rows": [
+      {
+        "id": 3368,
+        "tenant_id": 5,
+        "conversation_id": 1929,
+        "run_id": "run_20261202235018_111236",
+        "role": "user",
+        "content": "四川省有哪些国家级非遗代表性项目？按类别说说",
+        "content_type": "text",
+        "tokens": null,
+        "context_snapshot": "{\"kb_on\": true, \"expert_key\": null}",
+        "citations": null,
+        "tool_calls": null,
+        "status": "OK",
+        "seq": 1,
+        "created_at": "2026-12-02 23:50:18.138467",
+        "updated_at": null,
+        "created_by": 42,
+        "deleted_at": null,
+        "attachments": null
+      },
+      {
+        "id": 3369,
+        "tenant_id": 5,
+        "conversation_id": 1929,
+        "run_id": "run_20261202235018_111236",
+        "role": "assistant",
+        "content": "我将为您查询四川省国家级非物质文化遗产代表性项目，并按类别进行统计。\n\n首先，我需要查询四川省国家级非遗项目的分类分布情况。根据查询结果，四川省国家级非物质文化遗产代表性项目共有153项，按十大类别分布如下：\n\n| 类别 | 数量 | 备注 |\n|------|------|------|\n| 传统技艺 | 38项 | 占比最高，包括蜀锦、蜀绣、泸州老窖酒酿制技艺等 |\n| 传统美术 | 25项 | 如绵竹年画、夹江年画等 |\n| 传统音乐 | 23项 | 如川江号子、羌族多声部民歌等 |\n| 传统舞蹈 | 20项 | 如卡斯达温、㑇舞等 |\n| 民俗 | 16项 | 如彝族火把节、羌年等 |\n| 传统戏剧 | 11项 | 如川剧、灯戏等 |\n| 民间文学 | 7项 | 如格萨尔、禹的传说等 |\n| 曲艺 | 6项 | 如四川清音、四川扬琴等 |\n| 传统体育、游艺与杂技 | 4项 | 如峨眉武术等 |\n| 传统医药 | 3项 | 如中药炮制技艺（川帮）等 |\n\n这些数据来源于四川省非物质文化遗产保护中心官方数据，反映了四川丰富的非遗资源和文化多样性。",
+        "content_type": "text",
+        "tokens": null,
+        "context_snapshot": null,
+        "citations": "[{\"docId\": \"scfy:call\", \"label\": \"四川非遗数据库\", \"title\": \"四川非遗数据库 · 数据查询\", \"action\": \"数据查询\", \"source\": \"scfy\"}]",
+        "tool_calls": "[{\"ok\": true, \"name\": \"mcp__scfy__project_type_data\", \"digest\": \"{\\\"ok\\\": true, \\\"data\\\": {\\\"total\\\": 153, \\\"data\\\": [{\\\"name\\\": \\\"民间文学\\\", \\\"value\\\": 7}, {\\\"name\\\": \\\"传统音乐\\\", \\\"value\\\": 23}, {\\\"name\\\": \\\"传统舞蹈\\\", \\\"value\\\": 20}, {\\\"name\\\": \\\"传统戏剧\\\", \\\"value\\\": 11}, {\\\"name\\\": \\\"曲艺\\\", \\\"value\\\": 6}, {\\\"name\\\": \\\"传统体育、游艺与杂技\\\", \\\"value\\\": 4}, {\\\"name\\\": \\\"传统美术\\\", \\\"value\\\": 25}, {\\\"name\\\": \\\"传统技艺\\\", \\\"value\\\": 38}, {\\\"name\\\": \\\"传统医药\\\", \\\"value\\\": 3}, {\\\"name\\\": \\\"民俗\\\", \\\"value\\\": 16}], \\\"projectTypeMap\\\": {\\\"folkLiterature\\\": 7, \\\"traditionalArt\\\": 25, \\\"quyi\\\": 6, \\\"sports\\\": 4, \\\"traditionalDancing\\\": 20, \\\"folk\\\": 16, \\\"traditionalOpera\\\": 11, \\\"medicine\\\": 3, \\\"traditionalSkills\\\": 38, \\\"classicalMusic\\\": 23}, \\\"name\\\": \\\"非遗名录项目分析\\\"}}\", \"arguments\": {\"level\": \"country\"}}]",
+        "status": "OK",
+        "seq": 2,
+        "created_at": "2026-12-02 23:50:29.112761",
+        "updated_at": null,
+        "created_by": 42,
+        "deleted_at": null,
+        "attachments": null
+      },
+      {
+        "id": 3370,
+        "tenant_id": 5,
+        "conversation_id": 1930,
+        "run_id": "run_20261203112330_485893",
+        "role": "user",
+        "content": "四川省有哪些国家级非遗代表性项目？按类别说说",
+        "content_type": "text",
+        "tokens": null,
+        "context_snapshot": "{\"kb_on\": true, \"expert_key\": null}",
+        "citations": null,
+        "tool_calls": null,
+        "status": "OK",
+        "seq": 1,
+        "created_at": "2026-12-03 11:23:30.787865",
+        "updated_at": null,
+        "created_by": 42,
+        "deleted_at": null,
+        "attachments": null
+      },
+      {
+        "id": 3371,
+        "tenant_id": 5,
+        "conversation_id": 1930,
+        "run_id": "run_20261203112330_485893",
+        "role": "assistant",
+        "content": "我将为您查询四川省国家级非遗代表性项目及其类别分布。首先查询全省国家级非遗项目总数，然后按类别统计分布情况。根据四川非遗数据库最新数据（2026年），四川省国家级非物质文化遗产代表性项目情况如下：\n\n### 一、国家级非遗项目总数\n- **国家级项目总数**：153项  \n- （另有联合国教科文组织项目16项，省级1242项）\n\n### 二、按十大门类分布（国家级）\n| 门类 | 数量 | 占比 |\n|------|------|------|\n| 传统技艺 | 38项 | 24.8% |\n| 传统美术 | 25项 | 16.3% |\n| 传统音乐 | 23项 | 15.0% |\n| 传统舞蹈 | 20项 | 13.1% |\n| 民俗 | 16项 | 10.5% |\n| 民间文学 | 7项 | 4.6% |\n| 曲艺 | 6项 | 3.9% |\n| 传统戏剧 | 11项 | 7.2% |\n| 传统体育、游艺与杂技 | 4项 | 2.6% |\n| 传统医药 | 3项 | 2.0% |\n| **合计** | **153项** | **100%** |\n\n> 数据来源：四川省非物质文化遗产保护中心数据库（2026年实时统计）  \n> 注：门类定义依据《中华人民共和国非物质文化遗产法》十大分类标准。\n\n如需了解某一门类下的具体项目名称（如全部38项“传统技艺”名录）、某市州分布，或查询特定项目（如“蜀锦织造技艺”“川剧”）的详情，我可立即为您进一步检索。",
+        "content_type": "text",
+        "tokens": null,
+        "context_snapshot": null,
+        "citations": "[{\"docId\": \"scfy:call\", \"label\": \"四川非遗数据库\", \"title\": \"四川非遗数据库 · 数据查询\", \"action\": \"数据查询\", \"source\": \"scfy\"}]",
+        "tool_calls": "[{\"ok\": true, \"name\": \"mcp__scfy__project_count_by_area\", \"digest\": \"{\\\"ok\\\": true, \\\"data\\\": [{\\\"level_name\\\": \\\"联合国教科文组织\\\", \\\"num\\\": 16}, {\\\"level_name\\\": \\\"国家级\\\", \\\"num\\\": 153}, {\\\"level_name\\\": \\\"省级\\\", \\\"num\\\": 1242}]}\", \"arguments\": {\"area\": \"四川省\"}}, {\"ok\": true, \"name\": \"mcp__scfy__project_type_data\", \"digest\": \"{\\\"ok\\\": true, \\\"data\\\": {\\\"total\\\": 153, \\\"data\\\": [{\\\"name\\\": \\\"民间文学\\\", \\\"value\\\": 7}, {\\\"name\\\": \\\"传统音乐\\\", \\\"value\\\": 23}, {\\\"name\\\": \\\"传统舞蹈\\\", \\\"value\\\": 20}, {\\\"name\\\": \\\"传统戏剧\\\", \\\"value\\\": 11}, {\\\"name\\\": \\\"曲艺\\\", \\\"value\\\": 6}, {\\\"name\\\": \\\"传统体育、游艺与杂技\\\", \\\"value\\\": 4}, {\\\"name\\\": \\\"传统美术\\\", \\\"value\\\": 25}, {\\\"name\\\": \\\"传统技艺\\\", \\\"value\\\": 38}, {\\\"name\\\": \\\"传统医药\\\", \\\"value\\\": 3}, {\\\"name\\\": \\\"民俗\\\", \\\"value\\\": 16}], \\\"projectTypeMap\\\": {\\\"folkLiterature\\\": 7, \\\"traditionalArt\\\": 25, \\\"quyi\\\": 6, \\\"sports\\\": 4, \\\"traditionalDancing\\\": 20, \\\"folk\\\": 16, \\\"traditionalOpera\\\": 11, \\\"medicine\\\": 3, \\\"traditionalSkills\\\": 38, \\\"classicalMusic\\\": 23}, \\\"name\\\": \\\"非遗名录项目分析\\\"}}\", \"arguments\": {\"level\": \"country\"}}]",
+        "status": "OK",
+        "seq": 2,
+        "created_at": "2026-12-03 11:23:45.291827",
+        "updated_at": null,
+        "created_by": 42,
+        "deleted_at": null,
+        "attachments": null
+      }
+    ]
+  },
+  {
+    "table": "client_activity_log",
+    "rows": [
+      {
+        "id": 4454,
+        "tenant_id": 5,
+        "user_id": 42,
+        "action": "发起会话（协同 · 对话）",
+        "status": "ok",
+        "label": "成功",
+        "before_value": null,
+        "after_value": null,
+        "created_at": "2026-12-02 23:50:18.152465",
+        "updated_at": null,
+        "created_by": 42,
+        "deleted_at": null
+      },
+      {
+        "id": 4455,
+        "tenant_id": 5,
+        "user_id": 42,
+        "action": "发起会话（协同 · 对话）",
+        "status": "ok",
+        "label": "成功",
+        "before_value": null,
+        "after_value": null,
+        "created_at": "2026-12-03 11:23:30.808317",
+        "updated_at": null,
+        "created_by": 42,
+        "deleted_at": null
+      }
+    ]
+  },
+  {
+    "table": "connector_allowed_tenant",
+    "rows": [
+      {
+        "id": 1,
+        "connector_code": "scfy",
+        "tenant_id": 5,
+        "enabled": 1,
+        "remark": "四川非遗租户专用（生产 tenant_id=5 / scfy_admin）",
+        "created_by": 0,
+        "created_at": "2026-11-28 14:17:03.002411",
+        "updated_at": "2026-11-29 23:56:08.549977",
+        "grant_mode": "ELIGIBILITY_ONLY",
+        "reason": "V120 迁移：存量平台白名单平移为分配记录",
+        "assigned_by": 0,
+        "assigned_at": "2026-11-29 23:56:08.549977",
+        "revoked_by": null,
+        "revoked_at": null
+      }
+    ]
+  },
+  {
+    "table": "connector_tenant_access",
+    "rows": [
+      {
+        "id": 17,
+        "tenant_id": 5,
+        "connector_code": "scfy",
+        "enabled": 1,
+        "scope_institutions": null,
+        "config_json": null,
+        "enabled_by": 0,
+        "enabled_at": "2026-12-02 23:49:22.617068",
+        "created_by": 0,
+        "updated_by": 0,
+        "created_at": "2026-12-02 23:49:22.617068",
+        "updated_at": "2026-12-02 23:49:22.617068",
+        "deleted_at": null
+      }
+    ]
+  },
+  {
+    "table": "mcp_tool_audit",
+    "rows": [
+      {
+        "id": 424,
+        "tenant_id": 5,
+        "user_id": 42,
+        "server_code": "scfy",
+        "tool_name": "project_type_data",
+        "args_digest": "-",
+        "ok": 1,
+        "error": null,
+        "duration_ms": 6,
+        "created_at": "2026-12-02 23:50:21.958653",
+        "caller_scope": "TENANT",
+        "effective_tenant_id": 5
+      },
+      {
+        "id": 425,
+        "tenant_id": 5,
+        "user_id": 42,
+        "server_code": "scfy",
+        "tool_name": "project_count_by_area",
+        "args_digest": "-",
+        "ok": 1,
+        "error": null,
+        "duration_ms": 4,
+        "created_at": "2026-12-03 11:23:34.562923",
+        "caller_scope": "TENANT",
+        "effective_tenant_id": 5
+      },
+      {
+        "id": 426,
+        "tenant_id": 5,
+        "user_id": 42,
+        "server_code": "scfy",
+        "tool_name": "project_type_data",
+        "args_digest": "-",
+        "ok": 1,
+        "error": null,
+        "duration_ms": 4,
+        "created_at": "2026-12-03 11:23:34.562923",
+        "caller_scope": "TENANT",
+        "effective_tenant_id": 5
+      }
+    ]
+  },
+  {
+    "table": "sys_login_log",
+    "rows": [
+      {
+        "id": 11794,
+        "tenant_id": 0,
+        "user_id": 42,
+        "ip": "127.0.0.1",
+        "ua": "python-httpx/0.28.1",
+        "result": "1",
+        "action": "LOGIN",
+        "fail_reason": null,
+        "login_at": "2026-12-02 23:49:29.227297",
+        "created_at": "2026-12-02 23:49:29.229280"
+      },
+      {
+        "id": 11795,
+        "tenant_id": 0,
+        "user_id": 42,
+        "ip": "127.0.0.1",
+        "ua": "python-httpx/0.28.1",
+        "result": "1",
+        "action": "LOGIN",
+        "fail_reason": null,
+        "login_at": "2026-12-03 11:22:57.710399",
+        "created_at": "2026-12-03 11:22:57.711223"
+      },
+      {
+        "id": 11796,
+        "tenant_id": 0,
+        "user_id": 42,
+        "ip": "127.0.0.1",
+        "ua": "python-httpx/0.28.1",
+        "result": "1",
+        "action": "LOGIN",
+        "fail_reason": null,
+        "login_at": "2026-12-03 11:23:15.550238",
+        "created_at": "2026-12-03 11:23:15.551063"
+      }
+    ]
+  },
+  {
+    "table": "sys_tenant",
+    "rows": [
+      {
+        "id": 64,
+        "tenant_id": 5,
+        "code": "SC-FEIYI",
+        "name": "四川非遗",
+        "status": "ENABLED",
+        "created_at": "2026-12-02 23:49:22.617068",
+        "updated_at": "2026-12-02 23:49:22.617068",
+        "created_by": 0,
+        "deleted_at": null,
+        "domain": null
+      }
+    ]
+  },
+  {
+    "table": "sys_user",
+    "rows": [
+      {
+        "id": 42,
+        "tenant_id": 5,
+        "username": "scfy_admin",
+        "password_hash": "$2b$10$J86.6LDQ3sE9Wjim9vOlBebOuvchSseNlMD3Dd7BvaVtKFc93rIle",
+        "nickname": "刘德兰",
+        "avatar": null,
+        "mobile": null,
+        "email": null,
+        "status": "ENABLED",
+        "last_login_at": "2026-12-03 11:23:15.541211",
+        "auth_type": "local",
+        "created_at": "2026-12-02 23:49:22.617068",
+        "updated_at": "2026-12-02 23:49:22.617068",
+        "created_by": 0,
+        "deleted_at": null
+      }
+    ]
+  },
+  {
+    "table": "sys_user_role",
+    "rows": [
+      {
+        "id": 3533,
+        "tenant_id": 0,
+        "user_id": 42,
+        "role_id": 3,
+        "created_at": "2026-12-02 23:49:22.617068",
+        "updated_at": null,
+        "created_by": 0,
+        "deleted_at": null
+      },
+      {
+        "id": 3534,
+        "tenant_id": 0,
+        "user_id": 42,
+        "role_id": 6,
+        "created_at": "2026-12-02 23:49:22.617068",
+        "updated_at": null,
+        "created_by": 0,
+        "deleted_at": null
+      }
+    ]
+  },
+  {
+    "table": "tenant_quota",
+    "rows": [
+      {
+        "id": 47,
+        "tenant_id": 5,
+        "user_id": 42,
+        "quota_tokens": 10000000,
+        "used_tokens": 62973,
+        "free_tokens": 0,
+        "created_at": "2026-12-02 23:49:22.617068",
+        "updated_at": "2026-12-02 23:49:22.617068",
+        "created_by": 42,
+        "deleted_at": null
+      }
+    ]
+  },
+  {
+    "table": "token_ledger",
+    "rows": [
+      {
+        "id": 1347,
+        "tenant_id": 5,
+        "user_id": 42,
+        "credential_id": null,
+        "bearer_user_id": 42,
+        "charge_user_id": 42,
+        "charge_owner_type": null,
+        "company_charged": null,
+        "provider_key": "dashscope",
+        "model_name": "qwen-plus",
+        "run_id": "run_20261202235018_111236",
+        "biz_type": "CHAT",
+        "biz_title": "四川省有哪些国家级非遗代表性项目？按类别说说",
+        "prompt_tokens": 31038,
+        "completion_tokens": 334,
+        "cache_hit_tokens": 0,
+        "cache_miss_tokens": 31038,
+        "total_tokens": 31372,
+        "input_price_per_million": "2.000000",
+        "output_price_per_million": "8.000000",
+        "cache_hit_price_per_million": "0.040000",
+        "amount_yuan": "0.064748",
+        "price_source": "DEFAULT",
+        "balance_after": 9968628,
+        "created_at": "2026-12-02 23:50:29.139681",
+        "updated_at": null,
+        "created_by": 42,
+        "deleted_at": null
+      },
+      {
+        "id": 1348,
+        "tenant_id": 5,
+        "user_id": 42,
+        "credential_id": null,
+        "bearer_user_id": 42,
+        "charge_user_id": 42,
+        "charge_owner_type": null,
+        "company_charged": null,
+        "provider_key": "dashscope",
+        "model_name": "qwen-plus",
+        "run_id": "run_20261203112330_485893",
+        "biz_type": "CHAT",
+        "biz_title": "四川省有哪些国家级非遗代表性项目？按类别说说",
+        "prompt_tokens": 31143,
+        "completion_tokens": 458,
+        "cache_hit_tokens": 0,
+        "cache_miss_tokens": 31143,
+        "total_tokens": 31601,
+        "input_price_per_million": "2.000000",
+        "output_price_per_million": "8.000000",
+        "cache_hit_price_per_million": "0.040000",
+        "amount_yuan": "0.065950",
+        "price_source": "DEFAULT",
+        "balance_after": 9937027,
+        "created_at": "2026-12-03 11:23:45.324554",
+        "updated_at": null,
+        "created_by": 42,
+        "deleted_at": null
+      }
+    ]
+  }
+]
