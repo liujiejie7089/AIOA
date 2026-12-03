@@ -90,15 +90,20 @@ public class TenantController {
             m.put("status", t.getStatus());
             // V66：登录域名（平台需要一眼看清「哪些租户已分配域名」）
             m.put("domain", t.getDomain());
-            m.put("institutionCount", count("org_institution", t.getId()));
-            m.put("memberCount", count("org_member", t.getId()));
-            m.put("userCount", count("sys_user", t.getId()));
+            /* ★ 统计口径：必须用 tenant_id（业务租户号），不是本表主键 id。
+               历史上多数租户 id == tenant_id（2/56/57…）所以一直没暴露；生产/本地的
+               「四川非遗」id=66 但 tenant_id=5，用 id 查会得到机构/成员/账号/资源池全 0，
+               与真实数据对不上（2026-12-03 用户反馈）。两种 ID 语义不同，禁止混用。 */
+            Long bizTenantId = t.getTenantId() == null ? t.getId() : t.getTenantId();
+            m.put("institutionCount", count("org_institution", bizTenantId));
+            m.put("memberCount", count("org_member", bizTenantId));
+            m.put("userCount", count("sys_user", bizTenantId));
             Map<String, Object> pool = jdbc.queryForMap(
                     "SELECT IFNULL(SUM(token_total),0) AS total, IFNULL(SUM(token_used),0) AS used, "
                             + "IFNULL(SUM(expert_seats),0) AS expertSeats, IFNULL(SUM(expert_used),0) AS expertUsed, "
                             + "IFNULL(SUM(skill_seats),0) AS skillSeats, IFNULL(SUM(skill_used),0) AS skillUsed "
                             + "FROM tenant_resource_pool WHERE tenant_id = ? AND deleted_at IS NULL",
-                    t.getId());
+                    bizTenantId);
             m.put("quotaTokens", pool.get("total"));
             m.put("usedTokens", pool.get("used"));
             // 席位回吐：管理端「调整资源」弹窗要能预填当前值，否则用户看不到自己正在改什么
@@ -109,14 +114,14 @@ public class TenantController {
             // 已分配 = 各机构配额之和（资源池表不冗余该字段，避免两处口径不一致）
             Long allocated = jdbc.queryForObject(
                     "SELECT IFNULL(SUM(quota_tokens),0) FROM org_quota WHERE tenant_id = ? AND deleted_at IS NULL",
-                    Long.class, t.getId());
+                    Long.class, bizTenantId);
             m.put("allocatedTokens", allocated == null ? 0L : allocated);
             // 租户管理员账号
             List<Long> admins = jdbc.queryForList(
                     "SELECT u.id FROM sys_user u JOIN sys_user_role ur ON ur.user_id = u.id "
                             + "JOIN sys_role r ON r.id = ur.role_id "
                             + "WHERE u.tenant_id = ? AND r.role_code = 'ROLE_TENANT_ADMIN' "
-                            + "AND u.deleted_at IS NULL ORDER BY u.id LIMIT 1", Long.class, t.getId());
+                            + "AND u.deleted_at IS NULL ORDER BY u.id LIMIT 1", Long.class, bizTenantId);
             if (!admins.isEmpty()) {
                 SysUser a = userMapper.selectById(admins.get(0));
                 if (a != null) {
@@ -348,11 +353,14 @@ public class TenantController {
         return ApiResponse.ok(out);
     }
 
-    /** 按机构维度查看某租户的入驻概况（平台视角下钻）。 */
+    /** 按机构维度查看某租户的入驻概况（平台视角下钻）。
+     *  {@code id} 既接受 sys_tenant 主键，也接受业务 tenant_id —— 列表返回的是主键，
+     *  但机构表按 tenant_id 归属；四川非遗 id=66 / tenant_id=5 两者不同，先归一再查。 */
     @GetMapping("/{id}/institutions")
     public ApiResponse<List<Map<String, Object>>> institutions(@PathVariable Long id,
                                                                @RequestParam(required = false) String keyword) {
         requirePlatformAdmin();
+        Long tenantId = resolveTenantId(id);
         String sql = "SELECT i.id, i.code, i.name, i.org_type AS orgType, i.status, "
                 + "i.admin_name AS adminName, i.onboard_step AS onboardStep, "
                 + "(SELECT COUNT(*) FROM org_department d WHERE d.institution_id = i.id AND d.deleted_at IS NULL) AS deptCount, "
@@ -361,12 +369,22 @@ public class TenantController {
         if (keyword != null && !keyword.isBlank()) {
             sql += "AND (i.name LIKE ? OR i.code LIKE ?) ";
             return ApiResponse.ok(jdbc.queryForList(sql + "ORDER BY i.id",
-                    id, "%" + keyword + "%", "%" + keyword + "%"));
+                    tenantId, "%" + keyword + "%", "%" + keyword + "%"));
         }
-        return ApiResponse.ok(jdbc.queryForList(sql + "ORDER BY i.id", id));
+        return ApiResponse.ok(jdbc.queryForList(sql + "ORDER BY i.id", tenantId));
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /** 路径参数归一：先按主键找 tenant_id；找不到则原样当业务 tenant_id（兼容旧调用）。 */
+    private Long resolveTenantId(Long id) {
+        try {
+            Long t = jdbc.queryForObject("SELECT tenant_id FROM sys_tenant WHERE id = ? AND deleted_at IS NULL",
+                    Long.class, id);
+            if (t != null) return t;
+        } catch (Exception ignored) { /* 主键未命中，退回按 tenant_id 解释 */ }
+        return id;
+    }
 
     private long count(String table, Long tenantId) {
         Long n = jdbc.queryForObject(

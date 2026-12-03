@@ -44,6 +44,7 @@
 | **跨租户非遗闸门绕过修复** | `intent_filter.py` scfy 不可用时撤 web 三工具 · `nodes.py` 未开通提示 · `_verify_scfy_cross_tenant.py` · 截图 `scfy-cross-tenant-2026-12-02/` · pitfalls 131 · `2026-12-02` |
 | **MCP 接口层信息不展示** | `client.py` `_sanitize_mcp_payload()` · `sources.py` scfy 中文名/数据查询 · 提示词禁过程说明 · 截图 `scfy-no-debug-2026-12-02/` · pitfalls 132 · `2026-12-02` |
 | **四川非遗租户 UI 改版** | `user-client/index.html` 熊猫形象(assets/feiyi-panda.webp 27KB)+CSS 富动效 · 四卡隐藏改连接器场景卡 · `applyTenantTheme._origSrc/_waveTimer` · `_verify_feiyi_ui_revamp.py`(14) · 截图 `feiyi-ui-revamp-2026-12-02/` · pitfalls 133/134 · `2026-12-02` |
+| **本地非遗租户重建+统计口径bug** | `scripts/_seed_feiyi_tenant_local.py` tenant5(主键66)+机构+部门+scfy/000000 · `TenantController.list()` 用 getTenantId 非 id · `_verify_tenant_list_stats.py`(10) · 截图 `feiyi-tenant-rebuild-2026-12-03/` · pitfalls 135/136 · `2026-12-03` |
 
 ## 最常踩（全文见 iron-rules）
 

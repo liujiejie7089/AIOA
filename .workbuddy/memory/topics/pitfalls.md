@@ -2383,3 +2383,21 @@ Playwright 点它会 `element is not visible` 超时 30s。做 H5 自动化要�
 否则切账号后通用租户仍显示熊猫。定时任务用单例 `_waveTimer`（先 clearInterval 再建），
 避免多次调用 applyTenantTheme 叠加定时器。所有新 DOM/CSS 必须带 `.feiyi-tenant` 前缀，
 JS 里用 `document.body.classList.contains('feiyi-tenant')` 判定，保证其他租户零影响。
+
+## 135. sys_tenant.id ≠ tenant_id：租户列表统计别用主键
+
+2026-12-03 用户反馈「租户列表机构数量对不上」：`TenantController.list()` 用 `t.getId()`
+（sys_tenant 自增主键）去查 org_institution/org_member/sys_user/tenant_resource_pool 的
+tenant_id，只有 id==tenant_id 的租户（2/56/57…）才对；四川非遗 id=66 但 tenant_id=5，
+全显示 0，用户以为数据没建。根因是两种 ID 语义混用——列表返回给前端的 `id` 是主键，
+而机构/成员/用户归属都用业务号 tenant_id。修正：list() 统一 `bizTenantId=t.getTenantId()`
+（null 兜底主键）；`/{id}/institutions` 下钻用 `resolveTenantId()` 兼容主键和 tenant_id。
+哨兵 `_verify_tenant_list_stats.py` 对每个租户比对接口值 vs 库真实计数，特别覆盖
+id≠tenant_id 的租户（默认租户 1/0、四川非遗 66/5）。
+
+## 136. 机构/部门/成员表的 alive 是虚拟生成列，INSERT 不能显式写
+
+org_institution / org_department / org_member / org_member_account / tenant_resource_pool
+的 `alive` 是 `VIRTUAL GENERATED`（由 deleted_at 是否为 NULL 生成）。INSERT 带 alive 会报
+`ERROR 3105: The value specified for generated column 'alive' ... is not allowed`。
+重建租户/机构的 seed 脚本只写业务列，别写 alive。
