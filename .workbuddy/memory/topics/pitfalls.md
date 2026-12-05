@@ -2592,3 +2592,31 @@ web_fetch 不计）；达上限要**从工具表撤掉搜索工具**并回注「
 - **提示词配套**：【默认联网】（推荐产品/厂商/盘点型/时效性问题即使用户没说「在网上查」也必须联网，不得因内部资料没有就拒答或反问用户要不要联网）；检索词限 2~4 个核心词、≤14 汉字、专有名词原样保留；`site:` 只在确知目标站点时用（给产品查询硬加 site:gov.cn 会把发布产品的企业页全挡掉）。
 - **反爬按请求密度**：单跑 4 次全 OK，agent 连跑 3 轮（PC 3 次重试 + 移动版）全被拦 ⇒ 被拦后**进程内冷却 60s**，不要白打 4 次请求和 4 秒等待。**单测里连打也会把本机 IP 打进冷却**，验证脚本要串行并留间隔。
 - **测试纪律**：`_get` 加形参后必须同步改所有 `fake_get` 桩，否则新引擎静默判失败、测试「假绿」；模块级冷却状态要用 autouse fixture 复位。
+
+## 151. agent 重启后模型配置丢失（Java 单向推送）—— 深度思考没思维链的隐藏根因
+
+**现象**：用户开「深度思考」但思考过程一直空；管理端明明配了 `deepseek-reasoner` 却跑别的模型。
+**根因**：模型配置是 **Java 单向推**给 agent（`POST /internal/v1/models/apply`），agent 自己不会要。
+agent 启动后到 Java 第一次推送之间的窗口里，所有请求都跑在 `agent/.env` 的默认值上
+（`DEEPSEEK_MODEL=deepseek-chat`，无 `reasoning_content`）。真机：22:27:11 启动 / 22:27:34 才推。
+生产上 agent 崩溃自愈、滚动重启同样踩。
+**修法**：Java 抽 `ModelConfigService.agentPayload()`（推送与拉取共用同一口径）→ 新增
+`GET /internal/models/agent-payload` → agent `app/main.py` 启动钩子主动拉一次，失败只记日志不阻塞启动。
+**必须注意**：`data=null`（有 Key 解密失败）或 models 为空时**放弃应用** —— apply 是全量替换，
+当成空配置应用等于把全部模型删光。
+
+## 152. `CreateRunRequest.modelRef` 的 JSON 名是 `model_ref`
+
+**现象**：脚本传 `{"modelRef": "deepseek-reasoner"}` 被静默丢弃，agent 收到 `ref=None` ⇒ 跑默认模型，
+表现为「选了模型没生效」但**接口不报错**。DTO 上有 `@JsonProperty("model_ref")`。
+前端 `user-client/index.html` 传的是 `model_ref`（正确）；`kbOn`→`kb_on`、`credentialId`→`credential_id`、
+`expertKey`→`expert_key`、`disabledConnectors`→`disabled_connectors` 同理。
+**排查手法**：nodes.py 记录 `model/key/ref/cred/chunks/visible` —— `ref=None` 一眼看出是上游没传下来，
+不用再去猜 agent 端解析。
+
+## 153. 检索结果缓存的两个坑
+
+1. **浅拷贝污染**：`_cache_put` 存 `payload`、返回 `dict(payload)` ⇒ `results` 是同一个 list 对象，
+   调用方一改就污染缓存。必须 `deepcopy` 存 + `deepcopy` 返回。
+2. **测试假绿**：缓存是模块级全局量，同 query 的用例第二次不再打引擎 ⇒ 必须 autouse `reset_search_cache()`。
+3. **irrelevant 不进缓存**：那正是「这一轮没查到」，下一轮（换 IP / 过了冷却期）该重打。
