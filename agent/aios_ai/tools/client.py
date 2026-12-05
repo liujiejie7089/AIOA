@@ -30,6 +30,12 @@ logger = logging.getLogger("aios.agent.tools")
 # 单次 run 允许的最大工具执行轮数（防模型死循环）
 MAX_TOOL_ROUNDS = 4
 
+# 单次 run 允许的最大**联网搜索轮数**（2026-12-05 用户要求）。
+# 与 MAX_TOOL_ROUNDS 分开计数：工具轮上限 4 太宽松，模型会「换个词再搜一次」直到跑满，
+# 表现就是用户等了很久、答案却还是拼凑的。搜索是唯一会放大延迟与噪声的动作，
+# 单独给一个更紧的上限（3 轮 = 首查 + 最多 2 次改写重查，与提示词的「最多重试 2 轮」同口径）。
+MAX_SEARCH_ROUNDS = 3
+
 
 def _payload_access_denied(text: str) -> bool:
     """从连接器载荷里取结构化的 `accessDenied` 布尔标记（M3，2026-11-30）。

@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import time
+from urllib.parse import urlparse
 
 import httpx
 from langgraph.config import get_stream_writer
@@ -41,7 +42,7 @@ from aios_ai.tools import request_confirm as request_confirm_tool
 from aios_ai.tools import request_form as request_form_tool
 from aios_ai.tools import web_search as web_search_tool
 from aios_ai.tools.intent_filter import detect_mcp_intent, filter_mcp_tools_by_intent
-from aios_ai.tools.client import MAX_TOOL_ROUNDS, ToolClient, ToolOutcome
+from aios_ai.tools.client import (MAX_SEARCH_ROUNDS, MAX_TOOL_ROUNDS, ToolClient, ToolOutcome)
 from aios_ai.tools.orchestrator import SubTask, stream_run
 
 logger = logging.getLogger("aios.ai.graph")
@@ -74,6 +75,20 @@ MCP_DEGRADED_NOTE = (
     "\n\n【本轮连接器不可用】MCP 连接器服务（邮箱 / 企业微信等）本轮拉取失败，你**没有**任何连接器工具可用。"
     "若用户询问邮件、企业微信等连接器相关事宜，必须如实说明「连接器服务暂时不可用，我无法查询」，"
     "禁止假装已查询、禁止编造邮件内容或消息记录。"
+)
+
+# 计入「联网搜索轮次」的工具（web_fetch 读已拿到的链接，不算新的一轮搜索）。
+_SEARCH_ROUND_TOOLS = frozenset({"web_search", "web_image_search"})
+
+# 搜索轮次用尽后追加到 system 的声明（2026-12-05）。
+# 工具已从清单里摘掉，但模型不知道「为什么不能搜了」时会反复说「我再查一次」然后卡住，
+# 所以必须显式告知，并给出**唯一允许的收尾方式**。
+SEARCH_LIMIT_NOTE = (
+    f"\n\n【联网检索已达上限】本轮联网搜索次数已用尽（最多 {MAX_SEARCH_ROUNDS} 轮）。"
+    "本轮**不再提供**搜索工具，请不要再声称「我再查一次 / 换个词再搜」。"
+    "必须基于已检索到的证据作答：把已有高相关性结果组织成结构化回答并标注来源主体；"
+    "若已有证据不足以支撑结论，如实说明「公开检索到的权威资料有限」并指出缺什么，"
+    "不得编造官方文件、数据或来源。"
 )
 
 
@@ -363,6 +378,60 @@ def _parse_tool_calls(message: dict) -> list[dict]:
 # （10 条历史 × 每个结果几十 KB 是真实发生过的），240~600 字符足够装下
 # `chat_id` / `mail_id` / 文件名这类「下一轮还要用」的标识。
 _TOOL_DIGEST_CHARS = 600
+
+
+def _host_of(url: str) -> str:
+    """取 URL 的 host（评估日志用；解析不了就空串，不猜）。"""
+    try:
+        return (urlparse(str(url or "")).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _emit_search_eval(outcome: ToolOutcome) -> None:
+    """把一次联网检索的评估信息按「检索词 / 每条打分 / 判定理由」三类分开下发。
+
+    为什么单独一个事件而不是塞进 think.delta：用户此前明确要求不得把检索词、
+    接口信息等调试内容展示给用户（见提示词「严禁输出…检索词等调试信息」），
+    而这次要的「评估日志」是**排障用**。故走独立事件 ``search.eval`` + 服务端日志，
+    前端默认不渲染，需要排查时再打开 —— 两项要求互不冲突。
+    """
+    data = outcome.data or {}
+    if not isinstance(data, dict):
+        return
+    relevance = data.get("relevance") or {}
+    results = data.get("results") or []
+    query = str(data.get("query") or outcome.arguments.get("query") or "")
+    _emit("search.eval", {
+        "stage": "query",
+        "query": query,
+        "siteFilter": data.get("siteFilter") or "",
+        "terms": data.get("terms") or [],
+    })
+    for i, r in enumerate(results, 1):
+        if not isinstance(r, dict):
+            continue
+        _emit("search.eval", {
+            "stage": "score",
+            "index": i,
+            "score": r.get("score"),
+            "authority": r.get("authority"),
+            "siteMatch": r.get("siteMatch"),
+            "matchedTerms": r.get("matchedTerms") or [],
+            "title": str(r.get("title") or "")[:120],
+            "host": _host_of(str(r.get("url") or "")),
+        })
+    _emit("search.eval", {
+        "stage": "verdict",
+        "verdict": relevance.get("verdict"),
+        "max": relevance.get("max"),
+        "avg": relevance.get("avg"),
+        "goodCount": relevance.get("goodCount"),
+        "authorityCount": relevance.get("authorityCount"),
+        "reason": relevance.get("advice") or "",
+    })
+    logger.info("[search-eval] run 侧汇总：query=%s 条数=%d verdict=%s 理由=%s",
+                query, len(results), relevance.get("verdict"), relevance.get("advice"))
 
 
 def _tool_digest(data) -> str:
@@ -812,6 +881,7 @@ async def prepare(state: dict) -> dict:
         "citations": citations,
         "started_at": started_at,
         "agent_rounds": 0,
+        "search_rounds": 0,
         "content_parts": [],
         "tool_calls_log": [],
         "usage": {"prompt_tokens": 0, "completion_tokens": 0,
@@ -841,6 +911,21 @@ async def agent(state: dict) -> dict:
     temperature = float(state.get("temperature") or 0.3)
     messages = list(state.get("messages") or [])
     use_tools = (state.get("tools") or None) if allow_tools else None
+
+    # —— 联网搜索轮次上限（2026-12-05 用户要求：最多 3 轮，防无限循环搜索）——
+    # 达到上限后**从工具表里摘掉联网搜索工具**（确定性闸，不靠提示词自觉），
+    # 并在 system 里明确告知模型：不得再说「我再查一次」，必须基于已有证据作答或如实说明不足。
+    # web_fetch 不计入搜索轮次（读已拿到的链接不是新的一轮搜索），仍可用。
+    search_rounds = int(state.get("search_rounds") or 0)
+    search_exhausted = search_rounds >= MAX_SEARCH_ROUNDS
+    if search_exhausted and use_tools:
+        kept = [t for t in use_tools if _tool_name(t) not in _SEARCH_ROUND_TOOLS]
+        if len(kept) != len(use_tools):
+            logger.info("run %s: 联网搜索已达上限 %d 轮 ⇒ 本轮撤掉搜索工具（剩 %d 个工具）",
+                        req.run_id, MAX_SEARCH_ROUNDS, len(kept))
+            use_tools = kept
+            if messages:
+                messages[0]["content"] = (messages[0].get("content") or "") + SEARCH_LIMIT_NOTE
 
     # 流式开关：全局设置打开，且**该模型配置允许流式**（管理端/用户端可关，兼容不支持 SSE 的网关）
     stream = bool(settings.agent_stream) and bool(getattr(provider, "stream_enabled", True))
@@ -1196,6 +1281,23 @@ async def tools(state: dict) -> dict:
         blocked_ids = {c.get("id") for c in blocked_calls}
         calls = [c for c in calls if c.get("id") not in blocked_ids]
 
+    # —— 联网搜索轮次上限的第二道闸（2026-12-05）——
+    # agent 节点已从工具表里摘掉搜索工具，但模型仍可能凭记忆硬编 web_search 调用。
+    # 这里按本 run 已用轮次再拦一次：拦下的调用**不回注空结果**（模型会当成「网上没有」），
+    # 而是回注一条明确文案，让它基于已有证据收尾。web_fetch 不受此闸影响。
+    search_rounds_before = int(state.get("search_rounds") or 0)
+    over_limit_calls: list[dict] = []
+    if search_rounds_before >= MAX_SEARCH_ROUNDS:
+        over_limit_calls = [c for c in calls if c.get("name") in _SEARCH_ROUND_TOOLS]
+        if over_limit_calls:
+            over_ids = {c.get("id") for c in over_limit_calls}
+            calls = [c for c in calls if c.get("id") not in over_ids]
+            logger.warning("run %s: 搜索轮次已用尽（%d/%d），拦下 %d 个搜索调用",
+                           _req(state).run_id, search_rounds_before, MAX_SEARCH_ROUNDS,
+                           len(over_limit_calls))
+    # 本轮是否发起了新的一轮搜索（一轮内多个并行搜索算 1 轮）
+    searched_this_round = any(c.get("name") in _SEARCH_ROUND_TOOLS for c in calls)
+
     # MCP 熔断（docs/89 §8.2）：先按本 run 的熔断状态 + 单轮同 server 上限分流。
     # 短路的调用不真实执行，但回注 ok=False，模型据此直接告知用户数据源不可用，
     # 不再「继续尝试」一堆注定失败的接口。非 MCP 工具零影响。
@@ -1226,6 +1328,12 @@ async def tools(state: dict) -> dict:
     for call, outcome in zip(calls, outcomes):
         tool_calls_log.append({"name": outcome.name, "arguments": outcome.arguments, "ok": outcome.ok,
                                "digest": _tool_digest(outcome.data)})
+        # —— 联网检索评估日志（2026-12-05 用户要求「分开打印」）——
+        # 检索词 / 每条结果相关性打分 / 判定理由三类信息各自独立成条，既进运行日志
+        # （排障「为什么判定无结果」），也作为独立事件 search.eval 下发（前端可选用展示，
+        # 不进正文、不与 message.delta 混流）。工具侧已有同内容 logger，这里是节点侧汇总。
+        if outcome.name in _SEARCH_ROUND_TOOLS and outcome.ok and isinstance(outcome.data, dict):
+            _emit_search_eval(outcome)
         seen = {x["docId"] for x in citations}
         citations.extend(c for c in _citations_from_tool(outcome.name, outcome)
                          if c["docId"] not in seen)
@@ -1272,8 +1380,26 @@ async def tools(state: dict) -> dict:
                          "重新开启后即可使用）"}, ensure_ascii=False),
         })
 
+    # 搜索轮次用尽后被拦下的调用：回注明确文案（不是空结果）。
+    # 「空结果」会被模型当成「网上查不到」并据此拒答 —— 那正是本次要消灭的行为。
+    for call in over_limit_calls:
+        tool_calls_log.append({"name": call.get("name"), "arguments": call.get("arguments") or {},
+                               "ok": False, "digest": ""})
+        _emit("tool.result", {"name": call.get("name"), "ok": False,
+                              "summary": f"联网搜索已达上限（{MAX_SEARCH_ROUNDS} 轮），本次未执行"})
+        messages.append({
+            "role": "tool",
+            "tool_call_id": call["id"],
+            "content": json.dumps({
+                "ok": False, "data": None,
+                "error": f"本轮联网搜索已达上限（{MAX_SEARCH_ROUNDS} 轮），本次调用未执行。"
+                         "请基于已检索到的证据作答并标注来源；证据不足时如实说明局限，"
+                         "不得再声称继续检索，也不得编造来源。"}, ensure_ascii=False),
+        })
+
     return {"messages": messages, "tool_calls_log": tool_calls_log,
-            "citations": citations, "pending_calls": [], "mcp_breakers": mcp_breakers}
+            "citations": citations, "pending_calls": [], "mcp_breakers": mcp_breakers,
+            "search_rounds": search_rounds_before + (1 if searched_this_round else 0)}
 
 
 async def _run_tool_calls(calls: list[dict], tool_client: ToolClient, search_params: tuple,

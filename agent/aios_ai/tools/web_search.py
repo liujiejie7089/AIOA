@@ -110,13 +110,30 @@ WEB_SEARCH_TOOL: dict = {
             "知识库与邮箱里没有的内容也用它。返回标题、链接、摘要与图片地址"
             "（每条 results[*].image 是结果缩略图，顶层 images 是相关原图；没有图就是空串/空列表）。"
             "用户要「找图片/配图/看看长什么样」时，把拿到的地址用 ![名称](地址) 原样写进回答。"
+            "每条结果还带 score（0-1 相关性打分）、authority（是否权威站点）、matchedTerms（命中的检索词），"
+            "顶层 relevance 给出本次检索的整体判定（verdict=good/weak/irrelevant）与 advice，"
+            "**必须**据此决定是直接作答、改写检索词重查，还是如实说明检索不足。"
             "需要正文细节时，对返回的链接再调用 web_fetch。"
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "搜索词，用中文自然语言即可"},
+                "query": {
+                    "type": "string",
+                    "description": (
+                        "搜索词，用中文自然语言即可。**必须带当前年份**与地区限定。"
+                        "支持 site: 站点限定语法（如「就业政策 site:gov.cn」），"
+                        "工具会解析并在结果里回显 siteFilter。"
+                    ),
+                },
                 "count": {"type": "integer", "description": "返回条数，1-10，默认 6"},
+                "top_k": {
+                    "type": "integer",
+                    "description": (
+                        "候选条数上限，1-20，默认 8。问题需要多方佐证时调大（如 12-16），"
+                        "拿到更多候选后再按 score / authority 取舍。"
+                    ),
+                },
             },
             "required": ["query"],
         },
@@ -391,6 +408,170 @@ def _safe_int(value: object, default: int, lo: int, hi: int) -> int:
     return max(lo, min(n, hi))
 
 
+# ------------------------------------------------------- 相关性打分（2026-12-05）
+# 用户反馈「模型回答效果一般且找不到答案」后的改造：过去工具只回标题/链接/摘要，
+# **好坏全靠模型自己判断**，而弱模型看到 6 条结果就会「有结果 = 能回答」，
+# 把跑题条目、论坛贴、带货页一起写进答案。这里把「这条结果靠不靠谱」变成
+# 工具侧可计算的显式信号回传给模型：score / authority / matchedTerms / verdict / advice。
+#
+# 口径刻意保守（宁可判 weak 让模型重查，也不假装 good）：
+#   · 相关性只看**检索词覆盖率**（标题权重高于摘要），不做语义相似度 ——
+#     语义模型要额外依赖与延迟，而覆盖率已足以区分「问就业政策返回节假日安排」。
+#   · 权威站点只给小额加成，且**必须在有命中**时才加 —— 否则 gov.cn 上的无关页面
+#     也会拿高分，那比不打分更糟。
+#   · 判 irrelevant 时不返回空列表，仍把结果给模型，但 advice 明确要求改写检索词重查，
+#     严禁把跑题结果拼进答案。
+
+# site: 站点限定语法（Bing 原生支持，这里只负责解析 + 回显 + 命中标记）
+_SITE_RE = re.compile(r"\bsite:(\S+)", re.I)
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]+")
+_WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# 停用词：出现在任何查询里都不代表主题命中，计分时剔除
+_STOP_TERMS = frozenset({
+    "的", "了", "和", "与", "及", "在", "是", "有", "和", "或", "对", "中", "上", "下",
+    "什么", "怎么", "如何", "请问", "一下", "帮我", "请", "能", "会", "吗", "呢",
+    "最新", "今年", "目前", "现在", "介绍", "说说", "讲讲", "查", "查一下", "搜索",
+    "the", "and", "for", "of", "in", "on", "to", "a", "an", "is", "are", "what", "how",
+})
+# 权威站点后缀（政府 / 教育 / 科研 / 官方组织）。命中只加小额分，不单独定性。
+_AUTHORITY_SUFFIXES = (
+    "gov.cn", "edu.cn", "ac.cn", "org.cn", "mil.cn", "gov", "edu",
+    "who.int", "oecd.org", "ilo.org", "unesco.org",
+)
+_MAX_TERMS = 12
+
+
+def _split_site(query: str) -> tuple[str, str]:
+    """把 ``site:domain`` 从查询里摘出来，返回 (去掉 site 的查询, 站点)。
+
+    站点去掉协议与路径，只留 host；写不出 host 就当作没有限定（不猜）。
+    """
+    q = str(query or "")
+    m = _SITE_RE.search(q)
+    if not m:
+        return q.strip(), ""
+    raw = m.group(1).strip().strip("\"'").lower()
+    if raw.startswith("http://") or raw.startswith("https://"):
+        raw = urlparse(raw).hostname or ""
+    else:
+        raw = raw.split("/")[0]          # site:gov.cn/xxgk → gov.cn
+    raw = raw.lstrip(".")
+    if not raw or "." not in raw:
+        return _SITE_RE.sub(" ", q).strip(), ""
+    return _SITE_RE.sub(" ", q).strip(), raw
+
+
+def _query_terms(query: str) -> list[str]:
+    """把检索词拆成计分用的词项（去 site、去停用词、去重、限量）。
+
+    中文按**双字切片**切（不引入分词依赖）：「就业政策」→ 就业/业政/政策。
+    切片会带一点噪声，但覆盖率是「命中越多越高」，噪声只会稀释分母，
+    不会让跑题结果虚高 —— 方向是安全的。
+
+    单字中文与纯数字（年份/编号）**不计分**：实测「2026年 就业政策」里的 2026 与「年」
+    几乎出现在任何一条结果里，会把「2026年节假日安排」这类完全跑题的条目抬到 weak，
+    而那正是本次要消灭的误判。年份仍然留在**查询串**里交给搜索引擎做时间过滤。
+    """
+    q, _ = _split_site(query)
+    out: list[str] = []
+    for chunk in _CJK_RE.findall(q):
+        chunk = chunk.strip()
+        if len(chunk) < 3:               # 单字/双字整词保留（如「就业」），单字丢弃
+            if len(chunk) == 2 and chunk not in _STOP_TERMS:
+                out.append(chunk)
+            continue
+        for i in range(len(chunk) - 1):
+            term = chunk[i:i + 2]
+            if term not in _STOP_TERMS:
+                out.append(term)
+    for w in _WORD_RE.findall(q):
+        w = w.lower()
+        if len(w) >= 2 and not w.isdigit() and w not in _STOP_TERMS:
+            out.append(w)
+    dedup: list[str] = []
+    for t in out:
+        if t not in dedup:
+            dedup.append(t)
+    return dedup[:_MAX_TERMS]
+
+
+def _host_of(url: str) -> str:
+    try:
+        return (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _is_authority(host: str) -> bool:
+    h = (host or "").lower()
+    if not h:
+        return False
+    return any(h == s or h.endswith("." + s) for s in _AUTHORITY_SUFFIXES)
+
+
+def _score_result(result: dict, terms: list[str], site: str) -> dict:
+    """给单条结果补 score / authority / matchedTerms / siteMatch（不改动原有字段）。"""
+    title = str(result.get("title") or "").lower()
+    snippet = str(result.get("snippet") or "").lower()
+    host = _host_of(str(result.get("url") or ""))
+    matched = [t for t in terms if t in title or t in snippet]
+    title_hits = sum(1 for t in terms if t in title)
+    coverage = (title_hits * 2 + len(matched)) / (3 * len(terms)) if terms else 0.0
+    authority = _is_authority(host)
+    site_match = bool(site) and (host == site or host.endswith("." + site))
+    score = coverage * 0.85
+    if matched and authority:
+        score += 0.15
+    if site and not site_match:
+        score *= 0.5          # 明确限定了站点却没命中：大幅降权，但不直接丢弃
+    out = dict(result)
+    out["score"] = round(min(1.0, score), 3)
+    out["authority"] = authority
+    out["siteMatch"] = site_match
+    out["matchedTerms"] = matched[:8]
+    return out
+
+
+def _judge(scored: list[dict]) -> dict:
+    """整体判定：good / weak / irrelevant + 给模型的一句话建议。"""
+    if not scored:
+        return {"verdict": "irrelevant", "max": 0.0, "avg": 0.0, "goodCount": 0,
+                "authorityCount": 0,
+                "advice": "本轮没有可用结果：必须改写检索词重查，或如实说明未检索到公开资料。"}
+    scores = [float(r.get("score") or 0.0) for r in scored]
+    mx = max(scores)
+    avg = sum(scores) / len(scores)
+    good = sum(1 for s in scores if s >= 0.45)
+    auth = sum(1 for r in scored if r.get("authority"))
+    if mx >= 0.45:
+        verdict = "good"
+        advice = ("已有切题结果：优先采用 score 高且 authority=true 的条目作答，"
+                  "并按数据源名称标注来源；细节不足时对高分行调用 web_fetch。")
+    elif mx >= 0.2:
+        verdict = "weak"
+        advice = ("相关性偏低：改写检索词（核心主题词 + 权威定向词，必要时加 site: 限定）"
+                  "再查一轮，最多重试 2 轮；仍不足则按证据不足作答并说明局限。")
+    else:
+        verdict = "irrelevant"
+        advice = ("本轮结果与问题基本无关：不得据此作答，也不得判定「网上没有」——"
+                  "必须改写检索词重查（去掉噪声词、换核心主题词、加 site: 权威站点）。")
+    return {"verdict": verdict, "max": round(mx, 3), "avg": round(avg, 3),
+            "goodCount": good, "authorityCount": auth, "advice": advice}
+
+
+def _log_eval(query: str, site: str, terms: list[str], scored: list[dict], verdict: dict) -> None:
+    """评估日志（用户要求分开打印）：检索词 / 每条打分 / 分支判定理由。"""
+    logger.info("[search-eval] 检索词=%s site=%s 词项=%s", query, site or "-", terms)
+    for i, r in enumerate(scored, 1):
+        logger.info("[search-eval] #%d score=%s authority=%s siteMatch=%s host=%s title=%s",
+                    i, r.get("score"), r.get("authority"), r.get("siteMatch"),
+                    _host_of(str(r.get("url") or "")) or "-", str(r.get("title") or "")[:60])
+    logger.info("[search-eval] 判定=%s max=%s avg=%s good=%s authority=%s 理由=%s",
+                verdict.get("verdict"), verdict.get("max"), verdict.get("avg"),
+                verdict.get("goodCount"), verdict.get("authorityCount"), verdict.get("advice"))
+
+
+
 async def run_image_search(query: str, count: int = 6) -> dict:
     """联网搜图片。返回可展示的缩略图 + 来源站原图 + 出处，失败抛 RuntimeError。"""
     q = (query or "").strip()
@@ -421,12 +602,89 @@ async def run_image_search(query: str, count: int = 6) -> dict:
     raise RuntimeError(last or "图片搜索失败")
 
 
-async def run_search(query: str, count: int = 6) -> dict:
-    """联网搜索。返回 {...} 或抛 RuntimeError（由 invoke 包装成 ok=False）。"""
+async def run_search(query: str, count: int = 6, top_k: int | None = None) -> dict:
+    """联网搜索。返回 {...} 或抛 RuntimeError（由 invoke 包装成 ok=False）。
+
+    ``top_k``（2026-12-05）：候选条数上限，1-20。与 ``count`` 并存时取较大者 ——
+    兼容既有调用方（只传 count）与新链路（要更多候选再按 score 取舍）。
+    """
     q = (query or "").strip()
     if not q:
         raise RuntimeError("搜索词为空")
     limit = _safe_int(count, 6, 1, 10)
+    if top_k is not None:
+        limit = max(limit, _safe_int(top_k, 8, 1, 20))
+    data = await _search_once(q, limit)
+    # —— 跑题时的确定性兜底（2026-12-05 真机实测）——
+    # 实测 Bing 对多词中文查询会退化成「只按第一个词检索」：「新职业 报告」返回的是
+    # 「新」的词典释义，「2026年 就业政策」返回节假日安排。这类结果**不是**「网上没有」，
+    # 而是查询形态问题 —— 让模型自己改写要再花一整轮（还可能改错），这里在工具内
+    # 先做一次**缩短重查**：取最长的中文词组（最具体的名词短语）单独检索，site: 保留。
+    # 只重试一次，且只在 verdict=irrelevant 时触发（弱/好结果不浪费请求）。
+    if (data.get("relevance") or {}).get("verdict") == "irrelevant":
+        for short in _shorten_queries(q):
+            try:
+                retry = await _search_once(short, limit)
+            except RuntimeError as exc:
+                logger.info("[search-eval] 缩短重查失败 query=%s：%s", short, exc)
+                continue
+            better = float((retry.get("relevance") or {}).get("max") or 0) > \
+                float((data.get("relevance") or {}).get("max") or 0)
+            logger.info("[search-eval] 缩短重查 %s→%s better=%s verdict=%s",
+                        q, short, better, (retry.get("relevance") or {}).get("verdict"))
+            if better:
+                retry["rewrittenFrom"] = q
+                return retry
+            # 候选用尽前若已不是「跑题」，就停手，别为提分继续打请求
+            if (retry.get("relevance") or {}).get("verdict") != "irrelevant":
+                break
+    return data
+
+
+def _shorten_queries(query: str) -> list[str]:
+    """跑题时的确定性重查候选（最多 2 个），site: 限定保留。
+
+    实测依据（2026-12-05 真机）：
+      · 「2026年 就业政策 补贴」→ 取最长词组「就业政策」⇒ 命中；
+      · 「介绍未来5年潜力大的3个新职业」是**无空格长句**，最长词组是「年潜力大的」（噪声），
+        而中文核心名词通常落在**句末**（「个新职业」→ 新职业）⇒ 补一个句末候选。
+    两个候选按顺序试，一旦不再是「跑题」就停 —— 请求量有界（首查 + 最多 2 次）。
+    """
+    plain, site = _split_site(query)
+    chunks = [c for c in _CJK_RE.findall(plain)
+              if len(c) >= 2 and c not in _STOP_TERMS]
+    if not chunks:
+        return []
+    suffix = f" site:{site}" if site else ""
+    plain_stripped = plain.strip()
+    cands: list[str] = []
+    longest = max(chunks, key=len)
+    # 最长词组：只在它确实比原查询短（还有别的东西可丢）时才用
+    if longest != plain_stripped:
+        cands.append(longest)
+    # 句末核心词：只在有多个词组时才截（单个词组截尾只会把词切坏）
+    if len(chunks) >= 2:
+        cands.append(chunks[-1][-3:])
+    out: list[str] = []
+    for c in cands:
+        if len(c) < 2:
+            continue
+        s = (c + suffix).strip()
+        if s != query.strip() and s not in out:
+            out.append(s)
+    return out[:2]
+
+
+def _shorten_query(query: str) -> str:
+    """第一个重查候选（保留给单测与旧调用点）。"""
+    cands = _shorten_queries(query)
+    return cands[0] if cands else ""
+
+
+async def _search_once(q: str, limit: int) -> dict:
+    """打一次搜索（含双 host 兜底），返回带打分与判定的结果字典；全失败抛 RuntimeError。"""
+    _plain, site = _split_site(q)
+    terms = _query_terms(q)
     last = ""
     for host in _HOSTS:
         url = (f"{host}?q={quote_plus(q)}&count={limit}"
@@ -448,8 +706,16 @@ async def run_search(query: str, count: int = 6) -> dict:
                     imgs = list(pic.get("images") or [])
                 except Exception as exc:              # noqa: BLE001
                     logger.warning("web_search 附带图片搜索失败 query=%s：%s", q, exc)
-            return {"query": q, "engine": urlparse(host).netloc, "count": len(results),
-                    "results": results,
+            scored = [_score_result(r, terms, site) for r in results]
+            # 高分在前：模型从上往下读，弱模型尤其需要「第一条就是最该用的」。
+            scored.sort(key=lambda r: float(r.get("score") or 0.0), reverse=True)
+            verdict = _judge(scored)
+            _log_eval(q, site, terms, scored, verdict)
+            return {"query": q, "engine": urlparse(host).netloc, "count": len(scored),
+                    "siteFilter": site,
+                    "terms": terms,
+                    "relevance": verdict,
+                    "results": scored,
                     # images 恒为「可展示地址」：可能来自页面 murl，也可能来自图片搜索的
                     # Bing 缩略图。results[*].image 字段仍保留既有语义，不回归。
                     "images": imgs,
@@ -485,7 +751,8 @@ async def invoke(name: str, arguments: dict) -> tuple[bool, object, str | None]:
     args = arguments or {}
     try:
         if name == WEB_SEARCH_TOOL_NAME:
-            data = await run_search(str(args.get("query") or ""), args.get("count") or 6)
+            data = await run_search(str(args.get("query") or ""), args.get("count") or 6,
+                                    args.get("top_k"))
             return True, data, None
         if name == WEB_FETCH_TOOL_NAME:
             data = await run_fetch(str(args.get("url") or ""), args.get("max_chars") or 3000)

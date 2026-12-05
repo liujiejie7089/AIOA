@@ -43,6 +43,9 @@ class RunState(TypedDict, total=False):
 
     # ---- 循环态 ----
     agent_rounds: int            # 已调模型的次数
+    # 已发起的联网搜索轮数（web_search / web_image_search 计 1，web_fetch 不计）。
+    # 上限 tools.client.MAX_SEARCH_ROUNDS（3）：首查 + 最多 2 次改写重查，防无限循环搜索。
+    search_rounds: int
     allow_tools: bool            # 本次 agent 调用是否挂工具（达到上限后为 False）
     pending_calls: list[dict]    # 本轮模型给出的 tool_calls
     content_parts: list[str]     # 正文分片（累计）
