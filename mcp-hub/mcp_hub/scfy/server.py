@@ -221,17 +221,64 @@ async def _authorize(ctx: "Context | None", tool: str) -> _Verdict:
 # 两条判据：**按字段名**（phone/mobile/tel/idcard/…）与**按值特征**（18 位身份证、
 # 11 位手机号），后者兜住「简介、备注」这类自由文本里夹带的号码。
 # 只脱敏、不拒绝查询：名录类数据本身是公开信息，业务需要能查；敏感字段降到不可用即可。
-# ---------------------------------------------------------------------------
+#
+# 2026-12-06（full-audit-2026-12-06 H2）：补 `address` / `postcode`。
+# 起因：新增的 inheritor_type_circular* 会**整行返回传承人档案**，实测一行里
+# `address='成都市浣花南路268号'`、`postcode='610072'` 原样进了模型上下文 ——
+# 精确到门牌号的住址比电话更可定位到人。旧 69 个工具只返回名录公开字段，没有这个面。
+#
+# **绝不能把 `addr` 并进来**：实测 shop_address_distribution / health_base_list 的
+# `addr`/`addr_id` 是**商户与基地地址（公开业务数据）**，加进去会把工坊地址一起打码，
+# 直接破坏业务可用性。个人住址字段名是 `address`，商户是 `addr` —— 这个区分必须保住。
 _PII_KEY_RE = re.compile(r"(id_?card|identity|card_?no|cert_?no|phone|mobile|tel|"
-                         r"contact|wechat|wx_?no|email|身份证|电话|手机)", re.I)
+                         r"contact|wechat|wx_?no|email|address|postcode|"
+                         r"身份证|电话|手机|住址|地址|邮编)", re.I)
 # 18 位身份证：6 位地址码 + 8 位生日 + 3 位顺序 + 校验位（数字或 X）
 _ID_RE = re.compile(r"(?<![\d])(\d{6})(\d{8})(\d{3}[\dXx])(?![\d])")
 # 11 位手机号（中国大陆）
 _PHONE_RE = re.compile(r"(?<![\d])(1[3-9]\d)(\d{4})(\d{4})(?![\d])")
 
+# GB 11643 身份证校验位权重与映射（mod 11-2）
+_ID_WEIGHTS = (7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2)
+_ID_CHECK_CODES = "10X98765432"
+
+
+def _is_real_id_card(digits: str) -> bool:
+    """判断 18 位数字串是否**真的**是身份证（出生日期合法 + 校验位正确）。
+
+    2026-12-06（full-audit-2026-12-06 M1）：原来只按「18 位连续数字」就整段打码，
+    把雪花算法主键 `241917233528307712`（create_user）当成身份证打成 `241917********7712`，
+    导致工具结果里再也看不出是谁创建/修改了档案。
+    加这层判据后：真身份证照样脱敏，业务 id 不再被误伤。
+
+    末位必须允许 X/x —— 校验位为 10 时用 X 表示（如 11010519491231002X），
+    先前的 `isdigit()` 会把这类**合法身份证**直接排除掉，等于漏脱敏。
+    """
+    if len(digits) != 18:
+        return False
+    if not digits[:17].isdigit() or not (digits[17].isdigit() or digits[17] in "Xx"):
+        return False
+    # 出生日期段（第 7-14 位）必须是合法日期
+    birth = digits[6:14]
+    try:
+        y, m, d = int(birth[0:4]), int(birth[4:6]), int(birth[6:8])
+        if not (1900 <= y <= 2100 and 1 <= m <= 12 and 1 <= d <= 31):
+            return False
+    except ValueError:
+        return False
+    # 校验位：前 17 位加权求和 mod 11 → 映射表
+    total = sum(int(digits[i]) * _ID_WEIGHTS[i] for i in range(17))
+    return digits[17].upper() == _ID_CHECK_CODES[total % 11]
+
 
 def _mask_id(s: str) -> str:
-    return _ID_RE.sub(lambda m: m.group(1) + "*" * 8 + m.group(3), s)
+    def _sub(m: re.Match) -> str:
+        raw = m.group(0)
+        # 只有「看起来真是身份证」才打码，否则原样返回（业务 id 不能被误伤）
+        if not _is_real_id_card(raw):
+            return raw
+        return m.group(1) + "*" * 8 + m.group(3)
+    return _ID_RE.sub(_sub, s)
 
 
 def _mask_phone(s: str) -> str:
@@ -291,6 +338,132 @@ def _coerce(value: Any, ptype: str) -> Any:
     return value
 
 
+# ---------------------------------------------------------------------------
+# 回包体积守卫（2026-12-06，full-audit-2026-12-06 H1）
+#
+# 事故：新增的 inheritor_type_circular（area=四川省）单次返回 **203,692 字符 ≈ 6.8 万 token**，
+# 而原有截断只判断 `isinstance(data, list) and len(data) > 50` —— 本接口的 data 是
+# `{total, data:[...], projectTypeMap, name}`，**顶层是 dict，整段截断被完全跳过**
+# （实测 truncated=None）。单轮最多 4 次 MCP 调用，两次撞上即顶穿 128k 上下文。
+#
+# 为什么不能只把 `isinstance` 改成「下钻找 list」：即使按条数截到 50 条，
+# 50 × 5,975 字符 = 29.9 万字符仍然爆炸。真正的量纲是**字符**，不是条数。
+#
+# 两层处理，顺序不能反：
+#   1. **先裁超长字符串字段**：scfy 的 features/survival/object_place/environment 这类
+#      项目简介单条就有数千字，而用户问「有哪些项目」只需要名称/编号/门类。
+#      先裁到 200 字符，一个 37 行的列表就从 20 万降到 3 万，且**不影响回答问题**。
+#   2. **再按字符预算裁列表**：超预算就按「能放下多少条」截断，并显式标记 truncated。
+#
+# 必须显式告知被截断（truncated / totalItems / omittedFields）：否则模型会把
+# 「被截断」当成「数据就这些」—— 与本仓「空集不等于没有」是同一个纪律。
+# SCFY_MAX_RESULT_CHARS=0 可整体关闭（回滚开关，无需改代码）。
+# ---------------------------------------------------------------------------
+_MAX_RESULT_CHARS = int(os.environ.get("SCFY_MAX_RESULT_CHARS", "12000") or 0)
+_MAX_STR_CHARS = int(os.environ.get("SCFY_MAX_STR_CHARS", "200") or 0)
+
+
+def _json_len(obj: Any) -> int:
+    try:
+        return len(json.dumps(obj, ensure_ascii=False, default=str))
+    except Exception:  # noqa: BLE001
+        return len(str(obj))
+
+
+def _clip_long_strings(obj: Any, limit: int, counter: "list[int]") -> Any:
+    """递归把超长字符串裁到 limit 字符，并在末尾标注被裁长度。
+
+    只裁「值」，不裁键；列表与字典递归。返回新对象，不改原对象（缓存/审计要拿原值）。
+    """
+    if limit <= 0:
+        return obj
+    if isinstance(obj, dict):
+        return {k: _clip_long_strings(v, limit, counter) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_clip_long_strings(x, limit, counter) for x in obj]
+    if isinstance(obj, str) and len(obj) > limit:
+        counter[0] += 1
+        return obj[:limit] + f"…（原文 {len(obj)} 字，已截断）"
+    return obj
+
+
+def _iter_lists(obj: Any, path: str = "", depth: int = 0):
+    """找出对象里所有「可能承载多行数据」的 list，带上 path 便于报告从哪截的。
+
+    只下钻两层（顶层 list、dict 直接值、dict→dict→list）：scfy 的分页结构最深就是
+    `{pager:{list:[...]}}` 和 `{total,data:[...]}`，再深下去属于个例，按字符串裁剪兜底即可。
+    """
+    if depth > 2:
+        return
+    if isinstance(obj, list):
+        yield path or "<root>", obj
+        return
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            sub = f"{path}.{k}" if path else k
+            if isinstance(v, list):
+                yield sub, v
+            elif isinstance(v, dict):
+                yield from _iter_lists(v, sub, depth + 1)
+
+
+def _set_by_path(obj: Any, path: str, value: Any) -> Any:
+    """按 `_iter_lists` 产生的 path 写回（path 用 `.` 分隔；`<root>` 表示顶层）。"""
+    if path == "<root>":
+        return value
+    head, _, rest = path.partition(".")
+    if isinstance(obj, dict):
+        out = dict(obj)
+        out[head] = _set_by_path(obj[head], rest, value) if rest else value
+        return out
+    return obj
+
+
+def _guard_payload(data: Any) -> tuple[Any, dict]:
+    """回包体积守卫：先裁超长字符串，再按字符预算裁列表。返回 (新数据, 元信息)。"""
+    meta: dict[str, Any] = {}
+    if _MAX_RESULT_CHARS <= 0:
+        return data, meta
+
+    before = _json_len(data)
+    if before <= _MAX_RESULT_CHARS:
+        return data, meta
+
+    # 第一层：裁超长字符串（项目简介类字段）
+    clipped = [0]
+    data = _clip_long_strings(data, _MAX_STR_CHARS, clipped)
+    if clipped[0]:
+        meta["clippedFields"] = clipped[0]
+
+    # 第二层：按预算裁列表
+    if _json_len(data) > _MAX_RESULT_CHARS:
+        candidates = sorted(_iter_lists(data), key=lambda kv: _json_len(kv[1]), reverse=True)
+        omitted: list[str] = []
+        for path, items in candidates:
+            if _json_len(data) <= _MAX_RESULT_CHARS:
+                break
+            if not items:
+                continue
+            # 按「每条平均长度」估算能放多少条，至少保留 1 条
+            per_item = max(1, _json_len(items) // max(1, len(items)))
+            allowed = max(1, (_MAX_RESULT_CHARS - (_json_len(data) - _json_len(items))) // per_item)
+            if allowed < len(items):
+                data = _set_by_path(data, path, items[:allowed])
+                omitted.append(f"{path}:{allowed}/{len(items)}")
+                meta["totalItems"] = len(items)
+        if omitted:
+            meta["truncated"] = True
+            meta["omittedFields"] = omitted
+
+    if "truncated" not in meta and (clipped[0] or _json_len(data) < before):
+        # 只裁了长文本、没砍行：也要让模型知道内容被压缩过
+        meta["truncated"] = False
+        meta["compressed"] = True
+    meta["originalChars"] = before
+    meta["resultChars"] = _json_len(data)
+    return data, meta
+
+
 async def _call(endpoint_id: str, _base_override: "str | None" = None,
                 **kwargs: Any) -> dict:
     tool = catalog.BY_NAME[endpoint_id]
@@ -342,15 +515,20 @@ async def _call(endpoint_id: str, _base_override: "str | None" = None,
         # 之后的缓存、审计、模型上下文拿到的都已经是掩码值。
         _pii = [0]
         data = _mask_pii(data, _pii)
+        # 体积守卫必须在脱敏之后：先把敏感值遮掉，再决定裁哪里，避免把掩码后的长度
+        # 当成原文长度做预算估算（也避免先裁后脱敏时把掩码块裁断）。
+        data, _guard = _guard_payload(data)
         out: dict[str, Any] = {"ok": True, "serverCode": SERVER_CODE, "tool": endpoint_id,
                                "endpoint": tool["path"], "source": "scfy", "data": data}
         if _pii[0]:
             out["piiMasked"] = _pii[0]
             logger.info("scfy 已脱敏 %d 处个人信息（%s）", _pii[0], endpoint_id)
-        if isinstance(data, list) and len(data) > 50:
-            out["truncated"] = True
-            out["totalItems"] = len(data)
-            out["data"] = data[:50]
+        if _guard:
+            out.update(_guard)
+            if _guard.get("truncated"):
+                logger.info("scfy 回包超预算已截断（%s）：%s -> %s 字符，%s",
+                            endpoint_id, _guard.get("originalChars"),
+                            _guard.get("resultChars"), _guard.get("omittedFields"))
         _cache_put(ckey, out)      # 只缓存成功结果；失败不缓存（一次抖动别放大成整分钟故障）
         return out
     except Exception as exc:

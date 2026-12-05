@@ -636,12 +636,17 @@ public final class ScfyCatalog {
             // area 必填且接受「四川省」；市州必须简称。
             ScfyEndpoint.mcpOnly("inheritor_type_circular", "项目统计", "/nmch/projectStatistics",
                     "/getInheritorTypeCircular",
-                    "查指定市州（或全省）纳入统计的非遗项目清单（项目名、编号、门类、批次、所属区县），"
-                            + "回答「这个市州统计口径下有哪些项目」。",
+                    "查指定市州（或全省）统计口径下的传承人档案行"
+                            + "（姓名、性别、民族、出生年月、从业门类、关联项目、保护单位、区县、批次），"
+                            + "回答「这个市州纳统的传承人有哪些」。",
                     List.of(circularArea()),
                     "2026-12-06 双环境实测：成都市 11 条 / 甘孜州 28 / 阿坝州 24 / 凉山州 21 / 全省 139。"
                             + "**内网比公网全**（成都内网 11 vs 公网 5）。"
-                            + "注意本接口返回的是项目清单而非聚合数值，name 字段恒为「类别」，不具区分意义。"),
+                            + "注意本接口返回的是**传承人档案行**（含 id_card/telephone/address 等个人字段，"
+                            + "由 MCP hub 统一脱敏），不是项目清单；`name` 字段恒为「类别」、不具区分意义。"
+                            + "要查名录项目清单请用 nmch_project_type_circular_info_list。"
+                            + "**每行含数千字的项目简介长文，单次全量调用可达 20 万字符** —— "
+                            + "问「有哪些」类问题请优先用分页版的 inheritor_type_circular_info_list。"),
             ScfyEndpoint.mcpOnly("inheritor_type_circular_info_list", "项目统计", "/nmch/projectStatistics",
                     "/getInheritorTypeCircularInfoList",
                     "查指定市州（或全省）统计口径下的传承人明细分页列表"
