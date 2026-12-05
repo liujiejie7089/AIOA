@@ -172,7 +172,16 @@ def main() -> int:
                          "feiyi-corner-left-bottom.png", "feiyi-corner-right-bottom.png",
                          "feiyi-bg-tile.png", "feiyi-input-bg.png", "feiyi-nav-bg.png")
         }
-        shot(page, "01", "feiyi-home", "四川非遗租户首页：蜀锦花纹 1:1 + 无题签")
+        result["assetPixels"] = page.evaluate("""async () => {
+            const names = ['feiyi-stage-shujin.jpg', 'feiyi-bg-tile.png', 'feiyi-input-bg.png'];
+            return await Promise.all(names.map(n => new Promise(resolve => {
+                const img = new Image();
+                img.onload = () => resolve([n, img.naturalWidth, img.naturalHeight]);
+                img.onerror = () => resolve([n, 0, 0]);
+                img.src = '/assets/' + n;
+            })));
+        }""")
+        shot(page, "01", "feiyi-home", "四川非遗租户首页：重绘清晰纹样 + 无题签")
         print("FEIYI", json.dumps(f, ensure_ascii=False))
 
         page.evaluate("() => { const r=document.getElementById('oaRobot'); if(r) r.classList.add('waving'); }")
@@ -266,6 +275,12 @@ def main() -> int:
     checks.append(("底部导航竹叶/芙蓉花纹 1:1", "feiyi-nav-bg.png" in (f["navDecoBg"] or "")))
     checks.append(("花纹素材全部可访问", all(v == 200 for v in result["assets"].values()),
                    str(result["assets"])))
+    pixels = {n: (w, h) for n, w, h in result["assetPixels"]}
+    checks.append(("纹样为高清重绘非截图放大",
+                   pixels.get("feiyi-stage-shujin.jpg") == (1920, 1080)
+                   and pixels.get("feiyi-bg-tile.png") == (240, 240)
+                   and pixels.get("feiyi-input-bg.png") == (1200, 100),
+                   str(pixels)))
     checks.append(("输入栏暖金描边", "201, 160, 99" in (f["inputBorder"] or ""),
                    f"border={f['inputBorder']}"))
     checks.append(("底部导航顺序与首页朱砂高亮",

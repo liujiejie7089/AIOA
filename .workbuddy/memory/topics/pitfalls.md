@@ -2479,3 +2479,16 @@ org_* / tenant_resource_pool / connector_tenant_access 等），必须 `resolveT
 另一坑：改侧栏背景写 `.feiyi-tenant .oa .tabbar`，实测 computedStyle 仍是旧的
 radial-gradient——因为已有 `.feiyi-tenant .oa #oaTabs` 带 ID，特异度更高。
 新增覆盖规则要复用同一 ID 选择器，并在源码顺序上靠后。验收直接读 computedStyle。
+
+## 143. 从低清设计截图抠花纹必然发糊；要「清晰+非遗特色」就得重绘
+
+2026-12-05 从 459px 用户截图抠出的云纹/竹叶/角花，铺到 1280 屏上发糊、
+四角像贴纸，用户明确要求重做。正解：
+- 用 Pillow 以 3× 分辨率画矢量式线稿（菱格、回纹、竹叶、芙蓉、如意云），
+  LANCZOS 降采样输出 240×240 无缝块；不要截图放大。
+- 角花从「大朵芙蓉色块」改成细线小纹样，alpha 降到 ~50–80/255，
+  四角存在感明显减弱但仍在。
+- 背景直接用用户指定的原始 1920×1080 图（本例 `jiuzhaigou161.jpg` 与仓库
+  `feiyi-jiuzhaigou.jpg` 像素 diff=0），别再中心裁方+罩色生成低清派生图。
+- 验收加**像素断言**（浏览器里 `new Image()` 读 naturalWidth/Height），
+  确保素材是高清重绘而不是又把老图换了个名字。

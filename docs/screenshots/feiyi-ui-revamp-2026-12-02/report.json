@@ -34,7 +34,7 @@
     "inputBg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-bg.png\"), linear-gradient(rgb(255, 253, 247), rgb(248, 241, 226))",
     "navDecoBg": "url(\"http://127.0.0.1:5181/assets/feiyi-nav-bg.png\")",
     "screenBg": "url(\"http://127.0.0.1:5181/assets/feiyi-corner-left.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-left-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-bg-tile.png\"), none",
-    "screenSize": "170px 62px, 170px 62px, 170px 62px, 170px 62px, 120px 120px, auto",
+    "screenSize": "170px 62px, 170px 62px, 170px 62px, 170px 62px, 240px 240px, auto",
     "sideBg": "linear-gradient(rgb(251, 246, 236), rgb(243, 233, 214))",
     "chipBoxes": [
       [
@@ -233,6 +233,11 @@
       "detail": "{'feiyi-panda.webp': 200, 'feiyi-stage-shujin.jpg': 200, 'feiyi-corner-left.png': 200, 'feiyi-corner-right.png': 200, 'feiyi-corner-left-bottom.png': 200, 'feiyi-corner-right-bottom.png': 200, 'feiyi-bg-tile.png': 200, 'feiyi-input-bg.png': 200, 'feiyi-nav-bg.png': 200}"
     },
     {
+      "name": "纹样为高清重绘非截图放大",
+      "pass": true,
+      "detail": "{'feiyi-stage-shujin.jpg': (1920, 1080), 'feiyi-bg-tile.png': (240, 240), 'feiyi-input-bg.png': (1200, 100)}"
+    },
+    {
       "name": "输入栏暖金描边",
       "pass": true,
       "detail": "border=rgb(201, 160, 99)"
@@ -287,7 +292,7 @@
     {
       "no": "01",
       "name": "feiyi-home",
-      "note": "四川非遗租户首页：蜀锦花纹 1:1 + 无题签",
+      "note": "四川非遗租户首页：重绘清晰纹样 + 无题签",
       "shot": "docs/screenshots/feiyi-ui-revamp-2026-12-02/01-feiyi-home.png"
     },
     {
@@ -326,6 +331,23 @@
     "feiyi-input-bg.png": 200,
     "feiyi-nav-bg.png": 200
   },
+  "assetPixels": [
+    [
+      "feiyi-stage-shujin.jpg",
+      1920,
+      1080
+    ],
+    [
+      "feiyi-bg-tile.png",
+      240,
+      240
+    ],
+    [
+      "feiyi-input-bg.png",
+      1200,
+      100
+    ]
+  ],
   "waveAnimName": "panda-wave",
   "sceneClickFilled": true,
   "pc": {
