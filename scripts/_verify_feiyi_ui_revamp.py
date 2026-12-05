@@ -122,6 +122,9 @@ def probe(page) -> dict:
           inputBg: box ? getComputedStyle(box).backgroundImage : '',
           navDecoBg: nav ? getComputedStyle(nav, '::before').backgroundImage : '',
           screenBg: screen ? getComputedStyle(screen).backgroundImage : '',
+          screenSize: screen ? getComputedStyle(screen).backgroundSize : '',
+          sideBg: (() => { const s=document.querySelector('.oa .tabbar');
+                           return s ? getComputedStyle(s).backgroundImage : ''; })(),
           chipBoxes: chips.filter(vis).map(c => {
             const r = c.getBoundingClientRect();
             return [Math.round(r.width), Math.round(r.height), getComputedStyle(c).paddingLeft];
@@ -233,14 +236,17 @@ def main() -> int:
                    f"font={f['titleFont']} fill={f['titleFill']}"))
     checks.append(("主图花纹来自参考图 1:1", "feiyi-stage-shujin.jpg" in (f["stageBg"] or "")
                    and f["decoCount"] == 0, f"bg={f['stageBg'][:120]}"))
-    checks.append(("PC 端主图保持方形构图", (result["pc"] or {}).get("stageSize") == "contain",
-                   f"size={(result['pc'] or {}).get('stageSize')}"))
     pc = result["pc"]
+    checks.append(("PC 主图铺满整块内容区", "feiyi-stage-shujin.jpg" in (pc.get("screenBg") or "")
+                   and "cover" in (pc.get("screenSize") or "")
+                   and pc.get("stageBg") == "none",
+                   f"size={pc.get('screenSize')} stage={pc.get('stageBg')}"))
     checks.append(("PC 四角花纹对称且暗纹贯穿背景",
                    all(k in (pc.get("screenBg") or "") for k in (
                        "feiyi-corner-left.png", "feiyi-corner-right.png",
-                       "feiyi-corner-left-bottom.png", "feiyi-corner-right-bottom.png",
-                       "feiyi-bg-tile.png")), f"bg={(pc.get('screenBg') or '')[:160]}"))
+                       "feiyi-corner-left-bottom.png", "feiyi-corner-right-bottom.png"))
+                   and "feiyi-bg-tile.png" in (pc.get("sideBg") or ""),
+                   f"bg={(pc.get('screenBg') or '')[:160]} side={(pc.get('sideBg') or '')[:80]}"))
     checks.append(("PC 快问按钮紧凑无多余留白",
                    len(pc.get("chipBoxes") or []) == 4
                    and all(80 <= w <= 170 and h <= 36 and pad == "13px"

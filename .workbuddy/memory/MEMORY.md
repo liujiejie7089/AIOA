@@ -49,7 +49,7 @@
 | **租户重置密码/登录失效（主键≠tenant_id）** | `resetAdminPassword`/`changeStatus`/`AuthService.tenantNameOf` 三处把 sys_tenant 主键当业务号 ⇒ 404重置失败/停用账号没冻结/租户名"未知" · 统一 `resolveTenantId`+按 tenant_id 列查 · `_verify_tenant_id_mixup_fix.py`(10) · 截图 `tenant-reset-pwd-fix-2026-12-05/` · pitfalls 139 · commit 7e500ea · `2026-12-05` |
 | **非遗首页 v3 水墨栖熊猫+生产素材漏包** | `user-client/index.html` 九寨沟背景(assets/feiyi-jiuzhaigou.jpg)+熊猫92%瘦身(原105%突兀)+脚下三圈水面涟漪(idle呼吸/waving扩散)+「四川非遗 数字推广大使」竹简题签+金线回纹角花 · **已删熊猫四周四卡**(查询入口保留底部 chips) · `Dockerfile.server` 补 COPY assets(原来只 COPY index.html⇒生产图全404) · `_verify_feiyi_ui_revamp.py`(17) · 截图 `feiyi-ui-revamp-2026-12-02/` · pitfalls 138 · commit 2410653/4024214 · `2026-12-03` |
 | **蜀锦风 UI 统一（本地+生产同源）** | 结构/熊猫位置/按钮数/导航顺序/比例全不变，只换视觉 · 标题宋体深墨棕→朱砂渐变 · 副标题「四川非遗数据一键查 ・ 项目/传承人/工坊/保护区」 · 4 胶囊「查非遗/找传承人/看手工作坊/了解生态保护」加权 grid 单行 · 云纹/竹叶/芙蓉 6 装饰+宣纸纹理 · 输入栏暖金描边+蜀绣暗纹 · `_verify_feiyi_ui_revamp.py`(21) · 截图 `07-shujin-390/07-shujin-pc` · commit d320e22 · `2026-12-05` |
-| **题签移除 + 花纹 1:1** | 删 `.panda-nameplate` · `_build_feiyi_shujin_assets.py` 从用户设计图提取素材（SIFT 对齐+线性配色抹熊猫，保留纹理）· 顶角花/输入栏织锦/手机导航花纹全用原图像素 · 主图手机 cover+PC contain 保四角花纹 · PC 三次反馈再补四角对称+菱格无缝平铺贯穿背景/侧栏、快问按内容收窄、思考/知识库蜀锦胶囊化（仅 ≥1024px）· `_verify_feiyi_ui_revamp.py`(29) · 截图 `01-feiyi-home/08-shujin-1to1-pc` · pitfalls 140 · `2026-12-05` |
+| **题签移除 + 花纹 1:1** | 删 `.panda-nameplate` · `_build_feiyi_shujin_assets.py` 从用户设计图提取素材（SIFT 对齐+线性配色抹熊猫，保留纹理）· 顶角花/输入栏织锦/手机导航花纹全用原图像素 · 主图手机 cover；**PC 红框指定整块内容区铺满**（screen 背景 cover + 宣纸渐层，stage 透明；推翻 contain 方形构图）· PC 三次反馈再补四角对称+菱格无缝平铺贯穿背景/侧栏、快问按内容收窄、思考/知识库蜀锦胶囊化（仅 ≥1024px）· `_verify_feiyi_ui_revamp.py`(29) · 截图 `01-feiyi-home/08-shujin-1to1-pc` · pitfalls 140 · `2026-12-05` |
 
 ## 最常踩（全文见 iron-rules）
 

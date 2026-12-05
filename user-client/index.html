@@ -2792,10 +2792,6 @@ body.kb-on .tabbar{display:none !important}
   -webkit-mask-image:linear-gradient(180deg, transparent 0, #000 12%, #000 88%, transparent 100%);
   mask-image:linear-gradient(180deg, transparent 0, #000 12%, #000 88%, transparent 100%);
 }
-/* PC 宽屏：保持参考图的方形主图构图，云纹/竹叶不被 cover 裁掉 */
-@media (min-width:720px){
-  .feiyi-tenant .oa .feiyi-stage-bg{background-size:contain}
-}
 /* 四角回纹角花：细金线直角纹，低调但点出「织锦/窗棂」的非遗工艺感 */
 .feiyi-tenant .oa .feiyi-stage-bg::before,
 .feiyi-tenant .oa .feiyi-stage-bg::after{
@@ -2961,11 +2957,30 @@ body.kb-on .tabbar{display:none !important}
     box-shadow:none; background:var(--surface-2);
   }
   /* 侧栏与内容区共用同一套蜀锦暗纹，避免「周围花纹不匹配」 */
-  .feiyi-tenant .oa .tabbar{
+  /* ★ 必须带 #oaTabs：前面 `.feiyi-tenant .oa #oaTabs` 的 ID 选择器特异度更高，
+     只写 .tabbar 会被那条旧背景压住（实测侧栏仍是旧的 radial-gradient）。 */
+  .feiyi-tenant .oa #oaTabs{
     background:
       url('assets/feiyi-bg-tile.png') 0 0 / 120px 120px repeat,
       linear-gradient(180deg,#FBF6EC,#F3E9D6);
     border-right-color:rgba(201,160,99,.55);
+  }
+  /* 全屏铺底（2026-12-05 用户红框指定）：山水图直接做 .screen 的背景，
+     让标题区、舞台、快捷问所在的整块内容区连成一张图，不再只在中间留方形画框。
+     宣纸渐层压住图面保证文字可读；stage 自身改为透明，只保留装饰角花与熊猫锚点。 */
+  .feiyi-tenant .oa .screen{
+    background:
+      url('assets/feiyi-corner-left.png') left 2px top 4px / 170px 62px no-repeat,
+      url('assets/feiyi-corner-right.png') right 2px top 4px / 170px 62px no-repeat,
+      url('assets/feiyi-corner-left-bottom.png') left 2px bottom 4px / 170px 62px no-repeat,
+      url('assets/feiyi-corner-right-bottom.png') right 2px bottom 4px / 170px 62px no-repeat,
+      linear-gradient(180deg, rgba(247,241,227,.55) 0%, rgba(247,241,227,.45) 45%, rgba(247,241,227,.72) 100%),
+      url('assets/feiyi-stage-shujin.jpg') center 55% / cover no-repeat,
+      #F7F1E3;
+  }
+  .feiyi-tenant .oa .feiyi-stage-bg{
+    background:none; border:0;
+    -webkit-mask-image:none; mask-image:none;
   }
   .oa .tab{ flex:0 0 auto; width:100%; height:66px; gap:4px; font-size:11px; border-radius:10px; }
   .oa .tab.on{ background:var(--surface); }

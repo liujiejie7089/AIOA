@@ -2468,3 +2468,14 @@ org_* / tenant_resource_pool / connector_tenant_access 等），必须 `resolveT
 - 对话级开关（思考/知识库）是 `.kb-chip`，不是 `.feiyi-chip`；只改按钮样式不会同步它们。
   新增规范要覆盖 `.off`、`:hover`、`:active`、`:focus-visible`，并用 `@media(min-width:1024px)`
   限定，移动端零影响。回归用真实 computedStyle 断言，不靠截图肉眼。
+
+## 142. 用户红框说「铺满」时，别拿 contain 的 1:1 构图抗辩；以及 ID 选择器压过类选择器
+
+2026-12-05 先按「花纹 1:1」把 PC 主图做成 `contain` 方形居中，用户立刻红框圈出
+标题+舞台+快捷问整块区域要求铺满。正确做法：把 `feiyi-stage-shujin.jpg` 提到
+`.oa .screen` 上做 `center 55% / cover`，叠宣纸渐层保可读性，`.feiyi-stage-bg` 改透明
+只留角花与熊猫锚点。★ 用户明确指定范围时，沉浸铺底优先于原图方形保真。
+
+另一坑：改侧栏背景写 `.feiyi-tenant .oa .tabbar`，实测 computedStyle 仍是旧的
+radial-gradient——因为已有 `.feiyi-tenant .oa #oaTabs` 带 ID，特异度更高。
+新增覆盖规则要复用同一 ID 选择器，并在源码顺序上靠后。验收直接读 computedStyle。
