@@ -87,6 +87,7 @@ def probe(page) -> dict:
         const tabs = Array.from(document.querySelectorAll('#oaTabs .tab'));
         const title = document.getElementById('oaHomeTitle');
         const box = document.querySelector('#v-home .composer .box');
+        const composer = document.querySelector('#v-home .composer');
         const assist = document.querySelector('#v-home .assist');
         const stage = document.querySelector('#v-home .feiyi-stage-bg');
         const nav = document.getElementById('oaTabs');
@@ -120,6 +121,8 @@ def probe(page) -> dict:
           stageSize: stage ? getComputedStyle(stage).backgroundSize : '',
           assistBg: assist ? getComputedStyle(assist).backgroundImage : '',
           inputBg: box ? getComputedStyle(box).backgroundImage : '',
+          inputBoxOverflow: box ? getComputedStyle(box).overflow : '',
+          composerBg: composer ? getComputedStyle(composer).backgroundImage : '',
           navDecoBg: nav ? getComputedStyle(nav, '::before').backgroundImage : '',
           screenBg: screen ? getComputedStyle(screen).backgroundImage : '',
           screenSize: screen ? getComputedStyle(screen).backgroundSize : '',
@@ -229,7 +232,7 @@ def main() -> int:
         }""")
         page.wait_for_timeout(700)
         result["pc"] = probe(page)
-        shot(page, "08", "shujin-1to1-pc", "PC 首屏：蜀锦花纹 + 放大熊猫 + 竹枝")
+        shot(page, "08", "shujin-1to1-pc", "PC 首屏：蜀锦花纹 + 放大熊猫 + 输入栏样式不溢出")
 
         # 子页面主题：抽屉 / 办公协同（用户截图指出的白蓝组件）
         # oaOpenDrawer 在 IIFE 内，不是全局函数；点顶栏「目录」按钮才是真实入口
@@ -296,6 +299,10 @@ def main() -> int:
     checks.append(("PC 背景不加罩色保留原图颜色",
                    "linear-gradient" not in (pc.get("screenBg") or ""),
                    f"bg={(pc.get('screenBg') or '')[-130:]}"))
+    checks.append(("输入栏样式不超出输入框（composer 无矩形罩色）",
+                   (pc.get("composerBg") or "") == "none"
+                   and (pc.get("inputBoxOverflow") or "") in ("hidden", "clip"),
+                   f"composerBg={pc.get('composerBg')} overflow={pc.get('inputBoxOverflow')}"))
     checks.append(("背景左上角水印已去除",
                    sum(result["bgPixel"]) / 3 < 130,
                    f"pixel={result['bgPixel']}"))

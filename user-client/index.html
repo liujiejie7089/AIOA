@@ -2863,9 +2863,12 @@ body.kb-on .tabbar{display:none !important}
 /* ⑤ 输入栏（2026-12-05 蜀锦风）：浅米白丝绸底 + 参考图 1:1 蜀锦花纹覆盖层。
    麦克风/发送/加号按钮结构不动，只换容器视觉。 */
 .feiyi-tenant .oa .composer{
-  background:linear-gradient(180deg, rgba(247,241,227,0) 0%, rgba(247,241,227,.72) 55%, rgba(243,233,212,.9) 100%);
+  /* 用户要求「样式不得超出输入框」：整条 composer 的矩形罩色会溢出金色圆角框，
+     形成一条明显超出输入框的米白色带 ⇒ 改透明，花纹/描边只留在 .box 圆角内。 */
+  background:transparent;
 }
 .feiyi-tenant .oa .composer .box{
+  overflow:hidden; /* 兜底：框内花纹/装饰一律裁在圆角内，不越出输入框 */
   border:1px solid var(--feiyi-gold); border-radius:24px;
   background:
     url('assets/feiyi-input-bg.png') center center / 100% 100% no-repeat,

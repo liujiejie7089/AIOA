@@ -32,6 +32,8 @@
     "stageSize": "cover",
     "assistBg": "none",
     "inputBg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-bg.png\"), linear-gradient(rgb(255, 253, 247), rgb(248, 241, 226))",
+    "inputBoxOverflow": "hidden",
+    "composerBg": "none",
     "navDecoBg": "url(\"http://127.0.0.1:5181/assets/feiyi-nav-bg.png\")",
     "screenBg": "url(\"http://127.0.0.1:5181/assets/feiyi-corner-left.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-left-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-bg-tile.png\"), none",
     "screenSize": "170px 62px, 170px 62px, 170px 62px, 170px 62px, 240px 240px, auto",
@@ -110,6 +112,8 @@
     "stageSize": "auto",
     "assistBg": "none",
     "inputBg": "none",
+    "inputBoxOverflow": "visible",
+    "composerBg": "none",
     "navDecoBg": "none",
     "screenBg": "none",
     "screenSize": "auto",
@@ -205,6 +209,11 @@
       "name": "PC 背景不加罩色保留原图颜色",
       "pass": true,
       "detail": "bg=rl(\"http://127.0.0.1:5181/assets/feiyi-corner-right-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-stage-shujin.jpg\"), none"
+    },
+    {
+      "name": "输入栏样式不超出输入框（composer 无矩形罩色）",
+      "pass": true,
+      "detail": "composerBg=none overflow=hidden"
     },
     {
       "name": "背景左上角水印已去除",
@@ -339,7 +348,7 @@
     {
       "no": "08",
       "name": "shujin-1to1-pc",
-      "note": "PC 首屏：蜀锦花纹 + 放大熊猫 + 竹枝",
+      "note": "PC 首屏：蜀锦花纹 + 放大熊猫 + 输入栏样式不溢出",
       "shot": "docs/screenshots/feiyi-ui-revamp-2026-12-02/08-shujin-1to1-pc.png"
     },
     {
@@ -428,6 +437,8 @@
     "stageSize": "auto",
     "assistBg": "none",
     "inputBg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-bg.png\"), linear-gradient(rgb(255, 253, 247), rgb(248, 241, 226))",
+    "inputBoxOverflow": "hidden",
+    "composerBg": "none",
     "navDecoBg": "none",
     "screenBg": "url(\"http://127.0.0.1:5181/assets/feiyi-corner-left.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-left-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-stage-shujin.jpg\"), none",
     "screenSize": "170px 62px, 170px 62px, 170px 62px, 170px 62px, cover, auto",

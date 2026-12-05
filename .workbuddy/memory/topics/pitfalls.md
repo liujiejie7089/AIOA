@@ -2516,3 +2516,12 @@ radial-gradient——因为已有 `.feiyi-tenant .oa #oaTabs` 带 ID，特异度
 ★ 修法：要呼吸/缩放动画就加在**不带定位 transform 的子元素**上，
 或把位移写进每个 keyframe（`translate(-50%,-50%) scale()`）。
 验收别只看截图，要量测「元素中心 - 容器中心」≤3px（本例 `pandaOffset`）。
+
+## 146. 「样式不得超出输入框」要查父容器罩色，别只改 .box
+
+2026-12-05 用户反馈 PC 输入栏下方有一条米白矩形色带溢出金色圆角框。
+根因不在 `.composer .box`，而在其父容器 `.feiyi-tenant .oa .composer` 的
+`background:linear-gradient(...)` —— 它铺满整条输入栏区域，比圆角框宽且是直角。
+★ 修法：把父容器背景改 `transparent`；再给 `.box` 加 `overflow:hidden`
+兜底裁切框内花纹。验收要读 `getComputedStyle(composer).backgroundImage === 'none'`
++ `.box` 的 `overflow in (hidden, clip)`，不能只看 `.box` 自身背景图。
