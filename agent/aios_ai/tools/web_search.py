@@ -30,6 +30,7 @@
 from __future__ import annotations
 
 import html as _html
+import asyncio
 import ipaddress
 import json
 import logging
@@ -57,6 +58,32 @@ _HEADERS = {
 }
 
 _HOSTS = ("https://www.bing.com/search", "https://cn.bing.com/search")
+# 百度入口（2026-12-05）：原因见上面「百度」注释块 —— Bing 对中文查询会首字退化，
+# 中文垂直品类（文旅 / 显生纪 / 非遗）必须靠百度才查得到。
+_BAIDU_HOST = "https://www.baidu.com/s"
+# 百度对「只带 UA」的请求直接回 2.6KB 的「百度安全验证」页（实测 2026-12-05：
+# 只带 User-Agent ⇒ len=2649 且无 result 块；补齐下面这组导航头 ⇒ len=831573、
+# result 块与 mu 属性齐全）。所以百度必须用独立的完整头，不能复用 Bing 的 _HEADERS。
+_BAIDU_HEADERS = {
+    "User-Agent": _UA,
+    "Accept": ("text/html,application/xhtml+xml,application/xml;q=0.9,"
+               "image/avif,image/webp,*/*;q=0.8"),
+    "Accept-Language": "zh-CN,zh;q=0.9",
+    "Referer": "https://www.baidu.com/",
+    "Upgrade-Insecure-Requests": "1",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-User": "?1",
+}
+# 移动版 UA（第二跳用，见 _parse_baidu_mobile 上方注释）
+_BAIDU_M_HEADERS = {
+    "User-Agent": ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+                   "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
+                   "Mobile/15E148 Safari/604.1"),
+    "Accept": "text/html,application/xhtml+xml",
+    "Accept-Language": "zh-CN,zh;q=0.9",
+}
 # 图片专用入口（2026-11-29）。普通搜索页实测只有 1 个站点图标 <img>、0 个 murl，
 # 靠解析 b_algo 永远拿不到图片；Bing 图片页把原图地址放在 <a class="iusc" m="…">
 # 的 HTML 转义 JSON 里，必须单独请求这个入口。
@@ -73,6 +100,28 @@ _H2A = re.compile(r"<h2[^>]*>\s*<a[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", re.S)
 _P = re.compile(r"<p[^>]*>(.*?)</p>", re.S)
 _TAG = re.compile(r"<[^>]+>")
 _SCRIPT_STYLE = re.compile(r"<(script|style|noscript)[^>]*>.*?</\1>", re.S | re.I)
+
+# ------------------------------------------------------------------ 百度（2026-12-05）
+# 为什么必须加百度：**Bing 对中文查询会退化成「按第一个字做词典检索」**。
+# 2026-12-05 真机实测（同一个问题「给我推荐一个文旅AI agent2.0」，豆包能找到显生纪/
+# 游拍AI 等具体产品，本系统一个都找不到）：
+#   「文旅大模型」      → 文心官网 / 文（汉语文字）_百度百科 / 文 wén - 漢典
+#   「文旅 Agent 2.0」  → 文（汉语文字）_百度百科 / 文 wén - 漢典
+#   「显生纪 游拍AI」    → 显_百度百科 / 显 xiǎn - 汉典
+#   「智慧文旅」        → 正常（首字恰好构成完整词才侥幸逃过）
+# 换语序（「智能体 文旅」「AI 文旅」）只把词典页换成泛泛的 AI 概念页，仍不切题。
+# 而百度同一查询第 1 条就是「第三届AI赋能青岛文旅发展大会暨文旅Agent2.0发布会」，
+# 摘要里直接带出主办方「显生纪(青岛)人工智能科技有限公司」。
+#
+# 结构要点：百度结果块的 ``mu="..."`` 属性就是**真实 URL**，不需要 follow
+# ``baidu.com/link?url=...`` 跳转（省一次往返，也避免跳转失败丢链接）。
+_BAIDU_BLOCK_SPLIT = re.compile(r"(?=<div[^>]+class=\"[^\"]*\bresult\b[^\"]*c-container)", re.S)
+_BAIDU_MU = re.compile(r"\bmu=\"(https?://[^\"]+)\"", re.S)
+_BAIDU_H3A = re.compile(r"<h3[^>]*>\s*(?:<[^>]+>\s*)*<a[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", re.S)
+# 摘要区：百度新版把正文放在 content-right / abstract 一类的容器里，老版在 <p>
+_BAIDU_SNIPPET = re.compile(
+    r"class=\"[^\"]*(?:content-right|abstract|c-abstract|cos-line-clamp-2)[^\"]*\"[^>]*>(.*?)</(?:div|span)>",
+    re.S)
 
 # ------------------------------------------------------------------ 图片（2026-11-29）
 # 为什么单列这几条正则：``web_search`` 原来只回 {title,url,snippet}，``web_fetch`` 又用
@@ -317,6 +366,188 @@ def _parse_bing_images(page: str, limit: int) -> list[dict]:
     return out
 
 
+def _parse_baidu(page: str, limit: int) -> list[dict]:
+    """从百度结果页里抽 [{title,url,snippet,image}]。抽不到就返回 []（由调用方判失败）。
+
+    与 Bing 版的差别：
+    * 真实 URL 优先取块上的 ``mu`` 属性（百度自己给出的落地页），没有才退回
+      ``<h3><a href>``（那是 ``baidu.com/link?url=...`` 跳转，模型拿去 web_fetch 会多绕一跳）。
+    * 摘要先试结构化容器，再退回「标题之后的纯文本」—— 百度新版把摘要塞在
+      ``content-right``/``cos-line-clamp-2`` 里，老版在 ``<p>``，两种都要能兜住。
+    """
+    out: list[dict] = []
+    blocks = _BAIDU_BLOCK_SPLIT.split(page)[1:]
+    for chunk in blocks:
+        m = _BAIDU_H3A.search(chunk)
+        if not m:
+            continue
+        title = _clean(m.group(2))
+        if not title:
+            continue
+        mu = _BAIDU_MU.search(chunk)
+        href = _html.unescape(m.group(1)).strip()
+        # mu 才是落地页；它缺失时宁可要跳转链接也不要丢条目
+        url = (mu.group(1).strip() if mu else href)
+        if not url.startswith("http"):
+            continue
+        snippet = ""
+        sm = _BAIDU_SNIPPET.search(chunk)
+        if sm:
+            snippet = _clean(sm.group(1))
+        # 结构化容器经常只装一个日期（「6天前」「2026年11月26日」），那种东西对模型没用，
+        # 长度不够就当没抓到，走下面的纯文本兜底。
+        if len(snippet.strip()) < 25:
+            # 退回「标题之后的纯文本」：去脚本/样式/标签，砍掉标题本身，
+            # 再把百度塞在页面里的 JSON 噪声（"}]、"isSingleLine" 之类）截掉。
+            body = _SCRIPT_STYLE.sub(" ", chunk)
+            body = _TAG.sub(" ", body)
+            for _ in range(2):     # 双重转义（&amp;lt;a…）要剥两轮才干净
+                body = _html.unescape(body)
+                body = _TAG.sub(" ", body)
+            body = re.sub(r"\s+", " ", body)
+            head = title[:20]
+            idx = body.find(head)
+            body = body[idx + len(head):] if idx >= 0 else body
+            body = re.split(r'["\']?\s*[}\]]+\s*,\s*["\']?(?:clamp|isSingleLine|summarySpan)', body)[0]
+            # 开头若是纯日期/时间，直接跳到第一个中文句子里
+            body = re.sub(r"^\s*(?:\d+\s*(?:天|小时|分钟)前|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日)\s*", "", body)
+            body = body.strip(" ，。、-—|")
+            # 纯文本兜底容易把百度塞进页面的内嵌 JSON（"url":"http://www.baidu.com/link?url=…）
+            # 一起捞出来，那是页面脚本数据、不是摘要，必须砍掉。
+            body = re.split(r'["\']?\s*,\s*["\']?(?:url|jumpUrl|tplData|mu)\b', body)[0]
+            body = body.strip(" ，。、-—|")
+            if len(body) > len(snippet):
+                snippet = body[:500]
+        out.append({
+            "title": title[:200],
+            "url": url[:600],
+            "snippet": snippet[:500],
+            "image": _pick_image(chunk, "https://www.baidu.com"),
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+# 百度站内块不算「第三方资料」：图片搜索入口、站内导航、以及只有跳转链接（拿不到 mu）
+# 的块。留着它们会让「百度图片」这种条目靠标题命中拿到 0.85 的高分，占掉最靠前的位置。
+_BAIDU_SELF_HOSTS = ("www.baidu.com", "image.baidu.com", "m.baidu.com", "www.baidu.cn",
+                     "mbd.baidu.com")
+
+
+def _is_baidu_self(url: str) -> bool:
+    return _host_of(url) in _BAIDU_SELF_HOSTS
+
+
+# 百度移动版（2026-12-05）：PC 版连续检索会被回「百度安全验证」，而 m.baidu.com 不拦
+# （实测 1.89MB 页面、22 个 c-result 块）。结构差别：
+#   · 真实 URL 在块上的 ``data-log='{"mu":"https://…"}'`` 里（单引号包 JSON）
+#   · 标题在 ``<h3 class="cosc-title">`` 内，**没有 href**（跳转走 JS）
+#   · 摘要在 ``data-module="summary-multi-image"`` 一带，只能走纯文本兜底
+_BAIDU_M_BLOCK_SPLIT = re.compile(r"(?=<div[^>]+class=\"[^\"]*\bc-result\b)", re.S)
+_BAIDU_M_MU = re.compile(r'["\']mu["\']\s*:\s*["\'](https?://[^"\']+)["\']')
+_BAIDU_M_H3 = re.compile(r"<h3[^>]*>(.*?)</h3>", re.S)
+
+
+# --------------------------------------------------------------------------- 360（2026-12-05）
+# 为什么还要第三个引擎：百度按请求密度反爬（agent 一轮连查 3 次就会被打进
+# 「百度安全验证」并进入冷却），Bing 对中文查询首字退化 —— 两个都失效时整轮
+# 检索会变成「网上查不到」。360 实测结构最干净且不拦：
+#   · 块：``<li class="res-list">``
+#   · 真实 URL：``<a data-mdurl="https://…">``（href 是 so.com/link 跳转，别用）
+#   · 标题：``<h3 class="res-title"><a>…</a></h3>``
+#   · 摘要：``<p class="res-desc">``，正文在 ``<span data-result-summary>`` 里
+# 实测「文旅Agent2.0」第 1 条即「第三届AI赋能青岛文旅发展大会暨文旅Agent2.0发布会」，
+# 摘要里直接带出「游拍AI」。
+_SO360_HOST = "https://www.so.com/s"
+_SO360_BLOCK_SPLIT = re.compile(r"(?=<li[^>]+class=\"[^\"]*\bres-list\b)", re.S)
+_SO360_MDURL = re.compile(r"\bdata-mdurl=\"(https?://[^\"]+)\"")
+_SO360_H3A = re.compile(r"<h3[^>]*>\s*<a[^>]*>(.*?)</a>", re.S)
+_SO360_DESC = re.compile(r"<p[^>]*class=\"[^\"]*res-desc[^\"]*\"[^>]*>(.*?)</p>", re.S)
+_SO360_SUMMARY = re.compile(r"<span[^>]*data-result-summary[^>]*>(.*?)</span>", re.S)
+
+
+def _parse_360(page: str, limit: int) -> list[dict]:
+    """从 360 结果页抽 [{title,url,snippet,image}]；抽不到返回 []。"""
+    out: list[dict] = []
+    for chunk in _SO360_BLOCK_SPLIT.split(page or "")[1:]:
+        mu = _SO360_MDURL.search(chunk)
+        if not mu:
+            continue                      # 没有真实 URL 的块（广告位/推荐位）不要
+        url = _html.unescape(mu.group(1)).strip()
+        if not url.startswith("http"):
+            continue
+        hm = _SO360_H3A.search(chunk)
+        if not hm:
+            continue
+        title = _clean(hm.group(1))
+        if not title:
+            continue
+        snippet = ""
+        sm = _SO360_SUMMARY.search(chunk)
+        if sm:
+            snippet = _clean(sm.group(1))
+        if len(snippet.strip()) < 25:
+            dm = _SO360_DESC.search(chunk)
+            if dm:
+                body = _clean(dm.group(1))
+                # 开头常是「5天前 - 」这类时间前缀，对模型没用
+                body = re.sub(r"^\s*\d+\s*(?:天|小时|分钟)前\s*[-–—]?\s*", "", body)
+                if len(body) > len(snippet):
+                    snippet = body
+        out.append({
+            "title": title[:200],
+            "url": url[:600],
+            "snippet": snippet[:500],
+            "image": _pick_image(chunk, "https://www.so.com"),
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _parse_baidu_mobile(page: str, limit: int) -> list[dict]:
+    """从百度移动版结果页抽 [{title,url,snippet,image}]；抽不到返回 []。
+
+    不用「按块切分再找 h3」：实测移动版的块里会再嵌一层带 ``c-result`` 类名的容器，
+    把 ``<h3>`` 切到了下一块里。改用**以 mu 为锚向后取窗口**——mu 一定在标题之前，
+    窗口取 6000 字符足够覆盖标题与摘要。
+    """
+    out: list[dict] = []
+    seen: set[str] = set()
+    for mu in _BAIDU_M_MU.finditer(page or ""):
+        url = _html.unescape(mu.group(1)).strip()
+        if not url.startswith("http") or _is_baidu_self(url) or url in seen:
+            continue
+        chunk = page[mu.start(): mu.start() + 6000]
+        hm = _BAIDU_M_H3.search(chunk)
+        if not hm:
+            continue
+        title = _clean(hm.group(1))
+        if not title:
+            continue
+        seen.add(url)
+        body = _SCRIPT_STYLE.sub(" ", chunk[hm.end():])
+        body = _TAG.sub(" ", body)
+        for _ in range(2):     # 双重转义（&amp;lt;a…）要剥两轮才干净
+            body = _html.unescape(body)
+            body = _TAG.sub(" ", body)
+        body = re.sub(r"\s+", " ", body)
+        body = re.split(r'["\']?\s*[}\]]+\s*,\s*["\']?(?:clamp|isSingleLine|summarySpan|mu)\b', body)[0]
+        body = re.split(r'["\']?\s*\}\s*\]', body)[0]   # 移动版摘要尾巴常带 "}] 噪声
+        body = re.sub(r"^\s*(?:\d+\s*(?:天|小时|分钟)前|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日)\s*", "", body)
+        body = body.strip(" ，。、-—|")
+        out.append({
+            "title": title[:200],
+            "url": url[:600],
+            "snippet": body[:500],
+            "image": _pick_image(chunk, "https://m.baidu.com"),
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _parse_bing(page: str, limit: int) -> list[dict]:
     """从 Bing 结果页里抽 [{title,url,snippet,image}]。抽不到就返回 []（由调用方判失败）。"""
     out: list[dict] = []
@@ -385,9 +616,10 @@ def _reject_private(ip, shown: str) -> None:
         raise RuntimeError(f"不允许访问内网 / 本地 / 云元数据地址（{shown}）")
 
 
-async def _get(url: str, timeout: float, *, follow_redirects: bool = True) -> str:
+async def _get(url: str, timeout: float, *, follow_redirects: bool = True,
+               headers: dict | None = None) -> str:
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=follow_redirects,
-                                 trust_env=False, headers=_HEADERS) as client:
+                                 trust_env=False, headers=headers or _HEADERS) as client:
         resp = await client.get(url)
         if resp.status_code != 200:
             raise RuntimeError(f"HTTP {resp.status_code}")
@@ -602,27 +834,63 @@ async def run_image_search(query: str, count: int = 6) -> dict:
     raise RuntimeError(last or "图片搜索失败")
 
 
+# 口语请求前缀（2026-12-05）：模型常把用户原话整句当检索词（「给我推荐一个文旅AI agent2.0」），
+# 而搜索引擎对「给我推荐一个」这种祈使前缀只会当成关键词匹配 —— 实测带前缀时首条是
+# 「百度图片」、切题结果掉到 0.28；剥掉前缀后首条即「文旅Agent2.0发布会」（0.85）。
+# 只剥**开头**的请求式前缀，中间的「推荐」不动（那是主题的一部分）。
+_ASK_PREFIX_RE = re.compile(
+    r"^\s*(?:请问|麻烦|帮我|给我|替我|我想|想要|想|能否|可以|能不能|你能否|请帮我|帮忙|请)*\s*"
+    r"(?:推荐|介绍|说说|讲讲|查找|查一下|查查|搜索|搜一下|搜搜|找一下|找找|看看|列出|列举|"
+    r"告诉我|分析一下|分析|查询|查询一下|查|搜|找)\s*"
+    r"(?:一下|一些|几个|一个|一份|一套|几款|一款|几个|些)?\s*的?\s*")
+
+
+def _strip_ask_prefix(query: str) -> str:
+    """剥掉开头的口语请求前缀；剥完没内容就原样返回（宁可带前缀也不把查询清空）。"""
+    plain, site = _split_site(query)
+    stripped = plain
+    for _ in range(3):                     # 「请帮我推荐一下」这种可能叠多层
+        nxt = _ASK_PREFIX_RE.sub("", stripped, count=1)
+        if nxt == stripped:
+            break
+        stripped = nxt
+    stripped = stripped.strip(" ，。、？?！!")
+    if len(stripped) < 2:
+        return query
+    return (f"{stripped} site:{site}" if site else stripped).strip()
+
+
 async def run_search(query: str, count: int = 6, top_k: int | None = None) -> dict:
     """联网搜索。返回 {...} 或抛 RuntimeError（由 invoke 包装成 ok=False）。
 
     ``top_k``（2026-12-05）：候选条数上限，1-20。与 ``count`` 并存时取较大者 ——
     兼容既有调用方（只传 count）与新链路（要更多候选再按 score 取舍）。
     """
-    q = (query or "").strip()
-    if not q:
+    raw = (query or "").strip()
+    if not raw:
         raise RuntimeError("搜索词为空")
+    q = _strip_ask_prefix(raw)
+    if q != raw:
+        logger.info("[search-eval] 剥除口语前缀：%s → %s", raw, q)
     limit = _safe_int(count, 6, 1, 10)
     if top_k is not None:
         limit = max(limit, _safe_int(top_k, 8, 1, 20))
     data = await _search_once(q, limit)
-    # —— 跑题时的确定性兜底（2026-12-05 真机实测）——
-    # 实测 Bing 对多词中文查询会退化成「只按第一个词检索」：「新职业 报告」返回的是
-    # 「新」的词典释义，「2026年 就业政策」返回节假日安排。这类结果**不是**「网上没有」，
-    # 而是查询形态问题 —— 让模型自己改写要再花一整轮（还可能改错），这里在工具内
-    # 先做一次**缩短重查**：取最长的中文词组（最具体的名词短语）单独检索，site: 保留。
-    # 只重试一次，且只在 verdict=irrelevant 时触发（弱/好结果不浪费请求）。
-    if (data.get("relevance") or {}).get("verdict") == "irrelevant":
-        for short in _shorten_queries(q):
+    data["rawQuery"] = raw
+    # —— 跑题 / 偏弱时的确定性兜底（2026-12-05 真机实测）——
+    # 实测搜索引擎对多词中文查询会退化成「只按第一个词检索」：「新职业 报告」返回的是
+    # 「新」的词典释义，「2026年 就业政策」返回节假日安排，「显生纪 游拍AI」返回寒武纪。
+    # 这类结果**不是**「网上没有」，而是查询形态问题 —— 让模型自己改写要再花一整轮
+    # （还可能改错），这里在工具内先做一次**缩短重查**：取最长的中文词组（最具体的
+    # 名词短语）单独检索，site: 保留。
+    # irrelevant 试全部候选（最多 2 个）；weak 只试第一个（已经有东西可用，别为提分
+    # 多打请求）。good 不重查。
+    first_verdict = (data.get("relevance") or {}).get("verdict")
+    if first_verdict in ("irrelevant", "weak"):
+        cands = _shorten_queries(q)
+        if first_verdict == "weak":
+            cands = cands[:1]
+        for short in cands:
             try:
                 retry = await _search_once(short, limit)
             except RuntimeError as exc:
@@ -630,13 +898,20 @@ async def run_search(query: str, count: int = 6, top_k: int | None = None) -> di
                 continue
             better = float((retry.get("relevance") or {}).get("max") or 0) > \
                 float((data.get("relevance") or {}).get("max") or 0)
-            logger.info("[search-eval] 缩短重查 %s→%s better=%s verdict=%s",
-                        q, short, better, (retry.get("relevance") or {}).get("verdict"))
-            if better:
+            retry_verdict = (retry.get("relevance") or {}).get("verdict")
+            # 接受条件必须同时看**判定等级**：max 分会被「只剩一个泛词」的查询骗到
+            # （「发布 site:gov.cn」的标题覆盖率天然高，但内容是词典释义）。
+            # 只有等级真的提升（irrelevant→weak/good、weak→good）才允许替换原结果。
+            upgraded = (_VERDICT_RANK.get(retry_verdict, -1)
+                        > _VERDICT_RANK.get(first_verdict, -1))
+            logger.info("[search-eval] 缩短重查 %s→%s better=%s upgraded=%s verdict=%s",
+                        q, short, better, upgraded, retry_verdict)
+            if better and upgraded:
                 retry["rewrittenFrom"] = q
+                retry["rawQuery"] = raw
                 return retry
             # 候选用尽前若已不是「跑题」，就停手，别为提分继续打请求
-            if (retry.get("relevance") or {}).get("verdict") != "irrelevant":
+            if retry_verdict != "irrelevant":
                 break
     return data
 
@@ -648,7 +923,12 @@ def _shorten_queries(query: str) -> list[str]:
       · 「2026年 就业政策 补贴」→ 取最长词组「就业政策」⇒ 命中；
       · 「介绍未来5年潜力大的3个新职业」是**无空格长句**，最长词组是「年潜力大的」（噪声），
         而中文核心名词通常落在**句末**（「个新职业」→ 新职业）⇒ 补一个句末候选。
-    两个候选按顺序试，一旦不再是「跑题」就停 —— 请求量有界（首查 + 最多 2 次）。
+
+    **句末候选只在它不是泛词时才生成**（2026-12-05 血泪）：
+    真机上模型给出「AI Agent 2.0 文旅 智慧旅游 平台 发布 site:gov.cn」，句末候选把它
+    砍成「发布 site:gov.cn」—— 只剩一个泛词，搜索引擎返回「发布」的词典释义，
+    而它的标题覆盖率天然很高，于是被当成「更好的结果」替换掉了原结果，模型据此
+    断言「网上没有文旅 Agent 产品」。泛词单独成查询必然跑题，必须挡掉。
     """
     plain, site = _split_site(query)
     chunks = [c for c in _CJK_RE.findall(plain)
@@ -660,11 +940,13 @@ def _shorten_queries(query: str) -> list[str]:
     cands: list[str] = []
     longest = max(chunks, key=len)
     # 最长词组：只在它确实比原查询短（还有别的东西可丢）时才用
-    if longest != plain_stripped:
+    if longest != plain_stripped and longest not in _GENERIC_TERMS:
         cands.append(longest)
-    # 句末核心词：只在有多个词组时才截（单个词组截尾只会把词切坏）
+    # 句末核心词：中文核心名词常落在句末（「个新职业」→ 新职业）；泛词不取。
     if len(chunks) >= 2:
-        cands.append(chunks[-1][-3:])
+        tail = chunks[-1][-3:]
+        if tail not in _GENERIC_TERMS and tail not in cands:
+            cands.append(tail)
     out: list[str] = []
     for c in cands:
         if len(c) < 2:
@@ -675,16 +957,51 @@ def _shorten_queries(query: str) -> list[str]:
     return out[:2]
 
 
+_VERDICT_RANK = {"irrelevant": 0, "weak": 1, "good": 2}
+# 泛词：单独拿去做检索词必然跑题（返回的是该词的词典释义或泛泛的行业页），
+# 不能作为缩短重查的候选。2026-12-05 真机：「…平台 发布 site:gov.cn」被砍成
+# 「发布 site:gov.cn」，结果整页是「发布」的词典条目。
+_GENERIC_TERMS = frozenset({
+    "发布", "平台", "方案", "产品", "公司", "厂商", "系统", "服务", "应用", "技术",
+    "案例", "落地", "建设", "发展", "项目", "中心", "大会", "论坛", "报告", "白皮书",
+    "信息", "数据", "智能", "智慧", "数字", "行业", "产业", "市场", "企业", "机构",
+})
+
+
 def _shorten_query(query: str) -> str:
     """第一个重查候选（保留给单测与旧调用点）。"""
     cands = _shorten_queries(query)
     return cands[0] if cands else ""
 
 
-async def _search_once(q: str, limit: int) -> dict:
-    """打一次搜索（含双 host 兜底），返回带打分与判定的结果字典；全失败抛 RuntimeError。"""
-    _plain, site = _split_site(q)
-    terms = _query_terms(q)
+# --------------------------------------------------------------------------- Bing 退化检测
+# Bing 对中文查询会「首字退化」：把「文旅智能体」当成「文」去查，返回一整页词典释义。
+# 这类结果**不能**交给模型（它会把「文 wén - 漢典」当成「没找到文旅产品」的依据），
+# 更不能参与相关性判定（词典页标题里恰好含被拆出来的单字，覆盖率会虚高）。
+# 判据：结果里出现词典/字典站，或标题形如「X（汉语文字）」「X_百度百科」且 X 是单字。
+_DICT_HOSTS = (
+    "zdic.net", "hanyuguoxue.com", "chagushici.com", "dict.revised.moe.edu.tw",
+    "iciba.com", "shidianguji.com", "guoxuedashi.net", "hanziyuan.com",
+)
+_DICT_TITLE_RE = re.compile(
+    r"^.{1,3}(?:（汉语文字）|（汉语字）|\s*[wéi]\s*-\s*漢典|的意思与解释|怎么读|的拼音)")
+
+
+def _looks_degraded(results: list[dict]) -> bool:
+    """结果集是不是「首字退化」出来的词典页（≥2 条命中即判退化）。"""
+    hits = 0
+    for r in results:
+        host = _host_of(str(r.get("url") or ""))
+        title = str(r.get("title") or "")
+        if any(host == h or host.endswith("." + h) for h in _DICT_HOSTS):
+            hits += 1
+        elif _DICT_TITLE_RE.search(title):
+            hits += 1
+    return hits >= 2
+
+
+async def _engine_bing(q: str, limit: int) -> tuple[str, list[dict], str]:
+    """打 Bing（双 host 兜底）。返回 (engine名, 结果, 页面HTML)。全失败抛 RuntimeError。"""
     last = ""
     for host in _HOSTS:
         url = (f"{host}?q={quote_plus(q)}&count={limit}"
@@ -695,33 +1012,170 @@ async def _search_once(q: str, limit: int) -> dict:
             last = f"{type(exc).__name__}: {exc}"
             continue
         results = _parse_bing(page, limit)
+        if results and _looks_degraded(results):
+            # 退化成词典页 ⇒ 当作这个 host 没拿到结果，换下一个 host / 让百度顶上
+            last = "Bing 首字退化（返回词典释义页），结果已丢弃"
+            logger.warning("[search-eval] Bing 退化丢弃 host=%s query=%s", host, q)
+            continue
         if results:
-            imgs = _page_images(page, "https://www.bing.com")
-            # 普通搜索页实测 0 张图（只有站点图标），所以「找图片」类问题再打一次
-            # 图片搜索入口。失败不影响正文结果：宁可 images 为空，也不能让整次
-            # 网页检索失败 —— 用户问的是资料，图只是附加信息。
-            if not imgs and _WANTS_IMAGE.search(q):
-                try:
-                    pic = await run_image_search(q, limit)
-                    imgs = list(pic.get("images") or [])
-                except Exception as exc:              # noqa: BLE001
-                    logger.warning("web_search 附带图片搜索失败 query=%s：%s", q, exc)
-            scored = [_score_result(r, terms, site) for r in results]
-            # 高分在前：模型从上往下读，弱模型尤其需要「第一条就是最该用的」。
-            scored.sort(key=lambda r: float(r.get("score") or 0.0), reverse=True)
-            verdict = _judge(scored)
-            _log_eval(q, site, terms, scored, verdict)
-            return {"query": q, "engine": urlparse(host).netloc, "count": len(scored),
-                    "siteFilter": site,
-                    "terms": terms,
-                    "relevance": verdict,
-                    "results": scored,
-                    # images 恒为「可展示地址」：可能来自页面 murl，也可能来自图片搜索的
-                    # Bing 缩略图。results[*].image 字段仍保留既有语义，不回归。
-                    "images": imgs,
-                    "imageCount": len(imgs)}
+            return urlparse(host).netloc, results, page
         last = "结果页里没有可解析的条目（可能被反爬拦截）"
-    raise RuntimeError(last or "搜索失败")
+    raise RuntimeError(last or "Bing 搜索失败")
+
+
+# --------------------------------------------------------------------------- 引擎节流
+# 百度按**请求密度**反爬：单次/低频请求正常返回 830KB 结果页，但 agent 一轮里连续
+# 检索（PC 3 次重试 + 移动版）会把它打到「百度安全验证」，而且一旦触发，短时间内
+# 连移动版也一起拦（2026-12-05 真机：单跑 4 次全 OK，agent 连跑 3 轮全被拦）。
+# 所以这里做进程内冷却：被拦后 60s 内不再碰百度，直接让 Bing 顶上来 ——
+# 宁可少一个引擎，也不能把 4 次请求和 4 秒等待浪费在必然失败的验证页上。
+_BAIDU_COOLDOWN_SECONDS = 60.0
+_BAIDU_MIN_INTERVAL = 1.5
+_baidu_state = {"cooldown_until": 0.0, "last_ok": 0.0}
+
+
+def _baidu_available() -> bool:
+    return time.monotonic() >= _baidu_state["cooldown_until"]
+
+
+def _baidu_cooldown(reason: str) -> None:
+    _baidu_state["cooldown_until"] = time.monotonic() + _BAIDU_COOLDOWN_SECONDS
+    logger.warning("百度进入冷却 %.0fs：%s", _BAIDU_COOLDOWN_SECONDS, reason)
+
+
+async def _engine_baidu(q: str, limit: int) -> tuple[str, list[dict], str]:
+    """打百度。返回 (engine名, 结果, 页面HTML)。失败抛 RuntimeError。
+
+    ``rn`` 是百度的每页条数参数；不给它默认只回 10 条，与 limit 对齐即可。
+    必须用 ``_BAIDU_HEADERS``（只带 UA 会被回安全验证页）。
+
+    PC 版最多 3 次尝试（实测连续检索时第 2 次起会被回验证页，退避后常能恢复）；
+    PC 全失败再降级到移动版（结果明显更跑题，但有总比没有强）。
+    """
+    if not _baidu_available():
+        raise RuntimeError("百度处于反爬冷却期，本次跳过")
+    url = f"{_BAIDU_HOST}?wd={quote_plus(q)}&rn={max(10, limit)}&ie=utf-8"
+    last = ""
+    for attempt in range(3):
+        try:
+            page = await _get(url, timeout=8.0, headers=_BAIDU_HEADERS)
+        except Exception as exc:                      # noqa: BLE001
+            raise RuntimeError(f"{type(exc).__name__}: {exc}") from exc
+        if "百度安全验证" in page:
+            # 必须和「真的没有结果」区分开：这是反爬拦截，不是「网上查不到」
+            last = "百度返回安全验证页（反爬拦截）"
+            if attempt < 2:
+                await asyncio.sleep(1.0 + attempt)
+            continue
+        results = _parse_baidu(page, limit)
+        if results:
+            _baidu_state["last_ok"] = time.monotonic()
+            return "www.baidu.com", results, page
+        last = "结果页里没有可解析的条目（可能被反爬拦截）"
+        break
+    # PC 版被拦/解析不出 ⇒ 换移动版再试一次（实测 m.baidu.com 不做安全验证）
+    murl = f"https://m.baidu.com/s?word={quote_plus(q)}&rn={max(10, limit)}"
+    try:
+        mpage = await _get(murl, timeout=8.0, headers=_BAIDU_M_HEADERS)
+    except Exception as exc:                          # noqa: BLE001
+        _baidu_cooldown(last)
+        raise RuntimeError(f"{last}；移动版也失败：{type(exc).__name__}: {exc}") from exc
+    if "百度安全验证" in mpage:
+        _baidu_cooldown("PC 与移动版均返回安全验证页")
+        raise RuntimeError(f"{last}；移动版同样返回安全验证页")
+    mresults = _parse_baidu_mobile(mpage, limit)
+    if mresults:
+        _baidu_state["last_ok"] = time.monotonic()
+        return "m.baidu.com", mresults, mpage
+    _baidu_cooldown(last)
+    raise RuntimeError(f"{last}；移动版也没有可解析的条目")
+
+
+async def _engine_360(q: str, limit: int) -> tuple[str, list[dict], str]:
+    """打 360 搜索。返回 (engine名, 结果, 页面HTML)。失败抛 RuntimeError。"""
+    url = f"{_SO360_HOST}?q={quote_plus(q)}"
+    try:
+        page = await _get(url, timeout=8.0)
+    except Exception as exc:                          # noqa: BLE001
+        raise RuntimeError(f"{type(exc).__name__}: {exc}") from exc
+    results = _parse_360(page, limit)
+    if not results:
+        raise RuntimeError("结果页里没有可解析的条目（可能被反爬拦截）")
+    return "www.so.com", results, page
+
+
+async def _search_once(q: str, limit: int) -> dict:
+    """打一次搜索（多引擎并行取并集），返回带打分与判定的结果字典；全失败抛 RuntimeError。
+
+    2026-12-05 改造：原来只有 Bing。实测 Bing 对中文查询会**首字退化**
+    （「文旅 Agent 2.0」→「文」字典页、「显生纪 游拍AI」→「显」字典页），
+    而百度同一查询第 1 条就是「文旅Agent2.0发布会」，摘要里带出主办方
+    「显生纪(青岛)人工智能科技有限公司」—— 这正是「豆包能找到产品、本系统找不到」的根因。
+
+    现在两个引擎**并行**打，按 url 去重后统一打分排序：
+      · 并行而不是串行：不多花等待时间，单引擎挂掉也不影响另一边的结果；
+      · 取并集而不是「百度优先、Bing 兜底」：中文品类靠百度，英文/技术类 Bing 仍更好，
+        任何一边先到都算成功，不必赌哪个引擎更适配这个查询；
+      · **不因为某个引擎失败而判整次失败**：只有两边都空才抛错（否则中文问题会
+        因为 Bing 退化成词典页而被误判成「网上没有」）。
+    """
+    _plain, site = _split_site(q)
+    terms = _query_terms(q)
+    engines = (_engine_baidu, _engine_bing, _engine_360)
+    pages = await asyncio.gather(*(fn(q, limit) for fn in engines), return_exceptions=True)
+
+    merged: list[dict] = []
+    seen: set[str] = set()
+    used: list[str] = []
+    page_html = ""
+    errors: list[str] = []
+    for outcome in pages:
+        if isinstance(outcome, BaseException):
+            errors.append(f"{type(outcome).__name__}: {outcome}")
+            logger.info("[search-eval] 引擎失败 query=%s：%s", q, outcome)
+            continue
+        name, results, page = outcome
+        used.append(name)
+        page_html = page or page_html
+        for r in results:
+            key = str(r.get("url") or "").rstrip("/").lower()
+            if not key or key in seen:
+                continue
+            if name == "www.baidu.com" and _is_baidu_self(str(r.get("url") or "")):
+                continue        # 百度站内块（图片入口/纯跳转链接）不是第三方资料
+            seen.add(key)
+            r["engine"] = name
+            merged.append(r)
+
+    if not merged:
+        raise RuntimeError("；".join(errors) or "搜索失败")
+
+    imgs = _page_images(page_html, "https://www.bing.com")
+    # 普通搜索页实测 0 张图（只有站点图标），所以「找图片」类问题再打一次
+    # 图片搜索入口。失败不影响正文结果：宁可 images 为空，也不能让整次
+    # 网页检索失败 —— 用户问的是资料，图只是附加信息。
+    if not imgs and _WANTS_IMAGE.search(q):
+        try:
+            pic = await run_image_search(q, limit)
+            imgs = list(pic.get("images") or [])
+        except Exception as exc:                  # noqa: BLE001
+            logger.warning("web_search 附带图片搜索失败 query=%s：%s", q, exc)
+    scored = [_score_result(r, terms, site) for r in merged]
+    # 高分在前：模型从上往下读，弱模型尤其需要「第一条就是最该用的」。
+    scored.sort(key=lambda r: float(r.get("score") or 0.0), reverse=True)
+    scored = scored[:limit]
+    verdict = _judge(scored)
+    _log_eval(q, site, terms, scored, verdict)
+    return {"query": q, "engine": "+".join(used) or "unknown", "engines": used,
+            "count": len(scored),
+            "siteFilter": site,
+            "terms": terms,
+            "relevance": verdict,
+            "results": scored,
+            # images 恒为「可展示地址」：可能来自页面 murl，也可能来自图片搜索的
+            # Bing 缩略图。results[*].image 字段仍保留既有语义，不回归。
+            "images": imgs,
+            "imageCount": len(imgs)}
 
 
 async def run_fetch(url: str, max_chars: int = 3000) -> dict:

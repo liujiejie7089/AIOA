@@ -91,7 +91,7 @@ def test_run_fetch_returns_images_but_text_stays_plain(monkeypatch):
             "<article><h1>标题</h1><p>正文第一段。</p>"
             '<img src="/img/cover.jpg" width="640" height="480"></article></body></html>')
 
-    async def fake_get(url, timeout, *, follow_redirects=True):
+    async def fake_get(url, timeout, *, follow_redirects=True, headers=None):
         return page
 
     monkeypatch.setattr(ws, "_get", fake_get)
@@ -107,7 +107,7 @@ def test_run_fetch_returns_images_but_text_stays_plain(monkeypatch):
 
 
 def test_run_fetch_without_images_is_not_a_failure(monkeypatch):
-    async def fake_get(url, timeout, *, follow_redirects=True):
+    async def fake_get(url, timeout, *, follow_redirects=True, headers=None):
         return "<html><body><p>纯文字页面</p></body></html>"
 
     monkeypatch.setattr(ws, "_get", fake_get)
@@ -118,7 +118,7 @@ def test_run_fetch_without_images_is_not_a_failure(monkeypatch):
 
 
 def test_run_search_returns_images_key(monkeypatch):
-    async def fake_get(url, timeout, *, follow_redirects=True):
+    async def fake_get(url, timeout, *, follow_redirects=True, headers=None):
         return BING_PAGE
 
     monkeypatch.setattr(ws, "_get", fake_get)
@@ -177,7 +177,7 @@ def test_parse_bing_images_reads_escaped_json_and_keeps_sources():
 
 
 def test_run_image_search_returns_displayable_images(monkeypatch):
-    async def fake_get(url, timeout, *, follow_redirects=True):
+    async def fake_get(url, timeout, *, follow_redirects=True, headers=None):
         assert "/images/search" in url
         return IMAGE_PAGE
 
@@ -194,7 +194,7 @@ def test_web_image_search_is_registered_and_dispatched(monkeypatch):
     assert ws.is_web_tool("web_image_search")
     assert ws.WEB_IMAGE_SEARCH_TOOL["function"]["name"] == "web_image_search"
 
-    async def fake_get(url, timeout, *, follow_redirects=True):
+    async def fake_get(url, timeout, *, follow_redirects=True, headers=None):
         return IMAGE_PAGE
 
     monkeypatch.setattr(ws, "_get", fake_get)
@@ -211,23 +211,24 @@ PLAIN_BING_PAGE = BING_PAGE.replace(
 def test_run_search_falls_back_to_image_search_only_when_asked(monkeypatch):
     calls = []
 
-    async def fake_get(url, timeout, *, follow_redirects=True):
+    async def fake_get(url, timeout, *, follow_redirects=True, headers=None):
         calls.append(url)
         return IMAGE_PAGE if "/images/search" in url else PLAIN_BING_PAGE
 
     monkeypatch.setattr(ws, "_get", fake_get)
     plain = asyncio.run(ws.run_search("秋季花卉", 6))
-    assert len(calls) == 1 and plain["images"] == []
+    # 多引擎后请求数不再是 1；关键是「没要图 ⇒ 一次图片搜索都不打、images 为空」
+    assert not any("/images/search" in u for u in calls) and plain["images"] == []
 
     calls.clear()
     pictured = asyncio.run(ws.run_search("秋季花卉 图片", 6))
-    assert len(calls) == 2
+    assert sum(1 for u in calls if "/images/search" in u) == 1
     assert pictured["images"] == ["https://ts1.mm.bing.net/th?id=OIP.aaa&pid=15.1",
                                   "https://img.example.com/jzg.png"]
 
 
 def test_image_search_failure_does_not_break_web_search(monkeypatch):
-    async def fake_get(url, timeout, *, follow_redirects=True):
+    async def fake_get(url, timeout, *, follow_redirects=True, headers=None):
         if "/images/search" in url:
             raise RuntimeError("图片页 403")
         return PLAIN_BING_PAGE
@@ -245,7 +246,7 @@ def test_l3_non_integer_count_uses_default_without_leaking_exception(monkeypatch
     assert ws._safe_int(999, 6, 1, 10) == 10
     assert ws._safe_int(-5, 6, 1, 10) == 1
 
-    async def fake_get(url, timeout, *, follow_redirects=True):
+    async def fake_get(url, timeout, *, follow_redirects=True, headers=None):
         if "/images/search" in url:
             return "<a class=\"iusc\" m=\"&quot;bad json&quot;\"></a>"
         return PLAIN_BING_PAGE

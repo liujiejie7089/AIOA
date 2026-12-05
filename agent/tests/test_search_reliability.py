@@ -126,7 +126,7 @@ def test_judge_empty_results_is_irrelevant_not_success():
 # ------------------------------------------------------------------ run_search 契约
 
 def _patch(monkeypatch, page):
-    async def fake_get(url, timeout, *, follow_redirects=True):
+    async def fake_get(url, timeout, *, follow_redirects=True, headers=None):
         return page
     monkeypatch.setattr(ws, "_get", fake_get)
 
@@ -152,13 +152,16 @@ def test_run_search_echoes_site_filter(monkeypatch):
 def test_top_k_widens_candidate_pool(monkeypatch):
     seen = []
 
-    async def fake_get(url, timeout, *, follow_redirects=True):
+    async def fake_get(url, timeout, *, follow_redirects=True, headers=None):
         seen.append(url)
         return ON_TOPIC_PAGE
 
     monkeypatch.setattr(ws, "_get", fake_get)
     asyncio.run(ws.run_search("就业政策", 6, 16))
-    assert "count=16" in seen[0]
+    # 多引擎后不再是「第一个请求」：支持条数参数的引擎（Bing count / 百度 rn）
+    # 都必须收到 top_k；360 没有条数参数，固定每页条数，不参与该断言。
+    assert seen and all(("count=16" in u) or ("rn=16" in u)
+                        for u in seen if "so.com" not in u)
 
 
 def test_top_k_non_integer_falls_back_without_error(monkeypatch):
@@ -201,10 +204,12 @@ NEW_JOB_PAGE = """
 
 
 def test_run_search_retries_with_short_query_when_irrelevant(monkeypatch):
-    pages = [OFF_TOPIC_PAGE, NEW_JOB_PAGE]
-
-    async def fake_get(url, timeout, *, follow_redirects=True):
-        return pages.pop(0) if len(pages) > 1 else pages[0]
+    # 多引擎并行后不能按「调用次数」喂页面，按**查询词**分流更贴近真实行为：
+    # 首查（原查询）一律跑题，缩短重查（去掉「报告」）才切题。
+    async def fake_get(url, timeout, *, follow_redirects=True, headers=None):
+        q = url.split("q=")[-1].split("&")[0] if "q=" in url else url.split("wd=")[-1].split("&")[0]
+        from urllib.parse import unquote_plus
+        return NEW_JOB_PAGE if unquote_plus(q).strip() == "新职业" else OFF_TOPIC_PAGE
 
     monkeypatch.setattr(ws, "_get", fake_get)
     data = asyncio.run(ws.run_search("新职业 报告", 6))
@@ -216,23 +221,32 @@ def test_run_search_retries_with_short_query_when_irrelevant(monkeypatch):
 def test_run_search_does_not_retry_when_relevant(monkeypatch):
     calls = []
 
-    async def fake_get(url, timeout, *, follow_redirects=True):
+    async def fake_get(url, timeout, *, follow_redirects=True, headers=None):
         calls.append(url)
         return ON_TOPIC_PAGE
 
     monkeypatch.setattr(ws, "_get", fake_get)
     asyncio.run(ws.run_search("就业政策 补贴", 6))
-    assert len(calls) == 1
+    # 判 good 就绝不重查：多引擎会打多个请求，但**不能出现缩短后的查询词**
+    from urllib.parse import unquote_plus
+    queried = set()
+    for u in calls:
+        for key in ("wd=", "word=", "q="):
+            if key in u:
+                queried.add(unquote_plus(u.split(key)[-1].split("&")[0]))
+                break
+    assert queried == {"就业政策 补贴"}
 
 
 def test_retry_failure_keeps_original_results(monkeypatch):
-    state = {"n": 0}
-
-    async def fake_get(url, timeout, *, follow_redirects=True):
-        state["n"] += 1
-        if state["n"] == 1:
-            return OFF_TOPIC_PAGE
-        raise RuntimeError("HTTP 403")
+    # 首查（原查询）跑题，缩短重查（短词）直接抛错 ⇒ 必须保留首轮结果而不是整次失败
+    async def fake_get(url, timeout, *, follow_redirects=True, headers=None):
+        from urllib.parse import unquote_plus
+        q = (unquote_plus(url.split("wd=")[-1].split("&")[0]) if "wd=" in url
+             else unquote_plus(url.split("q=")[-1].split("&")[0]))
+        if q.strip() == "新职业":
+            raise RuntimeError("HTTP 403")
+        return OFF_TOPIC_PAGE
 
     monkeypatch.setattr(ws, "_get", fake_get)
     data = asyncio.run(ws.run_search("新职业 报告", 6))
