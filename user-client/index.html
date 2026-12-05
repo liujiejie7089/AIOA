@@ -12537,7 +12537,11 @@ function oaOpenModelSheet(opts){
   var root = $o('oaRoot'); if(root) root.classList.add('mod-open');
   oaRenderModelSheet();
   if(S.modelSheetMode === 'pick'){
-    Promise.all([ensureModelAccounts(), ensureModelCatalog()]).then(function(){ if(S.modelSheetMode === 'pick') oaRenderModelSheet(); });
+    /* 2026-12-05：打开浮层必须**强制**重拉目录。
+       原来不带 force ⇒ 目录只在首次加载时拉一次，管理员在管理端删掉/停用模型后，
+       用户端这个浮层会一直把已删的模型列出来给用户选（选中后服务端虽然会拦，
+       但「能看见、能点、点了才报错」本身就是错的）。 */
+    Promise.all([ensureModelAccounts(), ensureModelCatalog(true)]).then(function(){ if(S.modelSheetMode === 'pick') oaRenderModelSheet(); });
   }
 }
 /* 关闭浮层：必须把 mode 复位。

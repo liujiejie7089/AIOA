@@ -154,6 +154,16 @@ public class RunService {
     /** 会话服务：转交时复用其 bindWorker 校验与改绑逻辑（同包，无循环依赖）。 */
     private final ConversationService conversationService;
 
+    /**
+     * 平台模型闸门（2026-12-05 用户要求）：管理端删掉 / 停用的模型，用户端**不能再调用**。
+     *
+     * <p>为什么必须有这道闸：删除后 {@code push()} 可能失败（agent 离线），agent 内存里
+     * 仍留着那个 provider；而且 agent 侧遇到 unknown model_ref 会**静默回落默认模型**。
+     * 两件事叠加的结果是「管理端已经删了，用户端还在用，甚至用的其实是另一个模型」。
+     * 库是唯一事实源，这里按 {@code model_config} 判定，不在就不让发。</p>
+     */
+    private final org.springframework.jdbc.core.JdbcTemplate modelGateJdbc;
+
     /** 上传落盘根目录：与 FileController 同源（aios.upload.dir，默认 ./uploads），读取字节时复用同一路径规则。 */
     @Value("${aios.upload.dir:./uploads}")
     private String uploadDir;
@@ -231,6 +241,15 @@ public class RunService {
         }
         // FR-C4 模型切换：run 级 modelRef 写回会话，subscribe 时透传给 Agent
         modelRef = normalizeModelRef(modelRef);
+        // 平台模型闸门（2026-12-05）：本轮显式选的、以及**会话里残留的**模型都必须仍在库且启用。
+        // 会话残留这条容易被漏掉 —— 用户不重选模型时，subscribe 会把旧 model_ref 原样下发，
+        // 管理端删掉那个模型后，用户端依然「能用」（其实是 agent 静默回落了默认模型）。
+        // 用个人模型账号（credentialId>0）时 agent 按账号的 base_url/model 跑，不受平台 ref 影响，不拦。
+        boolean platformChannel = credentialId == null || credentialId <= 0;
+        if (platformChannel) {
+            requirePlatformModelUsable(modelRef);
+            requirePlatformModelUsable(conversation.getModelRef());
+        }
         if (modelRef != null && !modelRef.equals(conversation.getModelRef())) {
             conversationMapper.update(null,
                     new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ChatConversation>()
@@ -2496,6 +2515,42 @@ public class RunService {
             return null;
         }
         return t;
+    }
+
+    /**
+     * 平台模型闸门（2026-12-05 用户要求）：管理端删掉 / 停用的模型，用户端不能再调用。
+     *
+     * <p>删除后 {@code push()} 可能失败（agent 离线），agent 内存里仍留着那个 provider；
+     * 而且 agent 遇到 unknown model_ref 会<b>静默回落默认模型</b>。两者叠加的结果是
+     * 「管理端已经删了，用户端还在用，甚至用的其实是另一个模型」。
+     * 库是唯一事实源，这里按 {@code model_config} 判定：不在库里 / 已停用 ⇒ 明确报错，
+     * 不静默降级（与「显式指定却不可用就抛错」同一口径）。</p>
+     *
+     * <p>查库自身失败时<b>放行</b>：闸门是防「删了还能用」，不该因为一次数据库抖动
+     * 把所有人的对话打死；agent 侧仍按自己的注册表处理。</p>
+     */
+    private void requirePlatformModelUsable(String modelRef) {
+        String key = normalizeModelRef(modelRef);
+        if (key == null) {
+            return;                       // 没点名 = 走平台默认，不受此闸门约束
+        }
+        java.util.List<java.util.Map<String, Object>> rows;
+        try {
+            rows = modelGateJdbc.queryForList(
+                    "SELECT enabled FROM model_config WHERE provider_key = ? LIMIT 1", key);
+        } catch (Exception e) {
+            log.warn("平台模型闸门查库失败（本次放行）ref={}：{}", key, e.getMessage());
+            return;
+        }
+        if (rows.isEmpty()) {
+            throw BizException.badRequest("所选模型已被管理员删除，请在顶部重新选择模型");
+        }
+        Object raw = rows.get(0).get("enabled");
+        boolean on = raw instanceof Boolean b ? b
+                : (raw instanceof Number n && n.intValue() == 1);
+        if (!on) {
+            throw BizException.badRequest("所选模型已被管理员停用，请在顶部重新选择模型");
+        }
     }
 
     /**
