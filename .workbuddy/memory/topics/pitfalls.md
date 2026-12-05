@@ -2439,3 +2439,18 @@ org_* / tenant_resource_pool / connector_tenant_access 等），必须 `resolveT
 坑 135 只修了 list 统计口径，没覆盖写接口，这次补齐。回归哨兵 `_verify_tenant_id_mixup_fix.py`(10)。
 ★ 验证坑：pymysql 默认事务隔离，别 connections 写完后用旧 cursor 读判断"没生效"——
 要先 `conn.commit()` 刷新快照，否则误判成代码 bug。
+
+## 140. 用户说「花纹 1:1 还原」时，近似 SVG 不算还原；extract 原图像素要防三种假象
+
+2026-12-05 非遗设计稿要求花纹 1:1。用 SVG 画云纹/竹叶只能做到「像」，必须直接从
+用户设计稿裁原像素。三个坑：
+- **透明层提取**：按「与 GaussianBlur 局部背景的色差」取 alpha，可滤掉纸张噪点、
+  保住淡金细线；文字/图标区域要把 alpha 显式清零，否则和真实控件重影。
+- **抹除图中已有主体**（参考图里的熊猫）：① 用曲面拟合/平滑色彩映射会抹平纹理，
+  贴回后是一块灰矩形；② `cv2.inpaint` 大区域会留 X 形糊斑；③ 正确做法是
+  **SIFT 求底图↔参考图单应矩阵 + 逐通道线性配色 + 羽化贴回**，纹理完整无矩形。
+- **背景铺法**：同一张方形主图，手机竖容器用 `cover`、PC 宽容器用 `contain`；
+  若都用 `cover`，PC 会把四角云纹裁掉。透明花纹层硬铺 100% 100% 则会在山体留下
+  矩形残差，得不偿失。
+回归：`_verify_feiyi_ui_revamp.py`(26) 逐项查四类花纹的图片 URL + 素材 HTTP 200 +
+题签节点为 0 + PC `backgroundSize==contain`。

@@ -69,7 +69,8 @@ def inject(page, me: dict) -> None:
     page.reload(wait_until="domcontentloaded")
     page.wait_for_timeout(3200)
     page.evaluate("() => { if (typeof oaSetMode === 'function') oaSetMode('oa'); }")
-    page.wait_for_timeout(1500)
+    # 等「已切换到新版」toast 自行消失，避免盖住输入栏截图
+    page.wait_for_timeout(4200)
 
 
 def probe(page) -> dict:
@@ -80,12 +81,15 @@ def probe(page) -> dict:
         const kpis = Array.from(document.querySelectorAll('#v-home .kpi-float'));
         const scenes = Array.from(document.querySelectorAll('#oaFeiyiScenes .feiyi-scene'));
         const ripple = document.querySelector('#oaRobot .panda-ripple');
-        const plate = document.querySelector('#v-home .panda-nameplate');
+        const plate = document.querySelectorAll('#v-home .panda-nameplate');
         const chips = Array.from(document.querySelectorAll('#oaFeiyiChips .feiyi-chip'));
         const deco = document.querySelectorAll('.feiyi-stage-bg .fy-deco');
         const tabs = Array.from(document.querySelectorAll('#oaTabs .tab'));
         const title = document.getElementById('oaHomeTitle');
         const box = document.querySelector('#v-home .composer .box');
+        const assist = document.querySelector('#v-home .assist');
+        const stage = document.querySelector('#v-home .feiyi-stage-bg');
+        const nav = document.getElementById('oaTabs');
         return {
           feiyiBody: document.body.classList.contains('feiyi-tenant'),
           feiyiAttr: document.documentElement.getAttribute('data-feiyi-tenant'),
@@ -102,18 +106,26 @@ def probe(page) -> dict:
           sceneLabels: scenes.filter(vis).map(s => s.querySelector('b')?.textContent),
           rippleVisible: vis(ripple),
           rippleAnim: ripple ? getComputedStyle(ripple.querySelector('i')).animationName : '',
-          plateVisible: vis(plate),
-          plateText: plate ? plate.innerText.replace(/\\s+/g, ' ').trim() : '',
+          plateCount: plate.length,
+          plateVisible: Array.from(plate).filter(vis).length,
           chipCount: chips.length,
           chipVisible: chips.filter(vis).length,
           chipLabels: chips.filter(vis).map(c => c.innerText.replace(/\\s+/g,'').trim()),
           decoCount: deco.length,
           decoVisible: Array.from(deco).filter(vis).length,
+          stageBg: stage ? getComputedStyle(stage).backgroundImage : '',
+          stageSize: stage ? getComputedStyle(stage).backgroundSize : '',
+          assistBg: assist ? getComputedStyle(assist).backgroundImage : '',
+          inputBg: box ? getComputedStyle(box).backgroundImage : '',
+          navDecoBg: nav ? getComputedStyle(nav, '::before').backgroundImage : '',
           titleFont: title ? getComputedStyle(title).fontFamily : '',
           titleFill: title ? getComputedStyle(title).webkitTextFillColor : '',
           inputBorder: box ? getComputedStyle(box).borderTopColor : '',
-          tabLabels: tabs.map(t => t.innerText.replace(/\\s+/g,'').trim()),
-          tabOnLabel: (tabs.find(t => t.classList.contains('on')) || {}).innerText?.trim() || '',
+          // 只读文本节点，忽略 .cnt 数字角标（任务数会随测试数据变化）
+          tabLabels: tabs.map(t => Array.from(t.childNodes).filter(n => n.nodeType === 3)
+                                        .map(n => n.textContent).join('').replace(/\\s+/g,'')),
+          tabOnLabel: Array.from((tabs.find(t => t.classList.contains('on')) || {childNodes: []}).childNodes)
+                        .filter(n => n.nodeType === 3).map(n => n.textContent).join('').replace(/\\s+/g,''),
           hasWaveTimer: !!(window.applyTenantTheme && applyTenantTheme._waveTimer),
         };
     }""")
@@ -134,7 +146,13 @@ def main() -> int:
         inject(page, FEIYI_ME)
         f = probe(page)
         result["feiyi"] = f
-        shot(page, "01", "feiyi-home", "四川非遗租户首页：熊猫 + 场景卡 + 无四卡")
+        result["assets"] = {
+            name: page.request.get(f"{BASE}/assets/{name}").status
+            for name in ("feiyi-panda.webp", "feiyi-stage-shujin.jpg",
+                         "feiyi-corner-left.png", "feiyi-corner-right.png",
+                         "feiyi-input-bg.png", "feiyi-nav-bg.png")
+        }
+        shot(page, "01", "feiyi-home", "四川非遗租户首页：蜀锦花纹 1:1 + 无题签")
         print("FEIYI", json.dumps(f, ensure_ascii=False))
 
         page.evaluate("() => { const r=document.getElementById('oaRobot'); if(r) r.classList.add('waving'); }")
@@ -156,6 +174,20 @@ def main() -> int:
                                      ("四川省有哪些国家级非遗" in dock)
         shot(page, "03", "chip-click", "点底部快捷问：直接发起非遗项目问法对话")
 
+        # PC 端复核：重新注入并刷新，回到非对话态再看花纹与四胶囊
+        page.set_viewport_size({"width": 1280, "height": 900})
+        inject(page, FEIYI_ME)
+        # 刷新会恢复上一条会话；直接收起对话态并清空对话坞，拿干净首页截图
+        page.evaluate("""() => {
+            if (typeof oaSetChatting === 'function') oaSetChatting(false);
+            const list = document.getElementById('oaDockList'); if (list) list.innerHTML = '';
+            const home = document.getElementById('v-home'); if (home) home.classList.remove('chatting');
+        }""")
+        page.wait_for_timeout(700)
+        result["pc"] = probe(page)
+        shot(page, "08", "shujin-1to1-pc", "PC 首屏：蜀锦花纹 1:1 还原")
+        page.set_viewport_size({"width": 430, "height": 932})
+
         inject(page, NORMAL_ME)
         n = probe(page)
         result["normal"] = n
@@ -174,7 +206,7 @@ def main() -> int:
     checks.append(("四个OA指标卡隐藏", f["kpiVisible"] == 0))
     checks.append(("熊猫四周四卡已移除", f["sceneVisible"] == 0))
     checks.append(("水面涟漪显示且有呼吸动画", f["rippleVisible"] and "ripple" in (f["rippleAnim"] or "")))
-    checks.append(("熊猫身份题签显示", f["plateVisible"] and "四川非遗" in (f["plateText"] or "")))
+    checks.append(("熊猫身份题签已移除", f["plateCount"] == 0 and f["plateVisible"] == 0))
     expect_chips = ["查非遗", "找传承人", "看手工作坊", "了解生态保护"]
     checks.append(("四个蜀锦胶囊按钮文案正确", f["chipCount"] == 4 and f["chipVisible"] == 4
                    and f["chipLabels"] == expect_chips,
@@ -182,8 +214,16 @@ def main() -> int:
     checks.append(("标题定制宋体+朱砂渐变字", "Songti" in (f["titleFont"] or "")
                    and "rgba(0, 0, 0, 0)" in (f["titleFill"] or ""),
                    f"font={f['titleFont']} fill={f['titleFill']}"))
-    checks.append(("蜀锦装饰层（云纹/竹叶/芙蓉）", f["decoCount"] == 6 and f["decoVisible"] == 6,
-                   f"deco={f['decoVisible']}/{f['decoCount']}"))
+    checks.append(("主图花纹来自参考图 1:1", "feiyi-stage-shujin.jpg" in (f["stageBg"] or "")
+                   and f["decoCount"] == 0, f"bg={f['stageBg'][:120]}"))
+    checks.append(("PC 端主图保持方形构图", (result["pc"] or {}).get("stageSize") == "contain",
+                   f"size={(result['pc'] or {}).get('stageSize')}"))
+    checks.append(("顶部芙蓉/竹叶角花 1:1", "feiyi-corner-left.png" in (f["assistBg"] or "")
+                   and "feiyi-corner-right.png" in (f["assistBg"] or "")))
+    checks.append(("输入栏织锦花纹 1:1", "feiyi-input-bg.png" in (f["inputBg"] or "")))
+    checks.append(("底部导航竹叶/芙蓉花纹 1:1", "feiyi-nav-bg.png" in (f["navDecoBg"] or "")))
+    checks.append(("花纹素材全部可访问", all(v == 200 for v in result["assets"].values()),
+                   str(result["assets"])))
     checks.append(("输入栏暖金描边", "201, 160, 99" in (f["inputBorder"] or ""),
                    f"border={f['inputBorder']}"))
     checks.append(("底部导航顺序与首页朱砂高亮",

@@ -16,8 +16,8 @@
     "sceneLabels": [],
     "rippleVisible": true,
     "rippleAnim": "panda-ripple-idle",
-    "plateVisible": true,
-    "plateText": "四川非遗 数字推广大使",
+    "plateCount": 0,
+    "plateVisible": 0,
     "chipCount": 4,
     "chipVisible": 4,
     "chipLabels": [
@@ -26,8 +26,13 @@
       "看手工作坊",
       "了解生态保护"
     ],
-    "decoCount": 6,
-    "decoVisible": 6,
+    "decoCount": 0,
+    "decoVisible": 0,
+    "stageBg": "url(\"http://127.0.0.1:5181/assets/feiyi-stage-shujin.jpg\")",
+    "stageSize": "cover",
+    "assistBg": "url(\"http://127.0.0.1:5181/assets/feiyi-corner-left.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right.png\"), linear-gradient(rgba(251, 246, 236, 0.92), rgba(251, 246, 236, 0)), repeating-linear-gradient(90deg, rgba(178, 58, 46, 0.05) 0px, rgba(178, 58, 46, 0.05) 1px, rgba(0, 0, 0, 0) 1px, rgba(0, 0, 0, 0) 12px), repeating-linear-gradient(0deg, rgba(31, 78, 121, 0.043) 0px, rgba(31, 78, 121, 0.043) 1px, rgba(0, 0, 0, 0) 1px, rgba(0, 0, 0, 0) 12px)",
+    "inputBg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-bg.png\"), linear-gradient(rgb(255, 253, 247), rgb(248, 241, 226))",
+    "navDecoBg": "url(\"http://127.0.0.1:5181/assets/feiyi-nav-bg.png\")",
     "titleFont": "\"Songti SC\", STSong, SimSun, serif",
     "titleFill": "rgba(0, 0, 0, 0)",
     "inputBorder": "rgb(201, 160, 99)",
@@ -57,13 +62,18 @@
     "sceneLabels": [],
     "rippleVisible": false,
     "rippleAnim": "none",
-    "plateVisible": false,
-    "plateText": "四川非遗数字推广大使",
+    "plateCount": 0,
+    "plateVisible": 0,
     "chipCount": 4,
     "chipVisible": 0,
     "chipLabels": [],
-    "decoCount": 6,
+    "decoCount": 0,
     "decoVisible": 0,
+    "stageBg": "none",
+    "stageSize": "auto",
+    "assistBg": "none",
+    "inputBg": "none",
+    "navDecoBg": "none",
     "titleFont": "\"IBM Plex Sans\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
     "titleFill": "rgb(20, 26, 38)",
     "inputBorder": "rgb(230, 234, 242)",
@@ -114,7 +124,7 @@
       "detail": ""
     },
     {
-      "name": "熊猫身份题签显示",
+      "name": "熊猫身份题签已移除",
       "pass": true,
       "detail": ""
     },
@@ -129,9 +139,34 @@
       "detail": "font=\"Songti SC\", STSong, SimSun, serif fill=rgba(0, 0, 0, 0)"
     },
     {
-      "name": "蜀锦装饰层（云纹/竹叶/芙蓉）",
+      "name": "主图花纹来自参考图 1:1",
       "pass": true,
-      "detail": "deco=6/6"
+      "detail": "bg=url(\"http://127.0.0.1:5181/assets/feiyi-stage-shujin.jpg\")"
+    },
+    {
+      "name": "PC 端主图保持方形构图",
+      "pass": true,
+      "detail": "size=contain"
+    },
+    {
+      "name": "顶部芙蓉/竹叶角花 1:1",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "输入栏织锦花纹 1:1",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "底部导航竹叶/芙蓉花纹 1:1",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "花纹素材全部可访问",
+      "pass": true,
+      "detail": "{'feiyi-panda.webp': 200, 'feiyi-stage-shujin.jpg': 200, 'feiyi-corner-left.png': 200, 'feiyi-corner-right.png': 200, 'feiyi-input-bg.png': 200, 'feiyi-nav-bg.png': 200}"
     },
     {
       "name": "输入栏暖金描边",
@@ -188,7 +223,7 @@
     {
       "no": "01",
       "name": "feiyi-home",
-      "note": "四川非遗租户首页：熊猫 + 场景卡 + 无四卡",
+      "note": "四川非遗租户首页：蜀锦花纹 1:1 + 无题签",
       "shot": "docs/screenshots/feiyi-ui-revamp-2026-12-02/01-feiyi-home.png"
     },
     {
@@ -204,13 +239,73 @@
       "shot": "docs/screenshots/feiyi-ui-revamp-2026-12-02/03-chip-click.png"
     },
     {
+      "no": "08",
+      "name": "shujin-1to1-pc",
+      "note": "PC 首屏：蜀锦花纹 1:1 还原",
+      "shot": "docs/screenshots/feiyi-ui-revamp-2026-12-02/08-shujin-1to1-pc.png"
+    },
+    {
       "no": "04",
       "name": "normal-tenant-home",
       "note": "普通租户首页：原四卡 + 原机器人（零影响）",
       "shot": "docs/screenshots/feiyi-ui-revamp-2026-12-02/04-normal-tenant-home.png"
     }
   ],
+  "assets": {
+    "feiyi-panda.webp": 200,
+    "feiyi-stage-shujin.jpg": 200,
+    "feiyi-corner-left.png": 200,
+    "feiyi-corner-right.png": 200,
+    "feiyi-input-bg.png": 200,
+    "feiyi-nav-bg.png": 200
+  },
   "waveAnimName": "panda-wave",
   "sceneClickFilled": true,
+  "pc": {
+    "feiyiBody": true,
+    "feiyiAttr": "1",
+    "title": "非遗小助手",
+    "sub": "四川非遗数据一键查 ・ 项目 / 传承人 / 工坊 / 保护区",
+    "hint": "点击熊猫，或用下方快捷问直接查询四川非遗数据",
+    "imgSrc": "assets/feiyi-panda.webp",
+    "isPanda": true,
+    "imgNatural": "596x434",
+    "kpiCount": 4,
+    "kpiVisible": 0,
+    "sceneCount": 0,
+    "sceneVisible": 0,
+    "sceneLabels": [],
+    "rippleVisible": true,
+    "rippleAnim": "panda-ripple-idle",
+    "plateCount": 0,
+    "plateVisible": 0,
+    "chipCount": 4,
+    "chipVisible": 4,
+    "chipLabels": [
+      "查非遗",
+      "找传承人",
+      "看手工作坊",
+      "了解生态保护"
+    ],
+    "decoCount": 0,
+    "decoVisible": 0,
+    "stageBg": "url(\"http://127.0.0.1:5181/assets/feiyi-stage-shujin.jpg\")",
+    "stageSize": "contain",
+    "assistBg": "url(\"http://127.0.0.1:5181/assets/feiyi-corner-left.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right.png\"), linear-gradient(rgba(251, 246, 236, 0.92), rgba(251, 246, 236, 0)), repeating-linear-gradient(90deg, rgba(178, 58, 46, 0.05) 0px, rgba(178, 58, 46, 0.05) 1px, rgba(0, 0, 0, 0) 1px, rgba(0, 0, 0, 0) 12px), repeating-linear-gradient(0deg, rgba(31, 78, 121, 0.043) 0px, rgba(31, 78, 121, 0.043) 1px, rgba(0, 0, 0, 0) 1px, rgba(0, 0, 0, 0) 12px)",
+    "inputBg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-bg.png\"), linear-gradient(rgb(255, 253, 247), rgb(248, 241, 226))",
+    "navDecoBg": "none",
+    "titleFont": "\"Songti SC\", STSong, SimSun, serif",
+    "titleFill": "rgba(0, 0, 0, 0)",
+    "inputBorder": "rgb(201, 160, 99)",
+    "tabLabels": [
+      "首页",
+      "任务",
+      "知识库",
+      "部门",
+      "我的"
+    ],
+    "tabOnLabel": "首页",
+    "hasWaveTimer": true
+  },
   "pageErrors": []
 }
