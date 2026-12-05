@@ -1053,6 +1053,8 @@ async def agent(state: dict) -> dict:
             suppress = False    # 命中「调用文本」特征后，本轮正文不再外发
             planning_checked = False  # 开头独白判定只做一次（窗口内没命中就不再判）
             think_sieve = DsmlThinkSieve()  # 流式筛掉 DSML 工具调用标记，只留真推理文字
+            think_chunks = 0     # 上游给了多少片思维链（排障用：区分「上游没给」与「链路丢了」）
+            think_visible = 0    # 过筛后真正外发多少字
             async for item in _post_stream(http, provider, api_key, messages, use_tools, temperature):
                 if item[0] == "think":
                     # 上游思维链供 H5「思考模式」展示。豆包/DeepSeek 把 DSML 工具调用块
@@ -1061,7 +1063,9 @@ async def agent(state: dict) -> dict:
                     # 不并入正文、不落 assistant 内容 —— 正文口径/引用抽取/计费都不受影响。
                     clock.check()
                     visible = think_sieve.feed(item[1])
+                    think_chunks += 1
                     if visible:
+                        think_visible += len(visible)
                         _emit("think.delta", {"text": visible})
                     round_reason.append(item[1])
                 elif item[0] == "delta":
@@ -1118,7 +1122,16 @@ async def agent(state: dict) -> dict:
             # 流结束：把筛里残余（未闭合 DSML 块会被丢弃）放出，避免末尾丢字
             _tail = think_sieve.finish()
             if _tail:
+                think_visible += len(_tail)
                 _emit("think.delta", {"text": _tail})
+            # 「深度思考」界面空着时，这条日志能直接区分两种原因：
+            #   chunks=0 ⇒ 上游这轮没给 reasoning_content（换模型/重试即可，不是 bug）；
+            #   chunks>0 且 visible=0 ⇒ 被 DSML 筛整段吞掉了（那才是链路 bug）。
+            logger.info("run %s: 思维链 model=%s key=%s ref=%s cred=%s chunks=%d visible=%d chars",
+                        req.run_id, getattr(provider, "model", "?"),
+                        getattr(provider, "key", "?"), req.model_ref,
+                        "有" if req.model_credential else "无",
+                        think_chunks, think_visible)
             round_text = "".join(round_parts)
         else:
             message, u = await _post_non_stream(http, provider, api_key, messages, use_tools, temperature)

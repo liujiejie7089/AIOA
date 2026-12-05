@@ -29,6 +29,7 @@
 """
 from __future__ import annotations
 
+import copy
 import html as _html
 import asyncio
 import ipaddress
@@ -37,6 +38,7 @@ import logging
 import re
 import socket
 import time
+from collections import OrderedDict
 from urllib.parse import quote_plus, urljoin, urlparse
 
 import httpx
@@ -47,6 +49,43 @@ WEB_SEARCH_TOOL_NAME = "web_search"
 WEB_FETCH_TOOL_NAME = "web_fetch"
 WEB_IMAGE_SEARCH_TOOL_NAME = "web_image_search"
 WEB_TOOL_NAMES = (WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_IMAGE_SEARCH_TOOL_NAME)
+
+# ---- 检索结果缓存（2026-12-05）----
+# 为什么要缓存：国内引擎（百度/360/搜狗）**按请求密度反爬**——本机今天累计打了几百次
+# 请求后，三家同时返回 302 验证码页（实测 22:13 起全部进冷却），答案质量从「能查到
+# 显生纪/游拍AI」掉到「未检索到该产品」。生产环境多用户共享一个出口 IP，密度只会更高，
+# 所以这不是本地测试环境的问题，而是**上线后必然遇到**的问题。
+# 缓存把「同一问题被多人反复问」与「模型自己在多轮里改写出的近义查询」变成零请求，
+# 是唯一不依赖换 IP / 买代理就能显著降低封禁概率的手段。
+# 只缓存**成功**结果（异常不进缓存，否则一次反爬会毒化 30 分钟）；命中时深拷贝，
+# 调用方改写返回体不会污染缓存。
+_SEARCH_CACHE_TTL = 1800.0     # 30 分钟：政策/盘点类问题半小时内不会变
+_SEARCH_CACHE_MAX = 200        # LRU 上限，防止长驻进程内存无限增长
+_search_cache: "OrderedDict[tuple[str, int], tuple[float, dict]]" = OrderedDict()
+
+
+def reset_search_cache() -> None:
+    """清空检索缓存（测试隔离用；生产上无需调用）。"""
+    _search_cache.clear()
+
+
+def _cache_get(key: tuple[str, int]) -> dict | None:
+    hit = _search_cache.get(key)
+    if not hit:
+        return None
+    ts, payload = hit
+    if time.time() - ts > _SEARCH_CACHE_TTL:
+        _search_cache.pop(key, None)
+        return None
+    _search_cache.move_to_end(key)
+    return copy.deepcopy(payload)
+
+
+def _cache_put(key: tuple[str, int], payload: dict) -> None:
+    _search_cache[key] = (time.time(), payload)
+    _search_cache.move_to_end(key)
+    while len(_search_cache) > _SEARCH_CACHE_MAX:
+        _search_cache.popitem(last=False)
 
 # 浏览器 UA：Bing 对默认 httpx UA 会返回一个没有结果块的精简页（实测 2026-10-30）
 _UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -1345,6 +1384,13 @@ async def _search_once(q: str, limit: int) -> dict:
     """
     _plain, site = _split_site(q)
     terms = _query_terms(q)
+    cache_key = (q.strip().lower(), int(limit))
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        # 命中缓存：零请求。引擎仍在冷却期时，这是唯一能拿到好结果的路径。
+        cached["cached"] = True
+        logger.info("[search-eval] 命中缓存 query=%s limit=%s（跳过全部引擎请求）", q, limit)
+        return cached
     engines = (_engine_baidu, _engine_bing, _engine_360, _engine_sogou)
     pages = await asyncio.gather(*(fn(q, limit) for fn in engines), return_exceptions=True)
 
@@ -1390,16 +1436,25 @@ async def _search_once(q: str, limit: int) -> dict:
     scored = scored[:limit]
     verdict = _judge(scored)
     _log_eval(q, site, terms, scored, verdict)
-    return {"query": q, "engine": "+".join(used) or "unknown", "engines": used,
-            "count": len(scored),
-            "siteFilter": site,
-            "terms": terms,
-            "relevance": verdict,
-            "results": scored,
-            # images 恒为「可展示地址」：可能来自页面 murl，也可能来自图片搜索的
-            # Bing 缩略图。results[*].image 字段仍保留既有语义，不回归。
-            "images": imgs,
-            "imageCount": len(imgs)}
+    payload = {"query": q, "engine": "+".join(used) or "unknown", "engines": used,
+               "count": len(scored),
+               "siteFilter": site,
+               "terms": terms,
+               "relevance": verdict,
+               "results": scored,
+               # images 恒为「可展示地址」：可能来自页面 murl，也可能来自图片搜索的
+               # Bing 缩略图。results[*].image 字段仍保留既有语义，不回归。
+               "images": imgs,
+               "imageCount": len(imgs)}
+    # 只缓存成功结果；异常不进缓存（否则一次反爬会毒化整个 TTL）。
+    # irrelevant 也不缓存：那正是「这一轮没查到」，下一轮换 IP/过了冷却期该重打。
+    if verdict.get("verdict") != "irrelevant":
+        # 必须存**深拷贝**：out 只是 payload 的浅拷贝，results 列表是同一个对象 ——
+        # 调用方（如缩短重查的返回路径）一改就会污染缓存。
+        _cache_put(cache_key, copy.deepcopy(payload))
+    out = copy.deepcopy(payload)
+    out["cached"] = False
+    return out
 
 
 async def run_fetch(url: str, max_chars: int = 3000) -> dict:

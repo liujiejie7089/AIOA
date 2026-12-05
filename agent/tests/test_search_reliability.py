@@ -19,6 +19,14 @@ import pytest
 from aios_ai.tools import web_search as ws
 from aios_ai.tools.client import MAX_SEARCH_ROUNDS
 
+
+@pytest.fixture(autouse=True)
+def _reset_search_cache():
+    """缓存是模块级全局量：同 query 命中会跳过全部引擎请求，不复位会假绿。"""
+    ws.reset_search_cache()
+    yield
+    ws.reset_search_cache()
+
 # 问「就业政策」却返回节假日安排 —— 真实发生过的跑题形态（2026-10-30 实测）
 OFF_TOPIC_PAGE = """
 <html><body><ol id="b_results">

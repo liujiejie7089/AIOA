@@ -136,6 +136,61 @@ async def _setup_hitl() -> None:
         )
 
 
+@app.on_event("startup")
+async def _pull_model_config() -> None:
+    """启动时主动向 Java 拉一次模型配置（不能只等 Java 推）。
+
+    为什么必须有这一步（2026-12-05 真机实测）：模型配置一直是 Java **推**给 agent，
+    agent 自己不会来要。实测 agent 22:27:11 启动、Java 22:27:34 才推 —— 这 23 秒窗口里
+    的所有请求都跑在 agent/.env 的默认值上（DEEPSEEK_MODEL=deepseek-chat），
+    直接后果是「深度思考」拿不到 reasoning_content、管理端配的模型名不生效。
+    生产上 agent 崩溃自愈 / 滚动重启 / Java 侧没有触发推送时同样会踩到。
+
+    失败只记日志、绝不阻塞启动：Java 可能还没起来（本地就是先起 agent 再起后端），
+    这时沿用 env 默认值即可，后续 Java 的推送照常生效。
+    """
+    import httpx
+
+    from aios_ai.llm import apply_overrides
+    from aios_ai.security.service_jwt import issue
+
+    base = (settings.aios_server_base_url or "").rstrip("/")
+    if not base:
+        logger.info("model config pull skipped: AIOS_SERVER_BASE_URL 未配置")
+        return
+    url = f"{base}/internal/models/agent-payload"
+    try:
+        token = issue("agent", settings.service_jwt_secret)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("model config pull skipped: 服务令牌签发失败：%s", exc)
+        return
+    try:
+        async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
+            resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+        if resp.status_code != 200:
+            logger.warning("model config pull failed: status=%s（沿用 env 默认值，等 Java 推送）",
+                           resp.status_code)
+            return
+        body = resp.json()
+        # Java 用统一信封：data 为 null 表示本次不可下发（有 Key 解密失败）。
+        # **绝不能把 null 当成「空配置」应用** —— apply 是全量替换，等于删光所有模型。
+        data = body.get("data")
+        if not isinstance(data, dict):
+            logger.warning("model config pull: 服务端本次不可下发（data=%s），沿用 env 默认值",
+                           type(data).__name__)
+            return
+        models = data.get("models")
+        if not isinstance(models, list) or not models:
+            logger.warning("model config pull: 返回的模型列表为空，放弃应用（避免删光模型）")
+            return
+        report = apply_overrides(models, data.get("default"))
+        logger.info("model config pulled from server at startup (%d entries, %d rejected, default=%s)",
+                    report.get("applied", 0), len(report.get("rejected") or []),
+                    report.get("default"))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("model config pull failed: %s（沿用 env 默认值，等 Java 推送）", exc)
+
+
 @app.on_event("shutdown")
 async def _close_hitl() -> None:
     """关闭挂起态存储连接（未启用 HITL 时是空操作）。"""

@@ -18,6 +18,14 @@ import pytest
 
 from aios_ai.tools import web_search as ws
 
+
+@pytest.fixture(autouse=True)
+def _reset_search_cache():
+    """缓存是模块级全局量：同 query 命中会跳过全部引擎请求，不复位会假绿。"""
+    ws.reset_search_cache()
+    yield
+    ws.reset_search_cache()
+
 BING_PAGE = """
 <html><body><ol id="b_results">
 <li class="b_algo">

@@ -69,14 +69,20 @@ VERIFY_PAGE = "<html><head><title>百度安全验证</title></head><body></body>
 
 @pytest.fixture(autouse=True)
 def _reset_baidu_throttle():
-    """冷却状态是模块级全局量，测试之间必须复位，否则会互相污染。"""
+    """冷却状态是模块级全局量，测试之间必须复位，否则会互相污染。
+
+    缓存同理（2026-12-05 新增）：同 query 命中缓存会跳过全部引擎请求，
+    不复位的话「先跑成功用例、再跑失败用例」会拿到上一次的结果 —— 假绿。
+    """
     for st in (ws._baidu_state, ws._so360_state, ws._sogou_state):
         st["cooldown_until"] = 0.0
         st["last"] = 0.0
+    ws.reset_search_cache()
     yield
     for st in (ws._baidu_state, ws._so360_state, ws._sogou_state):
         st["cooldown_until"] = 0.0
         st["last"] = 0.0
+    ws.reset_search_cache()
 
 
 # --------------------------------------------------------------------------- PC 解析
@@ -524,3 +530,116 @@ def test_sogou_alone_can_answer(monkeypatch):
     data = asyncio.run(ws._search_once("文旅智能体", 8))
     assert data["engine"] == "www.sogou.com"
     assert data["results"][0]["title"] == "讯飞文旅智能体"
+
+
+# --------------------------------------------------------------------------- 结果缓存
+# 为什么需要：国内引擎按请求密度反爬。2026-12-05 实测本机累计几百次请求后
+# 百度/360/搜狗同时返回 302 验证码页，答案质量从「查到显生纪/游拍AI」掉到「未检索到」。
+# 生产环境多用户共享一个出口 IP，密度只会更高 —— 缓存是不换 IP 就能降密度的唯一手段。
+def _counting_engines(monkeypatch, results):
+    """打桩四个引擎并统计实际被调用的次数。"""
+    calls = {"n": 0}
+
+    async def _mk(name, rs):
+        async def _fn(q, limit):
+            calls["n"] += 1
+            return name, list(rs or []), ""
+        return _fn
+
+    async def _baidu(q, limit):
+        calls["n"] += 1
+        return "www.baidu.com", list(results or []), ""
+
+    async def _empty(q, limit):
+        calls["n"] += 1
+        return "www.bing.com", [], ""
+
+    monkeypatch.setattr(ws, "_engine_baidu", _baidu)
+    monkeypatch.setattr(ws, "_engine_bing", _empty)
+    monkeypatch.setattr(ws, "_engine_360", _empty)
+    monkeypatch.setattr(ws, "_engine_sogou", _empty)
+    return calls
+
+
+def test_cache_hit_skips_all_engine_requests(monkeypatch):
+    calls = _counting_engines(monkeypatch, [_r("文旅智能体平台方案", "https://a.com/1")])
+    first = asyncio.run(ws._search_once("文旅智能体", 8))
+    assert first["cached"] is False
+    n_after_first = calls["n"]
+    assert n_after_first == 4, "首次必须真的打四个引擎"
+
+    second = asyncio.run(ws._search_once("文旅智能体", 8))
+    assert second["cached"] is True
+    assert calls["n"] == n_after_first, "命中缓存后不得再打任何引擎请求"
+    assert second["results"][0]["title"] == first["results"][0]["title"]
+
+
+def test_cache_is_deep_copied_so_callers_cannot_poison_it(monkeypatch):
+    calls = _counting_engines(monkeypatch, [_r("文旅智能体平台方案", "https://a.com/1")])
+    first = asyncio.run(ws._search_once("文旅智能体", 8))
+    first["results"][0]["title"] = "被调用方改坏了"
+    first["results"].clear()
+
+    second = asyncio.run(ws._search_once("文旅智能体", 8))
+    assert second["results"], "调用方清空自己的返回体不能影响缓存"
+    assert second["results"][0]["title"] == "文旅智能体平台方案"
+
+
+def test_cache_key_includes_limit(monkeypatch):
+    calls = _counting_engines(monkeypatch, [_r("文旅智能体平台方案", "https://a.com/1")])
+    asyncio.run(ws._search_once("文旅智能体", 8))
+    n = calls["n"]
+    asyncio.run(ws._search_once("文旅智能体", 16))
+    assert calls["n"] > n, "limit 不同属于不同请求，必须重新打引擎"
+
+
+def test_cache_key_is_case_insensitive(monkeypatch):
+    calls = _counting_engines(monkeypatch, [_r("文旅智能体平台方案", "https://a.com/1")])
+    asyncio.run(ws._search_once("文旅智能体", 8))
+    n = calls["n"]
+    asyncio.run(ws._search_once("文旅智能体", 8))
+    assert calls["n"] == n
+    asyncio.run(ws._search_once("  文旅智能体  ", 8))
+    assert calls["n"] == n, "首尾空白与大小写不该让缓存失效"
+
+
+def test_irrelevant_result_is_not_cached(monkeypatch):
+    """跑题结果正是「这一轮没查到」，下一轮该重打（换 IP / 过了冷却期）。"""
+    calls = _counting_engines(monkeypatch, [_r("完全不相干的标题", "https://a.com/1")])
+    first = asyncio.run(ws._search_once("文旅智能体", 8))
+    assert first["relevance"]["verdict"] == "irrelevant"
+    n = calls["n"]
+    asyncio.run(ws._search_once("文旅智能体", 8))
+    assert calls["n"] > n, "irrelevant 不得进缓存"
+
+
+def test_cache_expires_after_ttl(monkeypatch):
+    calls = _counting_engines(monkeypatch, [_r("文旅智能体平台方案", "https://a.com/1")])
+    asyncio.run(ws._search_once("文旅智能体", 8))
+    n = calls["n"]
+    real_time = ws.time.time
+    monkeypatch.setattr(ws.time, "time", lambda: real_time() + ws._SEARCH_CACHE_TTL + 1)
+    asyncio.run(ws._search_once("文旅智能体", 8))
+    assert calls["n"] > n, "超过 TTL 必须重新检索"
+
+
+def test_cache_evicts_oldest_beyond_max(monkeypatch):
+    monkeypatch.setattr(ws, "_SEARCH_CACHE_MAX", 2)
+    calls = _counting_engines(monkeypatch, [_r("文旅智能体平台方案", "https://a.com/1")])
+    for q in ("文旅智能体甲", "文旅智能体乙", "文旅智能体丙"):
+        asyncio.run(ws._search_once(q, 8))
+    assert len(ws._search_cache) <= 2, "LRU 上限必须生效，不能无限增长"
+    n = calls["n"]
+    asyncio.run(ws._search_once("文旅智能体甲", 8))
+    assert calls["n"] > n, "被淘汰的条目必须重新检索"
+
+
+def test_cache_failure_is_never_cached(monkeypatch):
+    """异常不能进缓存，否则一次反爬会毒化整个 TTL。"""
+    async def _boom(q, limit):
+        raise RuntimeError("反爬拦截")
+    for fn in ("_engine_baidu", "_engine_bing", "_engine_360", "_engine_sogou"):
+        monkeypatch.setattr(ws, fn, _boom)
+    with pytest.raises(RuntimeError):
+        asyncio.run(ws._search_once("文旅智能体", 8))
+    assert not ws._search_cache, "失败不得写入缓存"

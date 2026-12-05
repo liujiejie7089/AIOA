@@ -44,7 +44,7 @@ def main() -> int:
         print("FAIL: 建会话失败", conv.text[:300]); return 1
 
     run = s.post(f"/conversations/{cid}/runs", headers=h,
-                 json={"text": QUESTION, "modelRef": MODEL_REF, "kbOn": False})
+                 json={"text": QUESTION, "model_ref": MODEL_REF, "kb_on": False})
     run.raise_for_status()
     run_id = (run.json().get("data") or {}).get("runId")
     print(f"runId={run_id} modelRef={MODEL_REF}")

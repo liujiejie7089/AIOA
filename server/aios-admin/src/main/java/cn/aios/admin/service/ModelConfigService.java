@@ -695,57 +695,77 @@ public class ModelConfigService {
         return push();
     }
 
+    /**
+     * 构造下发给 agent 的全量模型配置（含明文 Key，仅在内网服务间链路上出现）。
+     *
+     * 为什么要单独抽出来：agent 重启后**不会主动来要**配置，只能等 Java 推。
+     * 2026-12-05 真机实测：agent 22:27:11 启动，Java 22:27:34 才推 —— 这 23 秒窗口里
+     * 的所有请求都跑在 agent/.env 的默认值上（DEEPSEEK_MODEL=deepseek-chat），
+     * 于是「深度思考」拿不到 reasoning_content、管理端配的模型名不生效。
+     * 现在 agent 启动时会主动拉一次（GET /internal/models/agent-payload），走的就是这个方法。
+     *
+     * @return null 表示本次不可下发（有 Key 解密失败）—— 调用方必须**整次作废**，
+     *         因为 agent 侧 apply 是全量替换，少给一条等于让 agent 删掉它。
+     */
+    public Map<String, Object> agentPayload() {
+        List<ModelConfig> all = list();
+        // ⚠ 解密失败的行**不能只是跳过**（2026-12-05 审查发现）：agent 的 apply 是
+        // **全量替换**，跳过的行在 agent 眼里等于「这条没了」⇒ agent 会把它当删除处理，
+        // 连带清掉内存里可能仍可用的旧 Key。注释里写的「跳过则 agent 保留现状」与
+        // 实际行为相反 —— 管理员改一个模型的 Key，会让另一个密钥解不开的模型从 agent 消失。
+        //
+        // 这里改为**整次推送作废**：宁可这次不同步（列表显示 PENDING、可用 /sync 重试），
+        // 也不能静默删掉 agent 里的模型。管理员重填 Key 后再推即自愈。
+        List<String> undecryptable = new java.util.ArrayList<>();
+        List<Map<String, Object>> models = all.stream().map(m -> {
+            String plainKey;
+            try {
+                plainKey = keyCodec.decrypt(m.getApiKey());
+            } catch (IllegalStateException e) {
+                undecryptable.add(m.getProviderKey() + "（" + e.getMessage() + "）");
+                return null;
+            }
+            if (plainKey == null || plainKey.isBlank()) {
+                plainKey = readEnvKey(m.getApiKeyEnv());
+            }
+            Map<String, Object> o = new LinkedHashMap<>();
+            o.put("key", m.getProviderKey());
+            o.put("providerType", m.getProviderType());
+            o.put("baseUrl", m.getBaseUrl());
+            o.put("model", m.getModelName());
+            o.put("apiKeyEnv", m.getApiKeyEnv());
+            // 明文仅在内网推送链路上出现（127.0.0.1:8000），不落盘、不回前端
+            o.put("apiKey", plainKey);
+            o.put("temperature", m.getTemperature() == null ? null : m.getTemperature().doubleValue());
+            o.put("maxContext", m.getMaxContext() == null ? 0 : m.getMaxContext());
+            o.put("topP", m.getTopP() == null ? null : m.getTopP().doubleValue());
+            o.put("maxTokens", m.getMaxTokens() == null ? 0 : m.getMaxTokens());
+            o.put("presencePenalty", m.getPresencePenalty() == null ? 0 : m.getPresencePenalty().doubleValue());
+            o.put("frequencyPenalty", m.getFrequencyPenalty() == null ? 0 : m.getFrequencyPenalty().doubleValue());
+            o.put("timeoutSeconds", m.getTimeoutSeconds() == null ? 120 : m.getTimeoutSeconds());
+            o.put("retryAttempts", m.getRetryAttempts() == null ? 3 : m.getRetryAttempts());
+            o.put("streamEnabled", m.getStreamEnabled() == null || m.getStreamEnabled());
+            o.put("enabled", Boolean.TRUE.equals(m.getEnabled()));
+            o.put("isDefault", Boolean.TRUE.equals(m.getIsDefault()));
+            return o;
+        }).filter(java.util.Objects::nonNull).toList();
+        if (!undecryptable.isEmpty()) {
+            log.error("模型配置本次不下发：{} 个模型的 API Key 解密失败（密钥被更换或密文损坏），"
+                            + "下发会导致 agent 侧删除这些模型。管理员重填 Key 后再保存/补推即恢复：{}",
+                    undecryptable.size(), undecryptable);
+            return null;
+        }
+        return Map.of("models", models, "default", defaultKey());
+    }
+
     public boolean push() {
         try {
-            List<ModelConfig> all = list();
-            // ⚠ 解密失败的行**不能只是跳过**（2026-12-05 审查发现）：agent 的 apply 是
-            // **全量替换**，跳过的行在 agent 眼里等于「这条没了」⇒ agent 会把它当删除处理，
-            // 连带清掉内存里可能仍可用的旧 Key。注释里写的「跳过则 agent 保留现状」与
-            // 实际行为相反 —— 管理员改一个模型的 Key，会让另一个密钥解不开的模型从 agent 消失。
-            //
-            // 这里改为**整次推送作废**：宁可这次不同步（列表显示 PENDING、可用 /sync 重试），
-            // 也不能静默删掉 agent 里的模型。管理员重填 Key 后再推即自愈。
-            List<String> undecryptable = new java.util.ArrayList<>();
-            List<Map<String, Object>> models = all.stream().map(m -> {
-                String plainKey;
-                try {
-                    plainKey = keyCodec.decrypt(m.getApiKey());
-                } catch (IllegalStateException e) {
-                    undecryptable.add(m.getProviderKey() + "（" + e.getMessage() + "）");
-                    return null;
-                }
-                if (plainKey == null || plainKey.isBlank()) {
-                    plainKey = readEnvKey(m.getApiKeyEnv());
-                }
-                Map<String, Object> o = new LinkedHashMap<>();
-                o.put("key", m.getProviderKey());
-                o.put("providerType", m.getProviderType());
-                o.put("baseUrl", m.getBaseUrl());
-                o.put("model", m.getModelName());
-                o.put("apiKeyEnv", m.getApiKeyEnv());
-                // 明文仅在内网推送链路上出现（127.0.0.1:8000），不落盘、不回前端
-                o.put("apiKey", plainKey);
-                o.put("temperature", m.getTemperature() == null ? null : m.getTemperature().doubleValue());
-                o.put("maxContext", m.getMaxContext() == null ? 0 : m.getMaxContext());
-                o.put("topP", m.getTopP() == null ? null : m.getTopP().doubleValue());
-                o.put("maxTokens", m.getMaxTokens() == null ? 0 : m.getMaxTokens());
-                o.put("presencePenalty", m.getPresencePenalty() == null ? 0 : m.getPresencePenalty().doubleValue());
-                o.put("frequencyPenalty", m.getFrequencyPenalty() == null ? 0 : m.getFrequencyPenalty().doubleValue());
-                o.put("timeoutSeconds", m.getTimeoutSeconds() == null ? 120 : m.getTimeoutSeconds());
-                o.put("retryAttempts", m.getRetryAttempts() == null ? 3 : m.getRetryAttempts());
-                o.put("streamEnabled", m.getStreamEnabled() == null || m.getStreamEnabled());
-                o.put("enabled", Boolean.TRUE.equals(m.getEnabled()));
-                o.put("isDefault", Boolean.TRUE.equals(m.getIsDefault()));
-                return o;
-            }).filter(java.util.Objects::nonNull).toList();
-            if (!undecryptable.isEmpty()) {
-                // 整次推送作废（见上方注释）：agent 的 apply 是全量替换，少推一条 = 删一条。
-                log.error("模型配置本次不推送：{} 个模型的 API Key 解密失败（密钥被更换或密文损坏），"
-                                + "推送会导致 agent 侧删除这些模型。管理员重填 Key 后再保存/补推即恢复：{}",
-                        undecryptable.size(), undecryptable);
+            Map<String, Object> payload = agentPayload();
+            if (payload == null) {
                 return false;
             }
-            String body = objectMapper.writeValueAsString(Map.of("models", models, "default", defaultKey()));
+            List<Map<String, Object>> models = (List<Map<String, Object>>) payload.get("models");
+            String body = objectMapper.writeValueAsString(payload);
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(agentBaseUrl + "/internal/v1/models/apply"))
                     .header("Authorization", serviceAuthHeader())
