@@ -883,6 +883,13 @@ async def prepare(state: dict) -> dict:
     tools, mcp_filter = filter_mcp_tools_by_intent(tools, req.text,
                                                    scfy_available=scfy_available)
     if "scfy" in detect_mcp_intent(req.text) and not scfy_available:
+        # 开关没开 ≠ 连接器没授权：两者给用户的文案一样（「未开通」），但排查方向完全不同。
+        # 2026-12-06 真机事故就是 agent 裸起漏了 AIOS_MCP_HUB，这里必须把它单独喊出来。
+        if not settings.mcp_hub_enabled:
+            effective["mcpHubDisabled"] = True
+            logger.warning(
+                "run %s: 检测到非遗意图但 MCP 网关开关未打开（AIOS_MCP_HUB）"
+                "⇒ 本轮没有任何连接器工具（不是授权问题）", req.run_id)
         # 闸门的正向告知：不仅要撤工具，还要明确告诉模型「只能如实说明未开通」。
         if messages:
             messages[0]["content"] = (

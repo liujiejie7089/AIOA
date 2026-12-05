@@ -21,6 +21,7 @@ import java.util.TreeSet;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -65,14 +66,17 @@ class ScfyContractTest {
         }
         // 2026-11-20：原 67 个（55 可用 + 12 废弃）来自首轮全量探测；
         // 公网 swagger 复核后新增 14 个确有数据的只读接口（docs/90）。
+        // 2026-12-06：api-docs 全量探测 + 双环境复测，再新增 15 个（docs/106），
+        //   并把 getPagerTravelImageUrl 从废弃清单移出接入（实测推翻旧结论），
+        //   同时新增 7 个实测无数据的废弃登记（含 5 个舆情接口）。
         // 新增接口只入 MCP 目录（MCP_ONLY），Java 工具集/矩阵仍只覆盖原来的 55 个。
         // 覆盖率以端到端矩阵（ScfyMatrixTest）为准：它断言「探到的接口数 == 可用接口数」。
         assertEquals(55, ScfyCatalog.availableCount(),
                 "Java 可用接口数应与端到端矩阵实测通过的接口数一致");
-        assertEquals(69, ScfyCatalog.mcpAvailableCount(), "MCP 目录应含 55 + 14 个只读接口");
-        assertEquals(14, ScfyCatalog.mcpOnly().size(), "仅 MCP 暴露的新增接口数应为 14");
-        assertEquals(12, ScfyCatalog.deprecated().size(), "废弃接口数应与实测废弃清单一致");
-        assertEquals(81, ScfyCatalog.all().size(), "契约总数应等于登记的接口总数");
+        assertEquals(84, ScfyCatalog.mcpAvailableCount(), "MCP 目录应含 55 + 29 个只读接口");
+        assertEquals(29, ScfyCatalog.mcpOnly().size(), "仅 MCP 暴露的新增接口数应为 14 + 15");
+        assertEquals(18, ScfyCatalog.deprecated().size(), "废弃接口数应与实测废弃清单一致");
+        assertEquals(102, ScfyCatalog.all().size(), "契约总数应等于登记的接口总数");
     }
 
     @Test
@@ -170,5 +174,49 @@ class ScfyContractTest {
         // level 的静默失效必须记录在案
         assertTrue(ScfyCatalog.byId("project_list_by_area").param("level").docNote().contains("忽略"),
                 "project_list_by_area 的 level 必须记录「实测被忽略」");
+    }
+
+    @Test
+    @DisplayName("2026-12-06 扩充已固化：必填性、参数名与被推翻的旧登记都在契约里")
+    void expansionCorrectionsAreRecorded() {
+        // 影像明细三接口：参数名必须是 videoId，且必填（不传/传 id 都是 500，不是空集）
+        for (String id : List.of("image_video_inheritor_info", "image_video_platform_list",
+                "image_video_platform_stats")) {
+            ScfyParam videoId = ScfyCatalog.byId(id).param("videoId");
+            assertNotNull(videoId, id + " 必须暴露 videoId 参数（实测传 id 会 500）");
+            assertTrue(videoId.required(), id + " 的 videoId 必须标为必填");
+        }
+
+        // 中医药基地详情：参数名必须是 addrId（传 id 会 500）
+        ScfyParam addrId = ScfyCatalog.byId("health_base_detail").param("addrId");
+        assertNotNull(addrId, "health_base_detail 必须暴露 addrId（实测传 id 会 500）");
+        assertTrue(addrId.required(), "health_base_detail 的 addrId 必须标为必填");
+
+        // 环形接口：area 必填（不传静默 total=0），且枚举必须接受「四川省」
+        ScfyParam circularArea = ScfyCatalog.byId("inheritor_type_circular").param("area");
+        assertTrue(circularArea.required(), "环形接口的 area 必须标为必填 —— 不传会静默返回 total=0");
+        assertTrue(circularArea.enums().contains("四川省"),
+                "环形接口的 area 枚举必须含「四川省」（实测可返回全省汇总）");
+        assertFalse(circularArea.enums().contains("甘孜藏族自治州"),
+                "环形接口的 area 枚举同样只接受市州简称");
+
+        // 保护区图片分页：已从废弃清单移出并接入，且不得暴露被实测忽略的分页参数
+        ScfyEndpoint pager = ScfyCatalog.byId("eco_pager_image");
+        assertNotNull(pager, "getPagerTravelImageUrl 必须已接入 —— 2026-12-06 实测推翻了旧废弃结论");
+        assertTrue(pager.mcpAvailable(), "eco_pager_image 应在 MCP 目录内");
+        assertNull(pager.param("pageNum"),
+                "eco_pager_image 不得暴露 pageNum —— 实测分页参数恒被忽略，暴露会让模型误以为翻页生效");
+        assertNull(pager.param("type"),
+                "eco_pager_image 不得暴露 type —— 实测 type/imageType 均被忽略");
+        assertTrue(pager.param("ecologicalAreaId").required(),
+                "eco_pager_image 的 ecologicalAreaId 必须标为必填（实测不传 500）");
+        assertNull(ScfyCatalog.byId("deprecated_eco_pager_image"),
+                "旧的 deprecated_eco_pager_image 条目必须已删除 —— 同一接口不能既可用又废弃");
+
+        // reportPeriod 一律 500：不得作为参数暴露在任何接口上
+        for (ScfyEndpoint ep : ScfyCatalog.mcpAvailable()) {
+            assertNull(ep.param("reportPeriod"),
+                    ep.id() + " 不得暴露 reportPeriod —— 实测任何取值都 code=500");
+        }
     }
 }

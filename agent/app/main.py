@@ -191,6 +191,26 @@ async def _pull_model_config() -> None:
         logger.warning("model config pull failed: %s（沿用 env 默认值，等 Java 推送）", exc)
 
 
+@app.on_event("startup")
+async def _log_mcp_hub_switch() -> None:
+    """启动即喊出 MCP 网关开关状态。
+
+    2026-12-06 真机事故：agent 用「裸 uvicorn 命令」重启时漏了 ``AIOS_MCP_HUB=true``，
+    于是**整轮对话一个连接器工具都没有**，用户侧表现为「非遗数据源本次未开通」——
+    而 Java 侧授权、hub、manifest 全是好的，排查时完全看不出是 agent 少了个环境变量。
+    默认值是 false（不接网关就不该产生任何外部依赖），所以这里必须显式告警，
+    不能让「开关没开」伪装成「连接器没授权」。
+    """
+    if settings.mcp_hub_enabled:
+        logger.info("MCP 网关已启用（AIOS_MCP_HUB=true）：本轮会请求 /api/v1/mcp/manifest 注入连接器工具")
+    else:
+        logger.warning(
+            "MCP 网关未启用（AIOS_MCP_HUB 未设或为 false）：本进程**不会**请求 manifest、"
+            "不会注入任何 mcp__* 连接器工具 —— 用户侧会看到「非遗数据源未开通」。"
+            "本地起 agent 请用 bash start-all.sh，或手动加 AIOS_MCP_HUB=true"
+        )
+
+
 @app.on_event("shutdown")
 async def _close_hitl() -> None:
     """关闭挂起态存储连接（未启用 HITL 时是空操作）。"""

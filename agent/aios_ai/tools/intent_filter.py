@@ -10,6 +10,10 @@
 
 本函数只作用于「交给模型选工具」的清单；预取（知识库 / 模糊实体 / 聚合）在它之前完成，
 不受影响。
+
+2026-12-06：scfy 目录由 69 扩到 84（新增传习设施 / 抢救性记录 / 影像明细 / 项目统计环形），
+族映射与前缀表同步补齐 —— 详见 {@link _SCFY_FAMILY_PREFIXES} 上方的说明：
+族映射漏了新领域，会让新接口在收窄时被静默丢弃，模型转而联网编数据。
 """
 from __future__ import annotations
 
@@ -35,22 +39,72 @@ _AGGREGATE = re.compile(r"总结|汇总|周报|汇报|本周|本月|近几天|�
 
 # 非遗 69 个工具按业务族再收窄：问「项目数量」不该把店铺/旅游/舆情等 60+ 个 schema
 # 一并塞进上下文。没有命中任何族时保持 scfy 全量，避免误伤边缘问题。
+#
+# 2026-12-06：目录扩到 84 个后补了 4 个新族（rescue / facility / stats / eco 的图片分页已归 eco）。
+# 起因是一次真机回归：问「抢救性记录做了多少？民族和年龄结构？」时命中了 inheritor 族，
+# 于是 rescue_* 五个工具被整族过滤掉，模型改用联网编出「首批 10 位」（真实值是省级 211 / 国家级 46），
+# 还说「未提供完整民族分布」（rescue_object_data 实际有 58 条民族数据）。
+# **族映射漏了新领域 = 新接口等于没接**，比不接更糟：模型会去联网编。
 _SCFY_FAMILIES: dict[str, re.Pattern[str]] = {
     "project": re.compile(r"项目|非遗项目|批次|类型", re.IGNORECASE),
     "inheritor": re.compile(r"传承人|代表性传承人|传承", re.IGNORECASE),
     "shop": re.compile(r"店铺|销售|商户|商品|消费", re.IGNORECASE),
-    "eco": re.compile(r"经济|生态|产业|企业|道路", re.IGNORECASE),
+    "eco": re.compile(r"经济|生态|产业|企业|道路|保护区", re.IGNORECASE),
     "travel": re.compile(r"旅游|线路|景区|游客", re.IGNORECASE),
     "image": re.compile(r"影像|图片|视频|平台播放|媒体", re.IGNORECASE),
     "heritage": re.compile(r"活动|节庆|展演", re.IGNORECASE),
     "opinion": re.compile(r"舆情|关键词|热度", re.IGNORECASE),
-    "health": re.compile(r"健康|体质", re.IGNORECASE),
+    "health": re.compile(r"健康|体质|中医药|基地", re.IGNORECASE),
+    # 抢救性记录（/show/rescue）：数字化抢救高龄传承人，此前完全未覆盖。
+    # 「抢救」「记录」都是用户会用的词；不加这条，问句会被 inheritor 族吸走而整族漏掉。
+    "rescue": re.compile(r"抢救|抢救性记录|记录工作|口述史|数字化记录", re.IGNORECASE),
+    # 传习设施（/show/learningFacilities）：传习所/传习基地/体验基地/非遗工坊等场地。
+    "facility": re.compile(r"传习|传习设施|传习所|传习基地|体验基地|场馆|设施", re.IGNORECASE),
+    # 项目统计环形（/nmch/projectStatistics）：工具短名前缀是 inheritor_type_circular /
+    # nmch_project_type_circular，与 inheritor / project 族都不匹配，必须单列一族。
+    "stats": re.compile(r"统计口径|名录项目|纳统|项目统计|环形", re.IGNORECASE),
+}
+
+# 族 → 工具短名前缀的**显式**映射。
+#
+# 为什么不能继续用「族名 == 短名前缀」这个隐式约定：2026-12-06 扩充后已经不成立 ——
+#   · learning_facilities_* 属于「传习设施」族，但前缀是 learning_facilities_ 而非 facility_；
+#   · inheritor_type_circular / nmch_project_type_circular_info_list 属于「项目统计」族，
+#     前缀既不是 stats_，前者还会被 inheritor 族按前缀误吸走。
+# 隐式约定一旦破裂，新接口就会在收窄时被静默丢弃 —— 表现是模型去联网编数据，
+# 而不是报「工具不存在」，极难排查。故这里改成查表，不再依赖命名巧合。
+_SCFY_FAMILY_PREFIXES: dict[str, tuple[str, ...]] = {
+    "project": ("project_",),
+    "inheritor": ("inheritor_",),
+    "shop": ("shop_",),
+    "eco": ("eco_",),
+    "travel": ("travel_",),
+    "image": ("image_",),
+    "heritage": ("heritage_",),
+    "opinion": ("opinion_",),
+    "health": ("health_",),
+    "rescue": ("rescue_",),
+    "facility": ("learning_facilities_",),
+    # 注意：inheritor_type_circular 必须归 stats 而不是 inheritor ——
+    # 它查的是「统计口径下的项目清单」，与传承人统计无关。
+    "stats": ("inheritor_type_circular", "nmch_project_type_circular"),
 }
 
 
 def _scfy_tool_families(text: str | None) -> set[str]:
     s = str(text or "")
     return {family for family, pattern in _SCFY_FAMILIES.items() if pattern.search(s)}
+
+
+def _tool_in_families(short: str, families: set[str]) -> bool:
+    """工具短名是否属于任一命中族。优先按显式前缀表匹配，兼容旧的「族名即前缀」约定。"""
+    if not short:
+        return False
+    for family in families:
+        prefixes = _SCFY_FAMILY_PREFIXES.get(family, (family + "_",))
+        if any(short == p.rstrip("_") or short.startswith(p) for p in prefixes):
+            return True
+    return False
 
 
 def _tool_name(tool: dict[str, Any] | None) -> str:
@@ -113,7 +167,7 @@ def filter_mcp_tools_by_intent(tools: list[dict[str, Any]] | None,
             continue
         if code == "scfy" and families:
             short = mcp_tool_short_name(tool)
-            if not any(short == f or short.startswith(f + "_") for f in families):
+            if not _tool_in_families(short, families):
                 continue
         kept.append(tool)
     if "scfy" in wanted and scfy_available is False:

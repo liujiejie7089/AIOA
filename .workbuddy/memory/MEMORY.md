@@ -27,6 +27,7 @@
 | **错误上报/模型校验/回答排版** | `docs/87`·`errors.py`·`_verify_error_reporting.py`(22)·pitfalls 111–116 |
 | **spec-kit/全项目审查** | `specify-cli`+bug 扩展·`.codebuddy/commands/speckit.bug.*`·`.workbuddy/skills/speckit-bugfix`·报告 `.specify/bugs/full-audit-2026-11-17/`（18 项，fix+test 全 verified；C1 沙箱绕过实跑确认）·`2026-11-17` |
 | **非遗 MCP/按租户接入** | `docs/89–93` · V113–V115 · scfy 69 工具 · `connector_tenant_access` · `_verify_scfy_access_gate(28)` · `_verify_scfy_tenant_access(28)` · `2026-11-20/21` |
+| **非遗 MCP 扩到 84 + 族过滤** | `docs/106` · `ScfyCatalog` 唯一事实源 · 导出**必须传绝对路径** `-Dscfy.mcp.catalog=` · 族过滤改显式查表 `_SCFY_FAMILY_PREFIXES` · agent 漏 `AIOS_MCP_HUB=true` ⇒ 工具全空 · `2026-12-06` |
 | **回答前思路预览** | `user-client/index.html` · `docs/91 §10` · `_verify_think_before_answer.py`(10) · `2026-11-27` |
 | **词元单价/缓存计量** | `docs/71 §12` · V116 · `model_price` · `intent_filter.py` · `2026-11-27` |
 | **已校验模型置顶** | `docs/72 §8` · V117 · `last_check_ok` · `_verify_verified_model_first.py`(12) · `2026-11-27` |

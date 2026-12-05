@@ -17,6 +17,28 @@ import java.util.stream.Collectors;
  * 合并规则见 {@link ScfyEndpoint}。探测脚本可重跑：
  * {@code scripts/_probe_fy_show.py}（全量）、{@code scripts/_probe_fy_show2.py}（真实 ID 复测）。</p>
  *
+ * <h3>2026-12-06 扩充（api-docs 全量探测 + 双环境复测）</h3>
+ * <p>依据 {@code http://192.168.0.205:16060/scfy/v2/api-docs}（964 paths）全量探测，
+ * 再用真实 id 在<b>内网与公网双环境</b>逐个复测（{@code scripts/_probe_scfy_api_docs.py}、
+ * {@code _probe_scfy_new_endpoints.py}、{@code _probe_scfy_recheck.py}、
+ * {@code _probe_scfy_deep.py}、{@code _probe_scfy_params.py}），
+ * 新增 <b>15 个</b>双环境都确有数据的只读接口，覆盖四个此前完全空白的领域：
+ * 传习设施、抢救性记录、影像明细（按 videoId 下钻）、项目统计环形。</p>
+ *
+ * <p><b>本轮实测推翻了两处历史登记，务必不要按旧结论回退</b>：
+ * <ol>
+ *   <li>{@code getPagerTravelImageUrl} 此前登记为「只返回 pager、没有任何数据列表字段」。
+ *       2026-12-06 实测：{@code pager.list} 有真实图片行（内网 totalCount=105 / 公网 55），
+ *       含 data_name / data_id / image_url / area_short_name / type。旧结论已失效，
+ *       该接口已从废弃清单<b>移出并接入</b>。</li>
+ *   <li>{@code getEcologicalAreaImageUrl} 此前登记为「type 错配即 code=500
+ *       Incorrect result size」。2026-12-06 实测<b>不再 500</b>：type=1/2/4/5 返回空
+ *       imageList、type=3 返回 1 条。因 type 取值语义仍无文档、数据量极小，
+ *       维持不接入，但废弃原因已按新实测改写。</li>
+ * </ol>
+ * 上游修过 bug 而契约没跟上，是「登记了废弃就再没人复查」的直接代价 ——
+ * 这也是本轮把探测脚本留在仓库里的原因：结论可重跑，不必再靠记忆。</p>
+ *
  * <h3>为什么废弃项也要登记</h3>
  * <p>「废弃」和「还没做」是两件事。把不可用接口连同<b>不可用的原因</b>一起写进清单，
  * 下一个人（或下一轮的我）才不会重新踩一遍、也不会误以为只是漏了。
@@ -100,6 +122,59 @@ public final class ScfyCatalog {
                 "取前多少条数据，不传即不限制", null, "5", null);
     }
 
+    /**
+     * 影像明细的 videoId。
+     * <p>实测：三个影像明细接口（inheritorInfo / platformList / platformStatistical）
+     * 不传或传错参数名一律 <b>code=500</b>（不是空集），传 {@code id} 同样 500 ——
+     * 只有 {@code videoId} 生效。id 取自 {@code image_stat_list} 的 {@code dataList[].id}。</p>
+     */
+    private static ScfyParam videoId() {
+        return new ScfyParam("videoId", true, "string",
+                "影像 id，取自 image_stat_list 返回的 dataList[].id。"
+                        + "必须先调 image_stat_list 拿到真实 id，不能凭空构造",
+                null, "1000002",
+                "实测参数名必须是 videoId：传 id 或不传都返回 code=500（不是空集），"
+                        + "与文档一致但失败形态是 500 而非空数组");
+    }
+
+    /**
+     * 中医药基地详情的 addrId。
+     * <p>实测参数名必须是 {@code addrId}：传 {@code id} 返回 code=500。</p>
+     */
+    private static ScfyParam addrId() {
+        return new ScfyParam("addrId", true, "string",
+                "基地 id，取自 health_base_list 返回的 dataList[].addr_id",
+                null, "1",
+                "实测参数名必须是 addrId：传 id 或不传都返回 code=500");
+    }
+
+    /**
+     * 项目统计环形接口的 area —— <b>必填，且「四川省」是合法值</b>。
+     *
+     * <p>与通用 {@link #area} 有两处关键差异，不能复用：
+     * <ol>
+     *   <li><b>必填</b>：不传虽然 code 正常，但恒返回 {@code total=0}（静默空集），
+     *       模型会误以为「这个领域没有数据」。</li>
+     *   <li><b>接受「四川省」</b>：传「四川省」返回全省汇总（实测 139 / 494 条），
+     *       而通用 area 枚举里没有这个值。</li>
+     * </ol>
+     * 市州仍必须用简称：实测「甘孜州」返回 28 条、「甘孜藏族自治州」返回 0 条。</p>
+     */
+    private static ScfyParam circularArea() {
+        List<String> values = new java.util.ArrayList<>(ScfyEnums.CITIES);
+        values.add("四川省");
+        return new ScfyParam("area", true, "string",
+                "统计范围：市州简称，或「四川省」表示全省汇总。"
+                        + "市州必须用简称（如 甘孜州 / 阿坝州 / 凉山州），不要用全称"
+                        + "（甘孜藏族自治州 会返回 0 条且不报错）。"
+                        + "本组接口 area 必填 —— 不传会静默返回 total=0（不报错），"
+                        + "要查全省请显式传「四川省」",
+                values, "成都市",
+                "文档未标注必填；实测不传恒返回 total=0 且不报错（静默空集）。"
+                        + "另实测传「四川省」可返回全省汇总，与其它接口「不传即全省」不同，"
+                        + "故此处不能沿用通用的「不传表示全省」文案");
+    }
+
     // ==================== 废弃原因 ====================
     // 必须声明在 ALL 之前：ALL 的条目引用了这两个常量。
     // 虽然纯字面量拼接属编译期常量、当前不会踩静态初始化顺序陷阱，
@@ -119,6 +194,34 @@ public final class ScfyCatalog {
 
     private static final String PUBLIC_OPINION_NOTE =
             "舆情统计不是非遗名录统计，回答时须注明口径；2026-11-20 公网域名抽样 code=0 且有真实数据。";
+
+    // ---------- 2026-12-06 新增废弃原因 ----------
+
+    private static final String DEPRECATED_NMCH_PROJECT_CIRCULAR =
+            "2026-12-06 双环境实测：area 取「成都市 / 甘孜州 / 阿坝州 / 凉山州 / 绵阳市 / 宜宾市 / 四川省」"
+                    + "与不传，共 8 种组合**全部 total=0、data 为空数组**，内网与公网一致。"
+                    + "同组的 getInheritorTypeCircular 传同样的 area 都能返回真实数据（成都 11 / 甘孜 28 / 全省 139），"
+                    + "说明参数形态没错、是该接口自身查不到数据。按「实测无数据即不接入」处理；"
+                    + "要查名录项目请改用 nmch_project_type_circular_info_list（成都 160 / 全省 494）。";
+
+    private static final String DEPRECATED_SHOW_IMAGE_LIST =
+            "2026-12-06 双环境实测：imageType=0 与 =1 两种组合均返回 totalCount=0、dataList 为空数组，"
+                    + "内网与公网一致 —— 接口调用成功（code=0）但库里没有展播影像明细。"
+                    + "注意「调用成功 + 空列表」最容易被误当成「参数传错了」，故在此登记实测结论：参数没错，就是没数据。";
+
+    private static final String DEPRECATED_OPINION_EMPTY =
+            "2026-12-06 双环境实测：接口调用成功（code=0）但所有列表字段均为空"
+                    + "（positiveList / negativeList / volumeTrendList / warnDataList / "
+                    + "OriginRankingList / provinceDataList / proportion 全为 list[0]，"
+                    + "positiveNum / negativeNum / warnDataCount 均为 0），内网与公网一致。"
+                    + "舆情模块很可能未接入真实数据源。已接入的 opinion_top_keywords / opinion_top_cities "
+                    + "有真实数据，说明不是整个模块坏了，而是这几个接口无数据 —— 保留前两者即可。";
+
+    private static final String DEPRECATED_REPORT_PERIOD =
+            "2026-12-06 实测：reportPeriod 传 2023 / 2024 / 1 / all 四个值**一律 code=500**"
+                    + "（同接口不传该参数则 code=0 且有数据），内网与公网一致。"
+                    + "属上游对该参数的处理缺陷。处理方式不是把接口整体废弃，而是不暴露 reportPeriod 参数 —— "
+                    + "传习设施与抢救性记录的无参形态数据完整可用。";
 
     // ==================== 清单 ====================
 
@@ -437,6 +540,125 @@ public final class ScfyCatalog {
                     "查中医药健康旅游示范基地列表（名称、地址、所在市州）。",
                     List.of(pageNum(), pageSize()), "2026-11-20 公网抽样 totalCount=10，非空。"),
 
+            // ==================== 2026-12-06 新增：api-docs 探测 + 双环境复测（docs/106）====================
+            // 四个此前完全空白的领域：传习设施 / 抢救性记录 / 影像明细 / 项目统计环形。
+            // 全部经内网 192.168.0.205:16060 与公网 szbhpt.tsichuan.com 双环境用真实 id 复测，
+            // 两条链路都返回真实数据才接入；内网数据普遍更全（见各条 note）。
+            // 探测脚本可重跑：scripts/_probe_scfy_*.py。
+
+            // ---------- 传习设施（/show/learningFacilities）----------
+            // 该组接口无需任何参数即可返回全省数据。reportPeriod 参数一律 500，故意不暴露。
+            ScfyEndpoint.mcpOnly("learning_facilities_num", "传习设施", "/show/learningFacilities",
+                    "/getLearningFacilitiesNum",
+                    "查全省非遗传习设施总量（示范经典/传习所/传习基地/体验基地/非遗工坊等分项与合计），"
+                            + "回答「四川有多少传习设施」。",
+                    List.of(),
+                    "2026-12-06 双环境实测无参可用：返回 sfjd/cxs/cxjd/tyjd/fygftj/szfyg/all 七项，"
+                            + "all=124200。" + DEPRECATED_REPORT_PERIOD),
+            ScfyEndpoint.mcpOnly("learning_facilities_area_count", "传习设施", "/show/learningFacilities",
+                    "/getLearningFacilitiesAreaCountList",
+                    "查 21 个市州的非遗传习设施分项数量，回答「哪个市州传习设施最多」。",
+                    List.of(),
+                    "2026-12-06 双环境实测无参可用：返回 21 个市州 × 6 个分项（如成都 "
+                            + "sfjd=5/cxs=6/cxjd=1/tyjd=29/fygftj=130）。" + DEPRECATED_REPORT_PERIOD),
+
+            // ---------- 抢救性记录（/show/rescue）----------
+            // 抢救性记录 = 对高龄传承人的数字化抢救，是此前完全没有覆盖的领域。
+            ScfyEndpoint.mcpOnly("rescue_num", "抢救性记录", "/show/rescue", "/getRescueNum",
+                    "查抢救性记录的国家级/省级数量，回答「四川抢救性记录做了多少」。",
+                    List.of(),
+                    "2026-12-06 双环境实测无参可用：province_total=211、country_total=46。"
+                            + DEPRECATED_REPORT_PERIOD),
+            ScfyEndpoint.mcpOnly("rescue_record_type_list", "抢救性记录", "/show/rescue", "/getRecordTypeList",
+                    "查抢救性记录按项目门类的数量分布（曲艺/民俗等），回答「哪类非遗抢救性记录最多」。",
+                    List.of(),
+                    "2026-12-06 双环境实测无参可用：返回 10 个门类，含 province_value/country_value 两档。"),
+            ScfyEndpoint.mcpOnly("rescue_people_and_fund", "抢救性记录", "/show/rescue",
+                    "/getRecordPeopleAndFundList",
+                    "查各市州抢救性记录的传承人数与投入经费，回答「哪个市州投入最多」。",
+                    List.of(),
+                    "2026-12-06 双环境实测无参可用：返回 24 条（市州 + 区县），含 "
+                            + "people_num_province/country 与 fund_province/country。"),
+            ScfyEndpoint.mcpOnly("rescue_object_data", "抢救性记录", "/show/rescue", "/getRecordObjectData",
+                    "查被抢救传承人的民族/年龄段/性别分布，回答「被抢救的传承人是什么结构」。",
+                    List.of(),
+                    "2026-12-06 双环境实测无参可用：返回 recordNationList（58 条民族）、"
+                            + "recordAgeList（7 个年龄段）、recordGenderList（2 条）。"),
+            ScfyEndpoint.mcpOnly("rescue_outcome_list", "抢救性记录", "/show/rescue", "/getOutComeList",
+                    "查抢救性记录成果排行（按传承人姓名与成果数量），回答「谁的抢救成果最多」。",
+                    List.of(),
+                    "2026-12-06 双环境实测无参可用：返回 10 条 name+num（如 汪国芳 3.98）。"),
+
+            // ---------- 影像明细（/show/image，按 videoId 下钻）----------
+            // 此前只接了影像展的统计类接口；这三项是「某一条影像的明细」，需要 videoId。
+            // videoId 取自已接入的 image_stat_list 的 dataList[].id。
+            ScfyEndpoint.mcpOnly("image_video_inheritor_info", "影像展", "/show/image", "/inheritorInfo",
+                    "查某条非遗影像的详情（影像名、门类、所属市州/区县、涉及项目与传承人、"
+                            + "格式、分辨率、时长、报送单位）。需先由 image_stat_list 拿到 videoId。",
+                    List.of(videoId()),
+                    "2026-12-06 双环境实测 videoId=1000002 返回完整 15 个字段"
+                            + "（videoName=白玉-藏刀锻造）。不传或传 id 均 code=500。"),
+            ScfyEndpoint.mcpOnly("image_video_platform_list", "影像展", "/show/image", "/platformList",
+                    "查某条非遗影像在各播出平台的上线情况（平台名、状态、类型、链接）。",
+                    List.of(videoId()),
+                    "2026-12-06 双环境实测 videoId=1000002 返回 10 个平台（含 广电TV/电信IPTV 等）。"),
+            ScfyEndpoint.mcpOnly("image_video_platform_stats", "影像展", "/show/image", "/platformStatistical",
+                    "查某条非遗影像的 TV/网络播放量与总播放量。",
+                    List.of(videoId()),
+                    "2026-12-06 双环境实测 videoId=1000002：tvPlayData 2 条、netPlayData 8 条、playTotal=2978。"),
+
+            // ---------- 保护区图片分页（/show/ecologicalArea）----------
+            // 2026-12-06 实测推翻旧登记：pager.list 有真实图片行（旧结论说「没有任何数据列表字段」）。
+            ScfyEndpoint.mcpOnly("eco_pager_image", "保护区", "/show/ecologicalArea", "/getPagerTravelImageUrl",
+                    "查某个文化生态保护区内资源的图片分页列表（含资源名、资源 id、图片地址、所属区县），"
+                            + "回答「这个保护区有哪些图片」。需先由 eco_area_top_list 拿到 ecologicalAreaId。",
+                    List.of(new ScfyParam("ecologicalAreaId", true, "string",
+                            "保护区 id，取自 eco_area_top_list 的 areasTopFewList[].ecologicalarea_id",
+                            null, "5f199a336e2e44efab9c5541f4138fe9",
+                            "实测必填（文档漏标）：不传返回 code=500 "
+                                    + "「Required String parameter 'ecologicalAreaId' is not present」")),
+                    "2026-12-06 双环境实测推翻 2026-11-20 的废弃登记：pager.list 有真实图片行"
+                            + "（内网 totalCount=105 / 公网 55），字段含 data_name/data_id/image_url/"
+                            + "area_short_name/type。**分页与类型参数全部被忽略**：实测传 pageNum=2、"
+                            + "pageSize=50、type=1/2/3、imageType=2 均恒返回 pageNumber=1 / pageSize=5，"
+                            + "故契约只暴露 ecologicalAreaId —— 暴露无效参数会让模型以为翻页生效了。"),
+            // ---------- 中医药基地详情（/show/shop）----------
+            ScfyEndpoint.mcpOnly("health_base_detail", "工坊", "/show/shop",
+                    "/healthDemonstrationBaseDetail",
+                    "查单个中医药健康旅游示范基地的详情（名称、等级、经纬度、类型、所在市州、"
+                            + "详情条目）。需先由 health_base_list 拿到 addrId。",
+                    List.of(addrId()),
+                    "2026-12-06 双环境实测 addrId=1 返回 天府红谷·耕读桃源（含 detail 3 条）、"
+                            + "addrId=2 返回 中国苍溪药文化博览园。传 id 或不传均 code=500。"),
+
+            // ---------- 项目统计环形（/nmch/projectStatistics）----------
+            // 注意这组接口前缀不是 /show/*，且回包没有 code 字段（成功即 data 直出）。
+            // area 必填且接受「四川省」；市州必须简称。
+            ScfyEndpoint.mcpOnly("inheritor_type_circular", "项目统计", "/nmch/projectStatistics",
+                    "/getInheritorTypeCircular",
+                    "查指定市州（或全省）纳入统计的非遗项目清单（项目名、编号、门类、批次、所属区县），"
+                            + "回答「这个市州统计口径下有哪些项目」。",
+                    List.of(circularArea()),
+                    "2026-12-06 双环境实测：成都市 11 条 / 甘孜州 28 / 阿坝州 24 / 凉山州 21 / 全省 139。"
+                            + "**内网比公网全**（成都内网 11 vs 公网 5）。"
+                            + "注意本接口返回的是项目清单而非聚合数值，name 字段恒为「类别」，不具区分意义。"),
+            ScfyEndpoint.mcpOnly("inheritor_type_circular_info_list", "项目统计", "/nmch/projectStatistics",
+                    "/getInheritorTypeCircularInfoList",
+                    "查指定市州（或全省）统计口径下的传承人明细分页列表"
+                            + "（传承人姓名、门类、关联项目、所属区县、录入年份、批次）。",
+                    List.of(circularArea(), pageNum(), pageSize()),
+                    "2026-12-06 双环境实测：成都市 total=11、甘孜州 28、全省 139；"
+                            + "分页参数生效（pageSize=3 时返回 3 条）。内网比公网全（成都内网 11 vs 公网 5）。"),
+            ScfyEndpoint.mcpOnly("nmch_project_type_circular_info_list", "项目统计", "/nmch/projectStatistics",
+                    "/getNmchProjectTypeCircularInfoList",
+                    "查指定市州（或全省）的非遗名录项目明细分页列表"
+                            + "（项目名、门类、编号、批次、保护单位、所属区县），"
+                            + "回答「这个市州有哪些名录项目」。这是查名录项目最全的入口。",
+                    List.of(circularArea(), pageNum(), pageSize()),
+                    "2026-12-06 双环境实测：成都市 total=160、甘孜州 40、阿坝州 79、全省 494；"
+                            + "分页参数生效。**本接口是 getNmchProjectTypeCircular 的可用替代** —— "
+                            + "后者各种 area 组合恒 total=0（见废弃清单）。"),
+
             // ==================== 废弃项（登记原因，不注册为工具）====================
 
             ScfyEndpoint.deprecated("deprecated_shop_data_type_scale", "工坊(废弃)", "/show/data", "/shopTypeScale",
@@ -462,14 +684,32 @@ public final class ScfyCatalog {
             ScfyEndpoint.deprecated("deprecated_eco_area_image", "保护区(废弃)", "/show/ecologicalArea",
                     "/getEcologicalAreaImageUrl",
                     "保护区指定对象图片",
-                    "type 取值语义未明确，且错配即报错：实测同一保护区下，项目类对象只有 type=2 不报错、"
-                            + "集聚区类对象只有 type=1/4/5 不报错，其余取值一律 code=500 "
-                            + "「Incorrect result size: expected 1, actual 0」。"
-                            + "既然无法告诉模型该传什么 type，按「不确定即废弃」处理 —— "
-                            + "图片需求改用 eco_all_image（实测 123 个字段值）与 eco_details（返回 image_url）。"),
-            ScfyEndpoint.deprecated("deprecated_eco_pager_image", "保护区(废弃)", "/show/ecologicalArea", "/getPagerTravelImageUrl",
-                    "保护区分页图片", "实测只返回 {pager:{...}} 分页器，**没有任何数据列表字段**，"
-                    + "调用方拿不到图片；改用 eco_all_image / eco_area_image。")
+                    "type 取值语义至今无文档说明，且数据量极小，不足以支撑「按 type 取图」这个能力。"
+                            + "2026-12-06 双环境实测**推翻了 2026-11-20 的旧结论**：不再出现 "
+                            + "code=500「Incorrect result size: expected 1, actual 0」，"
+                            + "而是 type=1/2/4/5 返回空 imageList、type=3 返回 1 条（调用成功 code=0）。"
+                            + "上游显然修过这个缺陷，但 type 仍无文档、数据仍只有 1 条，"
+                            + "维持不接入 —— 图片需求请改用 eco_all_image（7 条）或 eco_pager_image（105 条）。"),
+            // 2026-12-06：原 deprecated_eco_pager_image（getPagerTravelImageUrl）已从废弃清单移出并接入为
+            // eco_pager_image —— 实测 pager.list 有真实图片行（内网 105 / 公网 55），旧结论「没有任何数据列表字段」失效。
+            // 这里不再保留该废弃项，避免同一个接口在清单里既是可用又是废弃。
+
+            // ---------- 2026-12-06 新增废弃项 ----------
+            ScfyEndpoint.deprecated("deprecated_nmch_project_type_circular", "项目统计(废弃)",
+                    "/nmch/projectStatistics", "/getNmchProjectTypeCircular",
+                    "非遗名录项目环形统计", DEPRECATED_NMCH_PROJECT_CIRCULAR),
+            ScfyEndpoint.deprecated("deprecated_show_image_list", "影像展(废弃)", "/show/image",
+                    "/getShowImageList", "影像展播影像明细分页", DEPRECATED_SHOW_IMAGE_LIST),
+            ScfyEndpoint.deprecated("deprecated_opinion_data", "舆情(废弃)", "/show/opinion",
+                    "/opinionData", "舆情正负面统计", DEPRECATED_OPINION_EMPTY),
+            ScfyEndpoint.deprecated("deprecated_opinion_volume_trend", "舆情(废弃)", "/show/opinion",
+                    "/opinionVolumeTrend", "舆情声量趋势", DEPRECATED_OPINION_EMPTY),
+            ScfyEndpoint.deprecated("deprecated_opinion_warn_data", "舆情(废弃)", "/show/opinion",
+                    "/opinionWarnData", "舆情预警数据", DEPRECATED_OPINION_EMPTY),
+            ScfyEndpoint.deprecated("deprecated_opinion_origin_map", "舆情(废弃)", "/show/opinion",
+                    "/originMap", "舆情来源地分布", DEPRECATED_OPINION_EMPTY),
+            ScfyEndpoint.deprecated("deprecated_opinion_proportion_media", "舆情(废弃)", "/show/opinion",
+                    "/proportionMedia", "舆情媒体占比", DEPRECATED_OPINION_EMPTY)
     );
 
     private static final Map<String, ScfyEndpoint> BY_ID =
@@ -508,7 +748,7 @@ public final class ScfyCatalog {
         return available().size();
     }
 
-    /** MCP 工具目录数量：55 个 Java+ MCP 接口 + 14 个仅 MCP 接口。 */
+    /** MCP 工具目录数量：55 个 Java+ MCP 接口 + 29 个仅 MCP 接口。 */
     public static long mcpAvailableCount() {
         return mcpAvailable().size();
     }

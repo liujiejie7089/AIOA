@@ -1,7 +1,7 @@
 {
   "source" : "ScfyCatalog (server/aios-integration-scfy)",
   "generatedBy" : "ScfyMcpCatalogExportTest -Dscfy.mcp.export=true",
-  "count" : 69,
+  "count" : 84,
   "tools" : [ {
     "id" : "inheritor_list_by_area",
     "group" : "传承人",
@@ -1194,6 +1194,230 @@
         }
       },
       "required" : [ ]
+    }
+  }, {
+    "id" : "learning_facilities_num",
+    "group" : "传习设施",
+    "path" : "/show/learningFacilities/getLearningFacilitiesNum",
+    "summary" : "查全省非遗传习设施总量（示范经典/传习所/传习基地/体验基地/非遗工坊等分项与合计），回答「四川有多少传习设施」。",
+    "note" : "2026-12-06 双环境实测无参可用：返回 sfjd/cxs/cxjd/tyjd/fygftj/szfyg/all 七项，all=124200。2026-12-06 实测：reportPeriod 传 2023 / 2024 / 1 / all 四个值**一律 code=500**（同接口不传该参数则 code=0 且有数据），内网与公网一致。属上游对该参数的处理缺陷。处理方式不是把接口整体废弃，而是不暴露 reportPeriod 参数 —— 传习设施与抢救性记录的无参形态数据完整可用。",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : { },
+      "required" : [ ]
+    }
+  }, {
+    "id" : "learning_facilities_area_count",
+    "group" : "传习设施",
+    "path" : "/show/learningFacilities/getLearningFacilitiesAreaCountList",
+    "summary" : "查 21 个市州的非遗传习设施分项数量，回答「哪个市州传习设施最多」。",
+    "note" : "2026-12-06 双环境实测无参可用：返回 21 个市州 × 6 个分项（如成都 sfjd=5/cxs=6/cxjd=1/tyjd=29/fygftj=130）。2026-12-06 实测：reportPeriod 传 2023 / 2024 / 1 / all 四个值**一律 code=500**（同接口不传该参数则 code=0 且有数据），内网与公网一致。属上游对该参数的处理缺陷。处理方式不是把接口整体废弃，而是不暴露 reportPeriod 参数 —— 传习设施与抢救性记录的无参形态数据完整可用。",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : { },
+      "required" : [ ]
+    }
+  }, {
+    "id" : "rescue_num",
+    "group" : "抢救性记录",
+    "path" : "/show/rescue/getRescueNum",
+    "summary" : "查抢救性记录的国家级/省级数量，回答「四川抢救性记录做了多少」。",
+    "note" : "2026-12-06 双环境实测无参可用：province_total=211、country_total=46。2026-12-06 实测：reportPeriod 传 2023 / 2024 / 1 / all 四个值**一律 code=500**（同接口不传该参数则 code=0 且有数据），内网与公网一致。属上游对该参数的处理缺陷。处理方式不是把接口整体废弃，而是不暴露 reportPeriod 参数 —— 传习设施与抢救性记录的无参形态数据完整可用。",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : { },
+      "required" : [ ]
+    }
+  }, {
+    "id" : "rescue_record_type_list",
+    "group" : "抢救性记录",
+    "path" : "/show/rescue/getRecordTypeList",
+    "summary" : "查抢救性记录按项目门类的数量分布（曲艺/民俗等），回答「哪类非遗抢救性记录最多」。",
+    "note" : "2026-12-06 双环境实测无参可用：返回 10 个门类，含 province_value/country_value 两档。",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : { },
+      "required" : [ ]
+    }
+  }, {
+    "id" : "rescue_people_and_fund",
+    "group" : "抢救性记录",
+    "path" : "/show/rescue/getRecordPeopleAndFundList",
+    "summary" : "查各市州抢救性记录的传承人数与投入经费，回答「哪个市州投入最多」。",
+    "note" : "2026-12-06 双环境实测无参可用：返回 24 条（市州 + 区县），含 people_num_province/country 与 fund_province/country。",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : { },
+      "required" : [ ]
+    }
+  }, {
+    "id" : "rescue_object_data",
+    "group" : "抢救性记录",
+    "path" : "/show/rescue/getRecordObjectData",
+    "summary" : "查被抢救传承人的民族/年龄段/性别分布，回答「被抢救的传承人是什么结构」。",
+    "note" : "2026-12-06 双环境实测无参可用：返回 recordNationList（58 条民族）、recordAgeList（7 个年龄段）、recordGenderList（2 条）。",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : { },
+      "required" : [ ]
+    }
+  }, {
+    "id" : "rescue_outcome_list",
+    "group" : "抢救性记录",
+    "path" : "/show/rescue/getOutComeList",
+    "summary" : "查抢救性记录成果排行（按传承人姓名与成果数量），回答「谁的抢救成果最多」。",
+    "note" : "2026-12-06 双环境实测无参可用：返回 10 条 name+num（如 汪国芳 3.98）。",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : { },
+      "required" : [ ]
+    }
+  }, {
+    "id" : "image_video_inheritor_info",
+    "group" : "影像展",
+    "path" : "/show/image/inheritorInfo",
+    "summary" : "查某条非遗影像的详情（影像名、门类、所属市州/区县、涉及项目与传承人、格式、分辨率、时长、报送单位）。需先由 image_stat_list 拿到 videoId。",
+    "note" : "2026-12-06 双环境实测 videoId=1000002 返回完整 15 个字段（videoName=白玉-藏刀锻造）。不传或传 id 均 code=500。",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "videoId" : {
+          "type" : "string",
+          "description" : "影像 id，取自 image_stat_list 返回的 dataList[].id。必须先调 image_stat_list 拿到真实 id，不能凭空构造（示例：1000002）。注意：实测参数名必须是 videoId：传 id 或不传都返回 code=500（不是空集），与文档一致但失败形态是 500 而非空数组"
+        }
+      },
+      "required" : [ "videoId" ]
+    }
+  }, {
+    "id" : "image_video_platform_list",
+    "group" : "影像展",
+    "path" : "/show/image/platformList",
+    "summary" : "查某条非遗影像在各播出平台的上线情况（平台名、状态、类型、链接）。",
+    "note" : "2026-12-06 双环境实测 videoId=1000002 返回 10 个平台（含 广电TV/电信IPTV 等）。",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "videoId" : {
+          "type" : "string",
+          "description" : "影像 id，取自 image_stat_list 返回的 dataList[].id。必须先调 image_stat_list 拿到真实 id，不能凭空构造（示例：1000002）。注意：实测参数名必须是 videoId：传 id 或不传都返回 code=500（不是空集），与文档一致但失败形态是 500 而非空数组"
+        }
+      },
+      "required" : [ "videoId" ]
+    }
+  }, {
+    "id" : "image_video_platform_stats",
+    "group" : "影像展",
+    "path" : "/show/image/platformStatistical",
+    "summary" : "查某条非遗影像的 TV/网络播放量与总播放量。",
+    "note" : "2026-12-06 双环境实测 videoId=1000002：tvPlayData 2 条、netPlayData 8 条、playTotal=2978。",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "videoId" : {
+          "type" : "string",
+          "description" : "影像 id，取自 image_stat_list 返回的 dataList[].id。必须先调 image_stat_list 拿到真实 id，不能凭空构造（示例：1000002）。注意：实测参数名必须是 videoId：传 id 或不传都返回 code=500（不是空集），与文档一致但失败形态是 500 而非空数组"
+        }
+      },
+      "required" : [ "videoId" ]
+    }
+  }, {
+    "id" : "eco_pager_image",
+    "group" : "保护区",
+    "path" : "/show/ecologicalArea/getPagerTravelImageUrl",
+    "summary" : "查某个文化生态保护区内资源的图片分页列表（含资源名、资源 id、图片地址、所属区县），回答「这个保护区有哪些图片」。需先由 eco_area_top_list 拿到 ecologicalAreaId。",
+    "note" : "2026-12-06 双环境实测推翻 2026-11-20 的废弃登记：pager.list 有真实图片行（内网 totalCount=105 / 公网 55），字段含 data_name/data_id/image_url/area_short_name/type。**分页与类型参数全部被忽略**：实测传 pageNum=2、pageSize=50、type=1/2/3、imageType=2 均恒返回 pageNumber=1 / pageSize=5，故契约只暴露 ecologicalAreaId —— 暴露无效参数会让模型以为翻页生效了。",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "ecologicalAreaId" : {
+          "type" : "string",
+          "description" : "保护区 id，取自 eco_area_top_list 的 areasTopFewList[].ecologicalarea_id（示例：5f199a336e2e44efab9c5541f4138fe9）。注意：实测必填（文档漏标）：不传返回 code=500 「Required String parameter 'ecologicalAreaId' is not present」"
+        }
+      },
+      "required" : [ "ecologicalAreaId" ]
+    }
+  }, {
+    "id" : "health_base_detail",
+    "group" : "工坊",
+    "path" : "/show/shop/healthDemonstrationBaseDetail",
+    "summary" : "查单个中医药健康旅游示范基地的详情（名称、等级、经纬度、类型、所在市州、详情条目）。需先由 health_base_list 拿到 addrId。",
+    "note" : "2026-12-06 双环境实测 addrId=1 返回 天府红谷·耕读桃源（含 detail 3 条）、addrId=2 返回 中国苍溪药文化博览园。传 id 或不传均 code=500。",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "addrId" : {
+          "type" : "string",
+          "description" : "基地 id，取自 health_base_list 返回的 dataList[].addr_id（示例：1）。注意：实测参数名必须是 addrId：传 id 或不传都返回 code=500"
+        }
+      },
+      "required" : [ "addrId" ]
+    }
+  }, {
+    "id" : "inheritor_type_circular",
+    "group" : "项目统计",
+    "path" : "/nmch/projectStatistics/getInheritorTypeCircular",
+    "summary" : "查指定市州（或全省）纳入统计的非遗项目清单（项目名、编号、门类、批次、所属区县），回答「这个市州统计口径下有哪些项目」。",
+    "note" : "2026-12-06 双环境实测：成都市 11 条 / 甘孜州 28 / 阿坝州 24 / 凉山州 21 / 全省 139。**内网比公网全**（成都内网 11 vs 公网 5）。注意本接口返回的是项目清单而非聚合数值，name 字段恒为「类别」，不具区分意义。",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "area" : {
+          "type" : "string",
+          "description" : "统计范围：市州简称，或「四川省」表示全省汇总。市州必须用简称（如 甘孜州 / 阿坝州 / 凉山州），不要用全称（甘孜藏族自治州 会返回 0 条且不报错）。本组接口 area 必填 —— 不传会静默返回 total=0（不报错），要查全省请显式传「四川省」（示例：成都市）。注意：文档未标注必填；实测不传恒返回 total=0 且不报错（静默空集）。另实测传「四川省」可返回全省汇总，与其它接口「不传即全省」不同，故此处不能沿用通用的「不传表示全省」文案",
+          "enum" : [ "成都市", "自贡市", "攀枝花市", "泸州市", "德阳市", "绵阳市", "广元市", "遂宁市", "内江市", "乐山市", "南充市", "眉山市", "宜宾市", "广安市", "达州市", "雅安市", "巴中市", "资阳市", "阿坝州", "甘孜州", "凉山州", "四川省" ]
+        }
+      },
+      "required" : [ "area" ]
+    }
+  }, {
+    "id" : "inheritor_type_circular_info_list",
+    "group" : "项目统计",
+    "path" : "/nmch/projectStatistics/getInheritorTypeCircularInfoList",
+    "summary" : "查指定市州（或全省）统计口径下的传承人明细分页列表（传承人姓名、门类、关联项目、所属区县、录入年份、批次）。",
+    "note" : "2026-12-06 双环境实测：成都市 total=11、甘孜州 28、全省 139；分页参数生效（pageSize=3 时返回 3 条）。内网比公网全（成都内网 11 vs 公网 5）。",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "area" : {
+          "type" : "string",
+          "description" : "统计范围：市州简称，或「四川省」表示全省汇总。市州必须用简称（如 甘孜州 / 阿坝州 / 凉山州），不要用全称（甘孜藏族自治州 会返回 0 条且不报错）。本组接口 area 必填 —— 不传会静默返回 total=0（不报错），要查全省请显式传「四川省」（示例：成都市）。注意：文档未标注必填；实测不传恒返回 total=0 且不报错（静默空集）。另实测传「四川省」可返回全省汇总，与其它接口「不传即全省」不同，故此处不能沿用通用的「不传表示全省」文案",
+          "enum" : [ "成都市", "自贡市", "攀枝花市", "泸州市", "德阳市", "绵阳市", "广元市", "遂宁市", "内江市", "乐山市", "南充市", "眉山市", "宜宾市", "广安市", "达州市", "雅安市", "巴中市", "资阳市", "阿坝州", "甘孜州", "凉山州", "四川省" ]
+        },
+        "pageNum" : {
+          "type" : "integer",
+          "description" : "页码，缺省 1（示例：1）"
+        },
+        "pageSize" : {
+          "type" : "integer",
+          "description" : "每页条数，缺省 10，上限 100（示例：10）"
+        }
+      },
+      "required" : [ "area" ]
+    }
+  }, {
+    "id" : "nmch_project_type_circular_info_list",
+    "group" : "项目统计",
+    "path" : "/nmch/projectStatistics/getNmchProjectTypeCircularInfoList",
+    "summary" : "查指定市州（或全省）的非遗名录项目明细分页列表（项目名、门类、编号、批次、保护单位、所属区县），回答「这个市州有哪些名录项目」。这是查名录项目最全的入口。",
+    "note" : "2026-12-06 双环境实测：成都市 total=160、甘孜州 40、阿坝州 79、全省 494；分页参数生效。**本接口是 getNmchProjectTypeCircular 的可用替代** —— 后者各种 area 组合恒 total=0（见废弃清单）。",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "area" : {
+          "type" : "string",
+          "description" : "统计范围：市州简称，或「四川省」表示全省汇总。市州必须用简称（如 甘孜州 / 阿坝州 / 凉山州），不要用全称（甘孜藏族自治州 会返回 0 条且不报错）。本组接口 area 必填 —— 不传会静默返回 total=0（不报错），要查全省请显式传「四川省」（示例：成都市）。注意：文档未标注必填；实测不传恒返回 total=0 且不报错（静默空集）。另实测传「四川省」可返回全省汇总，与其它接口「不传即全省」不同，故此处不能沿用通用的「不传表示全省」文案",
+          "enum" : [ "成都市", "自贡市", "攀枝花市", "泸州市", "德阳市", "绵阳市", "广元市", "遂宁市", "内江市", "乐山市", "南充市", "眉山市", "宜宾市", "广安市", "达州市", "雅安市", "巴中市", "资阳市", "阿坝州", "甘孜州", "凉山州", "四川省" ]
+        },
+        "pageNum" : {
+          "type" : "integer",
+          "description" : "页码，缺省 1（示例：1）"
+        },
+        "pageSize" : {
+          "type" : "integer",
+          "description" : "每页条数，缺省 10，上限 100（示例：10）"
+        }
+      },
+      "required" : [ "area" ]
     }
   } ]
 }
