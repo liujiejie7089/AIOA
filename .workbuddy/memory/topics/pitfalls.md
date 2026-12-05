@@ -2454,3 +2454,17 @@ org_* / tenant_resource_pool / connector_tenant_access 等），必须 `resolveT
   矩形残差，得不偿失。
 回归：`_verify_feiyi_ui_revamp.py`(26) 逐项查四类花纹的图片 URL + 素材 HTTP 200 +
 题签节点为 0 + PC `backgroundSize==contain`。
+
+## 141. PC 限宽列 + fr 网格 = 按钮里大面积留白；装饰要挂页面级容器
+
+2026-12-05 PC 反馈三连：
+- `.feiyi-chips` 用 `0.95fr 1fr 1.15fr 1.35fr` 且 `.view` 在 ≥1024px 限宽 920px，
+  四颗胶囊被拉到 160px+，里面只有图标+四字 ⇒ 留白刺眼。PC 改
+  `grid-template-columns:repeat(4,max-content)` + `justify-content:center` + `gap:12px`
+  + `padding:0 13px`，实测 84/96/108/120px。★ 手机上必须保留原加权 grid，否则四颗会溢出。
+- 角花若挂在 `.assist`，PC 上会缩在 920px 内容列中间、与侧栏/页面边缘不匹配。
+  改挂 `.oa .screen`（顶栏之下、内容层之下的页面级容器）四角定位，侧栏再共用同一
+  无缝平铺块，才是「连续且对称、贯穿整个背景」。
+- 对话级开关（思考/知识库）是 `.kb-chip`，不是 `.feiyi-chip`；只改按钮样式不会同步它们。
+  新增规范要覆盖 `.off`、`:hover`、`:active`、`:focus-visible`，并用 `@media(min-width:1024px)`
+  限定，移动端零影响。回归用真实 computedStyle 断言，不靠截图肉眼。

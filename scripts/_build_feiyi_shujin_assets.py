@@ -83,6 +83,29 @@ def stage_background(ref, raw_bg):
     )
 
 
+def page_background_assets(ref):
+    """页面四周角花 + 贯穿背景的菱格暗纹（左右/上下对称）。"""
+    for side in ("left", "right"):
+        src = Image.open(ASSETS / f"feiyi-corner-{side}.png").convert("RGBA")
+        src.transpose(Image.Transpose.FLIP_TOP_BOTTOM).save(
+            ASSETS / f"feiyi-corner-{side}-bottom.png", optimize=True
+        )
+
+    # 取参考图输入栏中央的菱格织纹，四象限镜像成无缝平铺块
+    # y 640..675 避开输入栏上下金边，否则平铺时出现横向接缝
+    patch = np.asarray(ref.crop((175, 640, 235, 675)).resize((60, 60)).convert("RGB"),
+                       dtype=np.float32)
+    blur = cv2.GaussianBlur(patch, (0, 0), 8)
+    diff = np.linalg.norm(patch - blur, axis=2)
+    alpha = np.clip((diff - 1.2) * 10, 0, 90).astype(np.uint8)
+    unit = np.dstack([patch.astype(np.uint8), alpha])
+    tile = np.concatenate([
+        np.concatenate([unit, unit[:, ::-1]], axis=1),
+        np.concatenate([unit[::-1], unit[::-1, ::-1]], axis=1),
+    ], axis=0)
+    save_rgba(tile, "feiyi-bg-tile.png")
+
+
 def decor_overlay(ref, box, zero_rects, name):
     """提取条纹/花朵等装饰为透明图层；图标/文字区域 alpha 清零，避免与真实控件重复。
 
@@ -101,6 +124,7 @@ def main():
     ref = Image.open(REF).convert("RGB")
     raw_bg = Image.open(ASSETS / "feiyi-jiuzhaigou.jpg").convert("RGB")
     transparent_corners(ref)
+    page_background_assets(ref)
     stage_background(ref, raw_bg)
     # 输入栏：保留两端花朵+中央菱格，抹掉麦克风/占位文字/发送/加号
     decor_overlay(

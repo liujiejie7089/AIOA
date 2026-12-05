@@ -2674,12 +2674,8 @@ body.kb-on .tabbar{display:none !important}
    避免 base64 拖大单文件；对比度 3% 以内，只做「摸得到」的质感。 */
 .feiyi-tenant .oa .assist{
   position:relative; overflow:hidden; border-radius:var(--r-lg);
-  background:
-    url('assets/feiyi-corner-left.png') left top / clamp(110px, 34%, 170px) auto no-repeat,
-    url('assets/feiyi-corner-right.png') right top / clamp(110px, 34%, 170px) auto no-repeat,
-    linear-gradient(180deg, rgba(251,246,236,.92), rgba(251,246,236,0)),
-    repeating-linear-gradient(90deg, rgba(178,58,46,.05) 0 1px, transparent 1px 12px),
-    repeating-linear-gradient(0deg, rgba(31,78,121,.045) 0 1px, transparent 1px 12px);
+  /* 角花已上移到 .oa 页面级背景，四角对称；这里只留内容区的宣纸渐变 */
+  background:linear-gradient(180deg, rgba(251,246,236,.92), rgba(251,246,236,0));
 }
 /* 右下角的朱砂印：一枚方印（印文「非」），非遗文书的视觉锚点。
    ★ 这里刻意用**字符**而不是两条对角渐变拼图形：上一版用 linear-gradient 拼出来的
@@ -2764,6 +2760,18 @@ body.kb-on .tabbar{display:none !important}
 .feiyi-tenant .oa{
   --feiyi-red:#B23A48; --feiyi-gold:#C9A063;
   --feiyi-paper:#F7F1E3; --feiyi-ink:#2F5D50;
+}
+/* 页面级背景（2026-12-05 三次反馈）：角花四对称 + 菱格暗纹贯穿整块内容区。
+   ★ 角花挂在 .screen 而不是 .assist：PC 上 .assist 只有内容列宽，角花会缩在中间；
+   挂在 .screen 才能贴内容区四角，同时避开顶栏。纹样用镜像无缝块平铺，无接缝。 */
+.feiyi-tenant .oa .screen{
+  background:
+    url('assets/feiyi-corner-left.png') left 2px top 4px / 170px 62px no-repeat,
+    url('assets/feiyi-corner-right.png') right 2px top 4px / 170px 62px no-repeat,
+    url('assets/feiyi-corner-left-bottom.png') left 2px bottom 4px / 170px 62px no-repeat,
+    url('assets/feiyi-corner-right-bottom.png') right 2px bottom 4px / 170px 62px no-repeat,
+    url('assets/feiyi-bg-tile.png') 0 0 / 120px 120px repeat,
+    #F7F1E3;
 }
 /* ① 隐藏四个 OA 指标卡 + OA 通知标签（非遗租户不走 OA 审批流） */
 .feiyi-tenant .oa .kpi-float,
@@ -2952,6 +2960,13 @@ body.kb-on .tabbar{display:none !important}
     flex-direction:column; justify-content:flex-start; gap:2px;
     box-shadow:none; background:var(--surface-2);
   }
+  /* 侧栏与内容区共用同一套蜀锦暗纹，避免「周围花纹不匹配」 */
+  .feiyi-tenant .oa .tabbar{
+    background:
+      url('assets/feiyi-bg-tile.png') 0 0 / 120px 120px repeat,
+      linear-gradient(180deg,#FBF6EC,#F3E9D6);
+    border-right-color:rgba(201,160,99,.55);
+  }
   .oa .tab{ flex:0 0 auto; width:100%; height:66px; gap:4px; font-size:11px; border-radius:10px; }
   .oa .tab.on{ background:var(--surface); }
   /* 中间那颗悬浮「＋」在竖栏里不再上浮 —— 留着会盖住上一个 Tab */
@@ -2964,8 +2979,34 @@ body.kb-on .tabbar{display:none !important}
   /* 首页舞台也要限宽：不限的话四个 KPI 浮卡会被钉到 1440px 视口的两端，
      中间留一大片空白，看起来像「内容没加载出来」。 */
   .oa #v-home .stage{ min-height:240px; max-width:920px; margin-inline:auto; width:100%; }
-  /* 快捷问在宽屏居中（手机上仍靠左横向滚动，居中会把第一颗推出可点区域） */
-  .feiyi-tenant .oa .feiyi-chips{ justify-content:center; }
+  /* 快捷问在宽屏居中并按内容收窄：原 weighted fr 列把 4 颗拉满 920px，
+     里面只剩文字和图标两个小点，留白过大。 */
+  .feiyi-tenant .oa .feiyi-chips{
+    grid-template-columns:repeat(4, max-content); justify-content:center; gap:12px;
+  }
+  .feiyi-tenant .oa .feiyi-chip{
+    height:34px; padding:0 13px; gap:6px; font-size:12px; min-width:max-content;
+  }
+  .feiyi-tenant .oa .feiyi-chip .fc-corner{left:0; width:6px; height:6px; margin-top:-3px}
+  .feiyi-tenant .oa .feiyi-chip .ic{width:14px; height:14px}
+  /* 思考 / 知识库两个对话级开关，沿用同一套蜀锦胶囊规范 */
+  .feiyi-tenant .oa .kb-chip{
+    height:26px; padding:0 10px; gap:5px; font-size:11px; font-weight:700;
+    color:#6B3A2E; background:linear-gradient(180deg,#FFFDF7,#F7EFDC);
+    border:1px solid var(--feiyi-gold); border-radius:999px;
+    box-shadow:0 1px 4px rgba(120,80,40,.10);
+  }
+  .feiyi-tenant .oa .kb-chip .ic{width:13px; height:13px; color:var(--feiyi-red)}
+  .feiyi-tenant .oa .kb-chip.off{
+    color:#8A7458; background:linear-gradient(180deg,#FAF6EC,#F1E9D8);
+    border-color:rgba(201,160,99,.55); box-shadow:none;
+  }
+  .feiyi-tenant .oa .kb-chip.off .ic{color:#9B8765}
+  .feiyi-tenant .oa .kb-chip:hover{
+    border-color:var(--feiyi-red); color:var(--feiyi-red); transform:translateY(-1px);
+  }
+  .feiyi-tenant .oa .kb-chip:active{transform:scale(.97)}
+  .feiyi-tenant .oa .kb-chip:focus-visible{outline:2px solid rgba(178,58,72,.45); outline-offset:2px}
 
   /* ④ 经典形态：只放宽居中列（它的骨架就是底部 Tab，不改成侧栏） */
   .phone:not(.oa-mode){ max-width:760px; }

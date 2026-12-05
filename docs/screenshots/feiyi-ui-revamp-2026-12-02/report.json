@@ -30,9 +30,42 @@
     "decoVisible": 0,
     "stageBg": "url(\"http://127.0.0.1:5181/assets/feiyi-stage-shujin.jpg\")",
     "stageSize": "cover",
-    "assistBg": "url(\"http://127.0.0.1:5181/assets/feiyi-corner-left.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right.png\"), linear-gradient(rgba(251, 246, 236, 0.92), rgba(251, 246, 236, 0)), repeating-linear-gradient(90deg, rgba(178, 58, 46, 0.05) 0px, rgba(178, 58, 46, 0.05) 1px, rgba(0, 0, 0, 0) 1px, rgba(0, 0, 0, 0) 12px), repeating-linear-gradient(0deg, rgba(31, 78, 121, 0.043) 0px, rgba(31, 78, 121, 0.043) 1px, rgba(0, 0, 0, 0) 1px, rgba(0, 0, 0, 0) 12px)",
+    "assistBg": "linear-gradient(rgba(251, 246, 236, 0.92), rgba(251, 246, 236, 0))",
     "inputBg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-bg.png\"), linear-gradient(rgb(255, 253, 247), rgb(248, 241, 226))",
     "navDecoBg": "url(\"http://127.0.0.1:5181/assets/feiyi-nav-bg.png\")",
+    "screenBg": "url(\"http://127.0.0.1:5181/assets/feiyi-corner-left.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-left-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-bg-tile.png\"), none",
+    "chipBoxes": [
+      [
+        82,
+        36,
+        "4px"
+      ],
+      [
+        86,
+        36,
+        "4px"
+      ],
+      [
+        99,
+        36,
+        "4px"
+      ],
+      [
+        116,
+        36,
+        "4px"
+      ]
+    ],
+    "thinkStyle": {
+      "radius": "999px",
+      "border": "rgb(230, 234, 242)",
+      "bg": "none",
+      "color": "rgb(98, 108, 128)",
+      "height": 30
+    },
+    "kbStyle": {
+      "color": "rgb(10, 109, 94)"
+    },
     "titleFont": "\"Songti SC\", STSong, SimSun, serif",
     "titleFill": "rgba(0, 0, 0, 0)",
     "inputBorder": "rgb(201, 160, 99)",
@@ -74,6 +107,18 @@
     "assistBg": "none",
     "inputBg": "none",
     "navDecoBg": "none",
+    "screenBg": "none",
+    "chipBoxes": [],
+    "thinkStyle": {
+      "radius": "999px",
+      "border": "rgb(230, 234, 242)",
+      "bg": "none",
+      "color": "rgb(98, 108, 128)",
+      "height": 30
+    },
+    "kbStyle": {
+      "color": "rgb(10, 109, 94)"
+    },
     "titleFont": "\"IBM Plex Sans\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
     "titleFill": "rgb(20, 26, 38)",
     "inputBorder": "rgb(230, 234, 242)",
@@ -149,6 +194,21 @@
       "detail": "size=contain"
     },
     {
+      "name": "PC 四角花纹对称且暗纹贯穿背景",
+      "pass": true,
+      "detail": "bg=url(\"http://127.0.0.1:5181/assets/feiyi-corner-left.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-c"
+    },
+    {
+      "name": "PC 快问按钮紧凑无多余留白",
+      "pass": true,
+      "detail": "boxes=[[84, 34, '13px'], [96, 34, '13px'], [108, 34, '13px'], [120, 34, '13px']]"
+    },
+    {
+      "name": "PC 思考/知识库按钮同步蜀锦规范",
+      "pass": true,
+      "detail": "think={'radius': '999px', 'border': 'rgba(201, 160, 99, 0.55)', 'bg': 'linear-gradient(rgb(250, 246, 236), rgb(241, 233, 216))', 'color': 'rgb(138, 116, 88)', 'height': 26} kb={'color': 'rgb(107, 58, 46)'}"
+    },
+    {
       "name": "顶部芙蓉/竹叶角花 1:1",
       "pass": true,
       "detail": ""
@@ -166,7 +226,7 @@
     {
       "name": "花纹素材全部可访问",
       "pass": true,
-      "detail": "{'feiyi-panda.webp': 200, 'feiyi-stage-shujin.jpg': 200, 'feiyi-corner-left.png': 200, 'feiyi-corner-right.png': 200, 'feiyi-input-bg.png': 200, 'feiyi-nav-bg.png': 200}"
+      "detail": "{'feiyi-panda.webp': 200, 'feiyi-stage-shujin.jpg': 200, 'feiyi-corner-left.png': 200, 'feiyi-corner-right.png': 200, 'feiyi-corner-left-bottom.png': 200, 'feiyi-corner-right-bottom.png': 200, 'feiyi-bg-tile.png': 200, 'feiyi-input-bg.png': 200, 'feiyi-nav-bg.png': 200}"
     },
     {
       "name": "输入栏暖金描边",
@@ -256,6 +316,9 @@
     "feiyi-stage-shujin.jpg": 200,
     "feiyi-corner-left.png": 200,
     "feiyi-corner-right.png": 200,
+    "feiyi-corner-left-bottom.png": 200,
+    "feiyi-corner-right-bottom.png": 200,
+    "feiyi-bg-tile.png": 200,
     "feiyi-input-bg.png": 200,
     "feiyi-nav-bg.png": 200
   },
@@ -291,9 +354,42 @@
     "decoVisible": 0,
     "stageBg": "url(\"http://127.0.0.1:5181/assets/feiyi-stage-shujin.jpg\")",
     "stageSize": "contain",
-    "assistBg": "url(\"http://127.0.0.1:5181/assets/feiyi-corner-left.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right.png\"), linear-gradient(rgba(251, 246, 236, 0.92), rgba(251, 246, 236, 0)), repeating-linear-gradient(90deg, rgba(178, 58, 46, 0.05) 0px, rgba(178, 58, 46, 0.05) 1px, rgba(0, 0, 0, 0) 1px, rgba(0, 0, 0, 0) 12px), repeating-linear-gradient(0deg, rgba(31, 78, 121, 0.043) 0px, rgba(31, 78, 121, 0.043) 1px, rgba(0, 0, 0, 0) 1px, rgba(0, 0, 0, 0) 12px)",
+    "assistBg": "linear-gradient(rgba(251, 246, 236, 0.92), rgba(251, 246, 236, 0))",
     "inputBg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-bg.png\"), linear-gradient(rgb(255, 253, 247), rgb(248, 241, 226))",
     "navDecoBg": "none",
+    "screenBg": "url(\"http://127.0.0.1:5181/assets/feiyi-corner-left.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-left-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-bg-tile.png\"), none",
+    "chipBoxes": [
+      [
+        84,
+        34,
+        "13px"
+      ],
+      [
+        96,
+        34,
+        "13px"
+      ],
+      [
+        108,
+        34,
+        "13px"
+      ],
+      [
+        120,
+        34,
+        "13px"
+      ]
+    ],
+    "thinkStyle": {
+      "radius": "999px",
+      "border": "rgba(201, 160, 99, 0.55)",
+      "bg": "linear-gradient(rgb(250, 246, 236), rgb(241, 233, 216))",
+      "color": "rgb(138, 116, 88)",
+      "height": 26
+    },
+    "kbStyle": {
+      "color": "rgb(107, 58, 46)"
+    },
     "titleFont": "\"Songti SC\", STSong, SimSun, serif",
     "titleFill": "rgba(0, 0, 0, 0)",
     "inputBorder": "rgb(201, 160, 99)",

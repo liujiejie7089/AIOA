@@ -90,6 +90,9 @@ def probe(page) -> dict:
         const assist = document.querySelector('#v-home .assist');
         const stage = document.querySelector('#v-home .feiyi-stage-bg');
         const nav = document.getElementById('oaTabs');
+        const screen = document.querySelector('.oa .screen');
+        const think = document.getElementById('oaThinkChip');
+        const kb = document.getElementById('oaKbChip');
         return {
           feiyiBody: document.body.classList.contains('feiyi-tenant'),
           feiyiAttr: document.documentElement.getAttribute('data-feiyi-tenant'),
@@ -118,6 +121,19 @@ def probe(page) -> dict:
           assistBg: assist ? getComputedStyle(assist).backgroundImage : '',
           inputBg: box ? getComputedStyle(box).backgroundImage : '',
           navDecoBg: nav ? getComputedStyle(nav, '::before').backgroundImage : '',
+          screenBg: screen ? getComputedStyle(screen).backgroundImage : '',
+          chipBoxes: chips.filter(vis).map(c => {
+            const r = c.getBoundingClientRect();
+            return [Math.round(r.width), Math.round(r.height), getComputedStyle(c).paddingLeft];
+          }),
+          thinkStyle: think ? {
+            radius: getComputedStyle(think).borderRadius,
+            border: getComputedStyle(think).borderTopColor,
+            bg: getComputedStyle(think).backgroundImage,
+            color: getComputedStyle(think).color,
+            height: Math.round(think.getBoundingClientRect().height),
+          } : null,
+          kbStyle: kb ? {color: getComputedStyle(kb).color} : null,
           titleFont: title ? getComputedStyle(title).fontFamily : '',
           titleFill: title ? getComputedStyle(title).webkitTextFillColor : '',
           inputBorder: box ? getComputedStyle(box).borderTopColor : '',
@@ -150,7 +166,8 @@ def main() -> int:
             name: page.request.get(f"{BASE}/assets/{name}").status
             for name in ("feiyi-panda.webp", "feiyi-stage-shujin.jpg",
                          "feiyi-corner-left.png", "feiyi-corner-right.png",
-                         "feiyi-input-bg.png", "feiyi-nav-bg.png")
+                         "feiyi-corner-left-bottom.png", "feiyi-corner-right-bottom.png",
+                         "feiyi-bg-tile.png", "feiyi-input-bg.png", "feiyi-nav-bg.png")
         }
         shot(page, "01", "feiyi-home", "四川非遗租户首页：蜀锦花纹 1:1 + 无题签")
         print("FEIYI", json.dumps(f, ensure_ascii=False))
@@ -218,8 +235,27 @@ def main() -> int:
                    and f["decoCount"] == 0, f"bg={f['stageBg'][:120]}"))
     checks.append(("PC 端主图保持方形构图", (result["pc"] or {}).get("stageSize") == "contain",
                    f"size={(result['pc'] or {}).get('stageSize')}"))
-    checks.append(("顶部芙蓉/竹叶角花 1:1", "feiyi-corner-left.png" in (f["assistBg"] or "")
-                   and "feiyi-corner-right.png" in (f["assistBg"] or "")))
+    pc = result["pc"]
+    checks.append(("PC 四角花纹对称且暗纹贯穿背景",
+                   all(k in (pc.get("screenBg") or "") for k in (
+                       "feiyi-corner-left.png", "feiyi-corner-right.png",
+                       "feiyi-corner-left-bottom.png", "feiyi-corner-right-bottom.png",
+                       "feiyi-bg-tile.png")), f"bg={(pc.get('screenBg') or '')[:160]}"))
+    checks.append(("PC 快问按钮紧凑无多余留白",
+                   len(pc.get("chipBoxes") or []) == 4
+                   and all(80 <= w <= 170 and h <= 36 and pad == "13px"
+                           for w, h, pad in pc["chipBoxes"]),
+                   f"boxes={pc.get('chipBoxes')}"))
+    ts, ks = pc.get("thinkStyle") or {}, pc.get("kbStyle") or {}
+    checks.append(("PC 思考/知识库按钮同步蜀锦规范",
+                   "999px" in (ts.get("radius") or "")
+                   and "201, 160, 99" in (ts.get("border") or "")
+                   and "gradient" in (ts.get("bg") or "")
+                   and ts.get("height") == 26
+                   and ks.get("color") == "rgb(107, 58, 46)",
+                   f"think={ts} kb={ks}"))
+    checks.append(("顶部芙蓉/竹叶角花 1:1", "feiyi-corner-left.png" in (f["screenBg"] or "")
+                   and "feiyi-corner-right.png" in (f["screenBg"] or "")))
     checks.append(("输入栏织锦花纹 1:1", "feiyi-input-bg.png" in (f["inputBg"] or "")))
     checks.append(("底部导航竹叶/芙蓉花纹 1:1", "feiyi-nav-bg.png" in (f["navDecoBg"] or "")))
     checks.append(("花纹素材全部可访问", all(v == 200 for v in result["assets"].values()),
