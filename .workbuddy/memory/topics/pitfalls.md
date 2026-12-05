@@ -2506,3 +2506,13 @@ radial-gradient——因为已有 `.feiyi-tenant .oa #oaTabs` 带 ID，特异度
 - `oaOpenDrawer` / `oaGo` 都在 IIFE 内，**不是全局函数**；Playwright 里
   `page.evaluate('oaOpenDrawer()')` 会 ReferenceError。要点真实控件
   `#oaLeft` 开抽屉、点 `#oaTabs .tab[data-view=collab]` 切页。
+
+## 145. 给绝对居中的元素加 transform 动画会悄悄破坏居中
+
+2026-12-05 熊猫在 PC 上偏右 104px，根因不是 left/right 值，而是给
+`.robot-wrap`（基样式 `left:50%; transform:translate(-50%,-50%)`）加了
+`animation:panda-breathe{transform:scale(...)}`：keyframes 的 transform
+整体替换掉定位 transform，元素只左移了自身宽度而不是一半。
+★ 修法：要呼吸/缩放动画就加在**不带定位 transform 的子元素**上，
+或把位移写进每个 keyframe（`translate(-50%,-50%) scale()`）。
+验收别只看截图，要量测「元素中心 - 容器中心」≤3px（本例 `pandaOffset`）。

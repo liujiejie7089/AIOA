@@ -131,8 +131,11 @@ def probe(page) -> dict:
           }),
           pandaPct: img && img.parentElement ? Math.round(
             img.getBoundingClientRect().width / img.parentElement.getBoundingClientRect().width * 100) : 0,
-          bambooBg: (() => { const s=document.getElementById('oaStage');
-                             return s ? getComputedStyle(s, '::before').backgroundImage : ''; })(),
+          pandaOffset: (() => {
+            if (!img || !stage) return 999;
+            const a = img.getBoundingClientRect(), b = stage.getBoundingClientRect();
+            return Math.round((a.left + a.width / 2) - (b.left + b.width / 2));
+          })(),
           thinkStyle: think ? {
             radius: getComputedStyle(think).borderRadius,
             border: getComputedStyle(think).borderTopColor,
@@ -174,8 +177,7 @@ def main() -> int:
             for name in ("feiyi-panda.webp", "feiyi-stage-shujin.jpg",
                          "feiyi-corner-left.png", "feiyi-corner-right.png",
                          "feiyi-corner-left-bottom.png", "feiyi-corner-right-bottom.png",
-                         "feiyi-bg-tile.png", "feiyi-input-bg.png", "feiyi-nav-bg.png",
-                         "feiyi-bamboo.png", "feiyi-leaf.png")
+                         "feiyi-bg-tile.png", "feiyi-input-bg.png", "feiyi-nav-bg.png")
         }
         result["assetPixels"] = page.evaluate("""async () => {
             const names = ['feiyi-stage-shujin.jpg', 'feiyi-bg-tile.png', 'feiyi-input-bg.png'];
@@ -302,10 +304,9 @@ def main() -> int:
                    and ts.get("height") == 26
                    and ks.get("color") == "rgb(107, 58, 46)",
                    f"think={ts} kb={ks}"))
-    checks.append(("PC 熊猫放大且两侧有竹枝",
-                   pc.get("pandaPct", 0) >= 105
-                   and "feiyi-bamboo.png" in (pc.get("bambooBg") or ""),
-                   f"panda={pc.get('pandaPct')}% bamboo={pc.get('bambooBg')}"))
+    checks.append(("PC 熊猫放大且严格居中、无竹枝",
+                   pc.get("pandaPct", 0) >= 105 and abs(pc.get("pandaOffset", 999)) <= 3,
+                   f"panda={pc.get('pandaPct')}% offset={pc.get('pandaOffset')}px"))
     checks.append(("抽屉已换成非遗丝绸主题",
                    "feiyi-bg-tile.png" in ((result["drawer"] or {}).get("bg") or ""),
                    f"bg={str((result['drawer'] or {}).get('bg'))[:100]}"))

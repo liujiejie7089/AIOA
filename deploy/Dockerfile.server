@@ -49,8 +49,7 @@ RUN grep -q 'aios_session' /out/h5/index.html || \
 # 主题素材断言：非遗引用的熊猫 + 蜀锦花纹素材必须随镜像出包，否则生产 404 而本地正常（最难查那类问题）。
 RUN for f in feiyi-panda.webp feiyi-stage-shujin.jpg feiyi-corner-left.png \
              feiyi-corner-right.png feiyi-corner-left-bottom.png feiyi-corner-right-bottom.png \
-             feiyi-bg-tile.png feiyi-input-bg.png feiyi-nav-bg.png \
-             feiyi-bamboo.png feiyi-leaf.png; do test -f "/out/h5/assets/$f" || \
+             feiyi-bg-tile.png feiyi-input-bg.png feiyi-nav-bg.png; do test -f "/out/h5/assets/$f" || \
     { echo "❌ H5 主题素材缺失：/out/h5/assets 下找不到 $f"; exit 1; }; done
 
 # =============================================================================

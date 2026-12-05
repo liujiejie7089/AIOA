@@ -175,41 +175,12 @@ def stage():
     src.save(A / "feiyi-stage-shujin.jpg", quality=95, subsampling=0)
 
 
-def bamboo_and_leaf():
-    """电脑端熊猫旁的白描竹枝 + 飘落竹叶，透明底、清晰不糊。"""
-    w, h = 200, 400
-    im = surface(w, h)
-    d = ImageDraw.Draw(im)
-    ink = (47, 93, 80, 165)
-    soft = (62, 122, 90, 115)
-    for bx, lean in ((58, 14), (138, -10)):
-        line(d, [(bx, h - 8), (bx + lean * .5, h * .55), (bx + lean, 18)], ink, 2.4)
-        for t in (0.18, 0.36, 0.54, 0.72):
-            y = h * t
-            x = bx + lean * (1 - t)
-            line(d, [(x - 6, y), (x + 6, y)], ink, 1.6)
-            side = 1 if int(t * 100) % 2 else -1
-            d.polygon([(x * S, y * S),
-                       ((x + side * 46) * S, (y - 22) * S),
-                       ((x + side * 10) * S, (y + 4) * S)], fill=soft)
-            d.polygon([(x * S, (y + 10) * S),
-                       ((x - side * 38) * S, (y + 34) * S),
-                       ((x - side * 8) * S, (y + 13) * S)], fill=soft)
-    finish(im, 400, 800, "feiyi-bamboo.png")
-
-    leaf = surface(40, 24)
-    ld = ImageDraw.Draw(leaf)
-    ld.polygon([(2 * S, 20 * S), (34 * S, 4 * S), (12 * S, 19 * S)], fill=(62, 122, 90, 170))
-    finish(leaf, 80, 48, "feiyi-leaf.png")
-
-
 def main():
     tile()
     corners()
     input_bar()
     nav()
     stage()
-    bamboo_and_leaf()
     print("v2 assets written")
 
 

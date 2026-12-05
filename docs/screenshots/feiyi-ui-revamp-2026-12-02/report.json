@@ -59,7 +59,7 @@
       ]
     ],
     "pandaPct": 93,
-    "bambooBg": "none",
+    "pandaOffset": 7,
     "thinkStyle": {
       "radius": "999px",
       "border": "rgba(201, 160, 99, 0.48)",
@@ -116,7 +116,7 @@
     "sideBg": "none",
     "chipBoxes": [],
     "pandaPct": 100,
-    "bambooBg": "none",
+    "pandaOffset": 214,
     "thinkStyle": {
       "radius": "999px",
       "border": "rgb(230, 234, 242)",
@@ -217,9 +217,9 @@
       "detail": "think={'radius': '999px', 'border': 'rgba(201, 160, 99, 0.55)', 'bg': 'linear-gradient(rgb(250, 246, 236), rgb(241, 233, 216))', 'color': 'rgb(138, 116, 88)', 'height': 26} kb={'color': 'rgb(107, 58, 46)'}"
     },
     {
-      "name": "PC 熊猫放大且两侧有竹枝",
+      "name": "PC 熊猫放大且严格居中、无竹枝",
       "pass": true,
-      "detail": "panda=113% bamboo=url(\"http://127.0.0.1:5181/assets/feiyi-bamboo.png\")"
+      "detail": "panda=113% offset=-1px"
     },
     {
       "name": "抽屉已换成非遗丝绸主题",
@@ -249,7 +249,7 @@
     {
       "name": "花纹素材全部可访问",
       "pass": true,
-      "detail": "{'feiyi-panda.webp': 200, 'feiyi-stage-shujin.jpg': 200, 'feiyi-corner-left.png': 200, 'feiyi-corner-right.png': 200, 'feiyi-corner-left-bottom.png': 200, 'feiyi-corner-right-bottom.png': 200, 'feiyi-bg-tile.png': 200, 'feiyi-input-bg.png': 200, 'feiyi-nav-bg.png': 200, 'feiyi-bamboo.png': 200, 'feiyi-leaf.png': 200}"
+      "detail": "{'feiyi-panda.webp': 200, 'feiyi-stage-shujin.jpg': 200, 'feiyi-corner-left.png': 200, 'feiyi-corner-right.png': 200, 'feiyi-corner-left-bottom.png': 200, 'feiyi-corner-right-bottom.png': 200, 'feiyi-bg-tile.png': 200, 'feiyi-input-bg.png': 200, 'feiyi-nav-bg.png': 200}"
     },
     {
       "name": "纹样为高清重绘非截图放大",
@@ -360,9 +360,7 @@
     "feiyi-corner-right-bottom.png": 200,
     "feiyi-bg-tile.png": 200,
     "feiyi-input-bg.png": 200,
-    "feiyi-nav-bg.png": 200,
-    "feiyi-bamboo.png": 200,
-    "feiyi-leaf.png": 200
+    "feiyi-nav-bg.png": 200
   },
   "assetPixels": [
     [
@@ -442,7 +440,7 @@
       ]
     ],
     "pandaPct": 113,
-    "bambooBg": "url(\"http://127.0.0.1:5181/assets/feiyi-bamboo.png\")",
+    "pandaOffset": -1,
     "thinkStyle": {
       "radius": "999px",
       "border": "rgba(201, 160, 99, 0.55)",
