@@ -322,9 +322,11 @@ public class TenantController {
         t.setStatus(status);
         t.setUpdatedAt(LocalDateTime.now());
         tenantMapper.updateById(t);
-        // 同步冻结/解冻该租户全部账号，避免停用后仍持有有效令牌
+        // 同步冻结/解冻该租户全部账号，避免停用后仍持有有效令牌。
+        // ★ 与 resetAdminPassword 同源：列表传主键，账号按业务 tenant_id 归属，必须归一。
+        //   四川非遗 id=66 / tenant_id=5，用 66 更新会影响不到真实账号（停用形同虚设）。
         jdbc.update("UPDATE sys_user SET status = ? WHERE tenant_id = ? AND deleted_at IS NULL",
-                "ENABLED".equals(status) ? "ENABLED" : "DISABLED", id);
+                "ENABLED".equals(status) ? "ENABLED" : "DISABLED", resolveTenantId(id));
         return ApiResponse.ok(t);
     }
 
@@ -333,11 +335,15 @@ public class TenantController {
     public ApiResponse<Map<String, Object>> resetAdminPassword(@PathVariable Long id,
                                                                @RequestBody Map<String, Object> body) {
         requirePlatformAdmin();
+        /* ★ 路径 id 来自租户列表（本表主键），sys_user 按业务 tenant_id 归属；
+           四川非遗 id=66 但 tenant_id=5，直接用 66 查管理员必然为空 ⇒ 404「该租户没有租户管理员账号」
+           （2026-12-05 用户实测「重置不了密码」）。先归一再查，与 institutions() 同源。 */
+        Long tenantId = resolveTenantId(id);
         List<Long> admins = jdbc.queryForList(
                 "SELECT u.id FROM sys_user u JOIN sys_user_role ur ON ur.user_id = u.id "
                         + "JOIN sys_role r ON r.id = ur.role_id "
                         + "WHERE u.tenant_id = ? AND r.role_code = 'ROLE_TENANT_ADMIN' "
-                        + "AND u.deleted_at IS NULL ORDER BY u.id LIMIT 1", Long.class, id);
+                        + "AND u.deleted_at IS NULL ORDER BY u.id LIMIT 1", Long.class, tenantId);
         if (admins.isEmpty()) {
             throw BizException.notFound("该租户没有租户管理员账号");
         }
@@ -347,7 +353,7 @@ public class TenantController {
                 passwordEncoder.encode(pwd), admins.get(0));
         SysUser a = userMapper.selectById(admins.get(0));
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("tenantId", id);
+        out.put("tenantId", tenantId);
         out.put("username", a == null ? null : a.getUsername());
         out.put("reset", true);
         return ApiResponse.ok(out);

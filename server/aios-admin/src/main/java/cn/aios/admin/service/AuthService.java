@@ -195,9 +195,13 @@ public class AuthService {
             accepted.add(tenantName);
         }
         try {
-            SysTenant t = tenantMapper.selectById(tenantId);
-            if (t != null && t.getCode() != null) {
-                accepted.add(t.getCode());
+            // 同样按业务 tenant_id 取编码；selectById(tenantId) 会把主键当业务号，
+            // 四川非遗 tenant_id=5 时取不到 SC-FEIYI 编码。
+            List<String> codes = jdbc.queryForList(
+                    "SELECT code FROM sys_tenant WHERE tenant_id = ? AND deleted_at IS NULL LIMIT 1",
+                    String.class, tenantId);
+            if (!codes.isEmpty() && codes.get(0) != null) {
+                accepted.add(codes.get(0));
             }
         } catch (Exception ignore) {
             // 编码取不到不影响其余形态的匹配
@@ -313,8 +317,13 @@ public class AuthService {
             return null;
         }
         try {
-            SysTenant t = tenantMapper.selectById(tenantId);
-            return t == null ? null : t.getName();
+            /* ★ 按业务 tenant_id 查，不是本表主键 id：四川非遗 tenant_id=5 / 主键=66，
+               selectById(5) 取到的是别的租户或空 ⇒ 登录响应 tenantName 为空、
+               错误提示显示「租户『未知』」（2026-12-05 登录日志实证）。 */
+            List<String> names = jdbc.queryForList(
+                    "SELECT name FROM sys_tenant WHERE tenant_id = ? AND deleted_at IS NULL LIMIT 1",
+                    String.class, tenantId);
+            return names.isEmpty() ? null : names.get(0);
         } catch (Exception e) {
             return null;
         }
