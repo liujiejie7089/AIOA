@@ -23,6 +23,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -492,6 +493,58 @@ public class ModelConfigService {
         }
         persistCheck(cfg, result);
         return result;
+    }
+
+    /**
+     * 一键拉取厂商模型列表：和 check 一样委托 agent，因为密钥只在 agent 侧可用。
+     * 入参是弹窗里尚未落库的地址/密钥，不写任何配置、不落审计；只回模型 ID 与用户可读提示。
+     */
+    public DiscoverResult discoverModels(String providerType, String baseUrl, String apiKey, String apiKeyEnv) {
+        String base = nullToEmpty(baseUrl).trim();
+        if (!base.startsWith("http://") && !base.startsWith("https://")) {
+            return new DiscoverResult(false, List.of(), "仅支持 http/https 接入地址");
+        }
+        String body = "{" +
+                "\"providerType\":" + quote(nullToEmpty(providerType)) +
+                ",\"baseUrl\":" + quote(base) +
+                ",\"apiKey\":" + quote(nullToEmpty(apiKey)) +
+                ",\"apiKeyEnv\":" + quote(nullToEmpty(apiKeyEnv)) + "}";
+        long start = System.currentTimeMillis();
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(agentBaseUrl + "/internal/v1/models/discover"))
+                    .header("Authorization", serviceAuthHeader())
+                    .header("Content-Type", "application/json")
+                    .timeout(CHECK_TIMEOUT)
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+            HttpResponse<String> resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            long cost = System.currentTimeMillis() - start;
+            if (resp.statusCode() != 200) {
+                return new DiscoverResult(false, List.of(),
+                        "拉取失败：agent 返回 HTTP " + resp.statusCode() + "（" + cost + "ms）");
+            }
+            JsonNode data = objectMapper.readTree(resp.body());
+            List<String> models = new ArrayList<>();
+            data.path("models").forEach(n -> {
+                String id = n.asText("").trim();
+                if (!id.isEmpty() && !models.contains(id)) models.add(id);
+            });
+            return new DiscoverResult(data.path("ok").asBoolean(false), models,
+                    data.path("message").asText(""), cost);
+        } catch (Exception e) {
+            log.warn("model discover failed: base={} exc={}", base, e.getMessage());
+            return new DiscoverResult(false, List.of(),
+                    "拉取失败：agent 不可达（" + agentBaseUrl + "）——" + nullToEmpty(e.getMessage()),
+                    System.currentTimeMillis() - start);
+        }
+    }
+
+    /** 厂商模型拉取结果：ok=false 时 message 是可直接展示给用户的失败原因。 */
+    public record DiscoverResult(boolean ok, List<String> models, String message, long latencyMs) {
+        public DiscoverResult(boolean ok, List<String> models, String message) {
+            this(ok, models, message, 0L);
+        }
     }
 
     /**

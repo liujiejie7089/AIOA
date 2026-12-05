@@ -358,6 +358,67 @@ def _describe_upstream(status: int, body: str, model: str | None = None) -> str:
     return f"{payload['message']}（HTTP {status}）：{payload['suggestion']}"
 
 
+@app.post("/internal/v1/models/discover")
+async def discover_models(payload: dict) -> dict:
+    """管理端「一键拉取厂商模型」：用弹窗现填的 baseUrl / 密钥调厂商 `/models`。
+
+    密钥只在持有它的 agent 侧使用；返回给管理端的只有模型 ID 列表和人类可读提示，
+    上游原始响应（可能含账号/请求 ID）只进脱敏日志，不外泄。
+    """
+    import os
+    import time
+
+    import httpx
+
+    from aios_ai.llm import get_provider
+
+    base = str(payload.get("baseUrl") or "").strip().rstrip("/")
+    if not base or not base.startswith(("http://", "https://")):
+        raise GuardError("BAD_REQUEST", "拉取模型只支持 http/https 接入地址")
+
+    api_key = str(payload.get("apiKey") or "").strip()
+    env_name = str(payload.get("apiKeyEnv") or "").strip()
+    if not api_key and env_name:
+        api_key = os.environ.get(env_name, "").strip()
+    provider_key = str(payload.get("providerKey") or payload.get("key") or "").strip()
+    if not api_key and provider_key:
+        provider = get_provider(provider_key)
+        if provider is not None:
+            api_key = provider.api_key() or ""
+    if not api_key:
+        return {"ok": False, "models": [], "message": "未配置密钥：请填写 API Key 或密钥环境变量名"}
+
+    started = time.time()
+    try:
+        async with httpx.AsyncClient(timeout=15) as client_http:
+            resp = await client_http.get(
+                base + "/models",
+                headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
+            )
+        cost = int((time.time() - started) * 1000)
+        if resp.status_code != 200:
+            return {"ok": False, "models": [], "latency_ms": cost,
+                    "message": _describe_upstream(resp.status_code, resp.text or "")}
+        data = resp.json()
+        rows = data.get("data") or data.get("models") or [] if isinstance(data, dict) else []
+        models: list[str] = []
+        for row in rows:
+            mid = row if isinstance(row, str) else (
+                row.get("id") or row.get("name") or row.get("model") if isinstance(row, dict) else None
+            )
+            if mid:
+                mid = str(mid).removeprefix("models/").strip()
+                if mid and mid not in models:
+                    models.append(mid)
+        return {"ok": True, "models": models, "latency_ms": cost,
+                "message": f"已拉取 {len(models)} 个模型"}
+    except Exception as exc:  # noqa: BLE001
+        cost = int((time.time() - started) * 1000)
+        logger.warning("model discover failed: base=%s exc=%s", base, exc)
+        return {"ok": False, "models": [], "latency_ms": cost,
+                "message": "拉取失败：请检查接入地址与网络是否正常，或稍后重试"}
+
+
 @app.post("/internal/v1/models/apply")
 async def apply_models(payload: dict, request: Request) -> dict:
     """管理端「模型管理」配置热加载：{models:[{key,baseUrl,model,apiKeyEnv,enabled,isDefault}], default}。

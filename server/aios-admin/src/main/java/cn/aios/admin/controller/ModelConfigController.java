@@ -64,6 +64,19 @@ public class ModelConfigController {
         return ApiResponse.ok(data);
     }
 
+    /**
+     * 一键拉取厂商模型：用弹窗里现填的地址 / 密钥实时取 `/models`，不落库、不暴露上游原始响应。
+     */
+    @PostMapping("/discover")
+    public ApiResponse<ModelConfigService.DiscoverResult> discover(@RequestBody ModelDiscoverRequest body) {
+        requireAdmin();
+        if (body == null || body.baseUrl() == null || body.baseUrl().isBlank()) {
+            throw BizException.badRequest("API Base URL 不能为空");
+        }
+        return ApiResponse.ok(service.discoverModels(
+                body.providerType(), body.baseUrl(), body.apiKey(), body.apiKeyEnv()));
+    }
+
     @PostMapping
     public ApiResponse<ModelConfigView> create(@RequestBody ModelConfig body) {
         AuthUser user = requireAdmin();
@@ -214,5 +227,9 @@ public class ModelConfigController {
 
     /** 启停请求体。 */
     public record StatusRequest(Boolean enabled) {
+    }
+
+    /** 一键拉取请求体：弹窗里尚未保存的地址/密钥，不落库。 */
+    public record ModelDiscoverRequest(String providerType, String baseUrl, String apiKey, String apiKeyEnv) {
     }
 }

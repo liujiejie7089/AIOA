@@ -579,6 +579,18 @@ export function listModelPresets(): Promise<{ presets: ModelPreset[]; keyEncrypt
   )
 }
 
+/** 一键拉取当前厂商的模型列表（用弹窗里现填的地址/密钥，不落库） */
+export function fetchModels(body: {
+  providerType?: string
+  baseUrl: string
+  apiKey?: string
+  apiKeyEnv?: string
+}): Promise<{ ok?: boolean; models: string[]; message?: string }> {
+  return http.post('/admin/models/discover', body).then((r) =>
+    unwrap<{ ok?: boolean; models: string[]; message?: string }>(r),
+  )
+}
+
 /** 启停：启用时后端先做连通性校验，不通过会返回明确原因（抛 ApiError） */
 export function setModelStatus(key: string, enabled: boolean): Promise<ModelCheckResult> {
   return http.put(`/admin/models/${key}/status`, { enabled }).then((r) => unwrap<ModelCheckResult>(r))

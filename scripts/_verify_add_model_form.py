@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
-"""管理端「新增模型」表单真机验收（2026-11-27 全预设版）。
+"""管理端「新增模型」表单真机验收（2026-11-27 全预设版 + 2026-12-05 放开模型名/一键拉取）。
 
 2026-11-27 用户要求：除 API Key 外，所有配置项都改为下拉 / 单选 / 预设选项，
-不再要求用户自由输入；模型名要给出市面常用候选。
+模型名要给出市面常用候选。
+2026-12-05 用户要求：后端模型名称必须允许输入任意模型名（不再只能选预设），
+并新增「一键拉取厂商模型」用当前地址/密钥实时取 /models 合并为候选。
 
 判据全部来自真实 DOM / 真实接口 / 真实数据库：
   A1 模型标识 / 名称 / Base URL / 环境变量名 都是下拉（combobox），不是输入框
@@ -18,6 +20,8 @@
   C2 接口只回掩码且来源=DB
   C3 数据库里是 ENC1 密文且不含明文
   C4 重复标识新增被拒绝
+  D1/D2 所有厂商都允许手输任意模型名
+  E1 一键拉取厂商模型后，返回的模型并入候选
 产物：docs/screenshots/add-model-form-2026-11-27/
 """
 import json
@@ -274,10 +278,8 @@ def main():
         # 清理测试模型，恢复现场
         s.delete(API + "/admin/models/" + TARGET_KEY, headers=h)
 
-        # ---------- D. 私有部署例外：自建/本地网关允许手输模型名 ----------
-        # 「除 API Key 外都改下拉」与「保持原有功能不变」两条要同时成立：
-        # vLLM / Ollama / 自定义网关的模型名是站点自起的，下拉穷举不到，
-        # 所以只对这三类放开 allow-create；云厂商必须仍然选不到 ≠ 预设的值。
+        # ---------- D. 所有厂商都允许手输模型名 ----------
+        # 2026-12-05 用户要求：后端模型名称不能只能从预设里选，管理员要能输入任意模型名。
         pg.get_by_role("button", name="新增模型").click()
         pg.wait_for_selector(".el-dialog:visible", timeout=10_000)
         pg.wait_for_timeout(600)
@@ -296,28 +298,42 @@ def main():
             custom_ok = select_text("后端模型名称（请求体 model）") == "my-finetune-v3"
         except Exception as e:
             custom_ok = "err: " + str(e)[:80]
-        chk("D1 自建/私有部署可手输模型名（allow-create 只对 custom/vllm/ollama 开）",
-            custom_ok is True, custom_ok)
+        chk("D1 自建/私有部署可手输模型名", custom_ok is True, custom_ok)
 
         pick("大模型类型", "智谱 GLM")
         pg.wait_for_timeout(500)
-        cloud_ok = True
+        cloud_ok = False
         try:
             wrapper = select_wrapper("后端模型名称（请求体 model）")
-            cloud_before = select_text("后端模型名称（请求体 model）")
             wrapper.click()
             pg.wait_for_timeout(300)
-            pg.keyboard.type("hack-model-name")
+            pg.keyboard.type("my-zhipu-private-model")
             pg.wait_for_timeout(400)
             pg.keyboard.press("Enter")
             pg.wait_for_timeout(400)
-            cloud_after = select_text("后端模型名称（请求体 model）")
-            cloud_ok = cloud_after == cloud_before
+            cloud_ok = select_text("后端模型名称（请求体 model）") == "my-zhipu-private-model"
         except Exception as e:
             cloud_ok = "err: " + str(e)[:80]
-        chk("D2 云厂商仍然不能手输模型名（按回车不会新建选项）",
-            cloud_ok is True and select_text("后端模型名称（请求体 model）") == "glm-4.6",
-            {"cloud_ok": cloud_ok, "now": select_text("后端模型名称（请求体 model）")})
+        chk("D2 云厂商也可手输任意模型名（不再只能选预设）",
+            cloud_ok is True, cloud_ok)
+
+        # ---------- E. 一键拉取厂商模型 ----------
+        pg.route("**/api/v1/admin/models/discover", lambda r: r.fulfill(
+            status=200, content_type="application/json",
+            body=json.dumps({"code": 0, "message": "ok", "data": {
+                "ok": True, "models": ["glm-4.6", "glm-4.7-private", "my-zhipu-private-model"],
+                "message": "已拉取 3 个模型"}}, ensure_ascii=False)))
+        textbox("API Key").fill("sk-for-discovery")
+        pg.get_by_role("button", name="一键拉取厂商模型").click()
+        pg.wait_for_timeout(1200)
+        hint = pg.locator(".el-dialog").inner_text()
+        fetched_opts = options_of("后端模型名称（请求体 model）")
+        chk("E1 一键拉取把厂商返回的模型并入候选", "已拉取 3 个模型" in hint
+            and "glm-4.7-private" in fetched_opts,
+            {"hint": [x for x in hint.splitlines() if "拉取" in x][:3],
+             "hasPrivate": "glm-4.7-private" in fetched_opts})
+        pg.screenshot(path=os.path.join(OUT, "model-fetch-candidates.png"))
+        pg.unroute("**/api/v1/admin/models/discover")
         pg.get_by_role("button", name="取消").click()
         pg.wait_for_timeout(500)
         b.close(); ctx.close()

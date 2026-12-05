@@ -2525,3 +2525,16 @@ radial-gradient——因为已有 `.feiyi-tenant .oa #oaTabs` 带 ID，特异度
 ★ 修法：把父容器背景改 `transparent`；再给 `.box` 加 `overflow:hidden`
 兜底裁切框内花纹。验收要读 `getComputedStyle(composer).backgroundImage === 'none'`
 + `.box` 的 `overflow in (hidden, clip)`，不能只看 `.box` 自身背景图。
+
+## 147. 模型表单「只能选」的坑与拉取厂商模型的密钥边界
+
+2026-12-05 用户要求「后端模型名称可自由输入 + 一键拉取厂商模型」。
+- 旧实现用 `canFreeModelName` 只对 custom/vllm/ollama 开 `allow-create`；
+  云厂商 `el-select` 即使 `filterable` 也不能回车新建。放开直接给**所有厂商**
+  加 `allow-create default-first-option`，预设仍保留作候选。
+- Element Plus 的 `el-select` 内部 input **没有 readonly 属性**（见 #125），
+  判「能否自由输入」要看行为（键入后回车是否成为选中值），别看属性。
+- 一键拉取要像连通性校验一样**委托 agent**：服务端进程通常没有厂商 Key，
+  在 admin 直接打厂商会把「本进程没配 Key」误报成「厂商无模型」。
+  编辑态回显的是掩码 Key（含 ****），必须过滤掉再发送，否则会把掩码当明文。
+  接口只回模型 ID + 人话，上游原始响应只进脱敏日志。

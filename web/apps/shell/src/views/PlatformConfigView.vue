@@ -249,16 +249,17 @@
           </div>
         </el-form-item>
         <el-form-item label="后端模型名称（请求体 model）" prop="modelName">
-          <el-select v-model="modelDialog.form.modelName" filterable style="width: 100%"
-                     :allow-create="canFreeModelName" :default-first-option="canFreeModelName"
-                     :placeholder="canFreeModelName ? '从常用模型名里选，或直接输入私有模型名' : '请从常用模型名中选择'">
+          <el-select v-model="modelDialog.form.modelName" filterable allow-create default-first-option
+                     style="width: 100%" placeholder="从常用模型名里选，或直接输入要调用的模型名">
             <el-option v-for="m in presetModelOptions" :key="m" :value="m" :label="m" />
           </el-select>
           <div style="color: var(--el-text-color-secondary); font-size: 12px">
-            当前厂商预置 {{ presetModelOptions.length }} 个市面常用模型名；厂家上新可让管理员在预设里补一个名字，不用改代码。
-            <template v-if="canFreeModelName">
-              自建 / 私有部署的模型名是站点自定义的（下拉里不可能穷举），这里仍允许直接输入。
-            </template>
+            可直接输入任意模型名（含私有部署 / 厂家新上的模型）；下方候选来自预设，也可点「一键拉取」用当前 Key 从厂商实时获取。
+          </div>
+          <div style="margin-top: 8px; display: flex; align-items: center; gap: 8px">
+            <el-button size="small" :loading="modelFetching" :disabled="modelFetching || !canFetchModels"
+                       @click="fetchProviderModels">一键拉取厂商模型</el-button>
+            <span style="color: var(--el-text-color-secondary); font-size: 12px">{{ fetchModelHint }}</span>
           </div>
         </el-form-item>
         <el-form-item label="API Key" prop="apiKey">
@@ -395,6 +396,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import {
   deleteModel,
+  fetchModels,
   listAllApps,
   listModelHistory,
   listModelPresets,
@@ -696,20 +698,57 @@ const apiKeyEnvOptions = computed(() => {
   return withCurrent(envs, modelDialog.form.apiKeyEnv)
 })
 
-/** 常用模型名下拉：禁止手输；编辑老配置时把当前值临时列入，不会丢值。 */
-const presetModelOptions = computed(() => withCurrent(presetModels.value, modelDialog.form.modelName))
+/** 2026-12-05：所有厂商都允许直接输入模型名，预设只作候选，不再限制只能选。 */
+/** 编辑态回显的是掩码（含 ****），不能当明文 Key 发给厂商。 */
+function fetchApiKey(): string {
+  const key = (modelDialog.form.apiKey || '').trim()
+  return key.includes('****') ? '' : key
+}
+const canFetchModels = computed(() => {
+  const base = (modelDialog.form.baseUrl || '').trim()
+  return /^(https?:\/\/)/.test(base)
+    && !!(fetchApiKey() || (modelDialog.form.apiKeyEnv || '').trim())
+})
+const modelFetching = ref(false)
+const fetchModelHint = ref('')
+const fetchedModels = ref<string[]>([])
+
+/** 常用模型名下拉：预设 + 本轮实时拉取的厂商模型 + 当前值，去重后展示。 */
+const presetModelOptions = computed(() =>
+  withCurrent(Array.from(new Set([...presetModels.value, ...fetchedModels.value])), modelDialog.form.modelName),
+)
 
 /**
- * 自建 / 私有化网关的模型名**必须**允许手输。
- *
- * 用户要求是「除 API Key 外都改成下拉、不再要求自由输入」，但同一条需求里还有
- * 「保持原有功能不变」：vLLM / Ollama / 自定义网关的模型名是站点自己起的
- * （如 `my-finetune-v3`），下拉里永远穷举不到，只给预设等于把私有部署的配置路径废掉。
- * 所以只有这三类放开 `allow-create`，云厂商仍然只能在预设里选。
+ * 一键拉取当前厂商的模型列表：用弹窗里现填的 baseUrl / Key 调厂商 /models，
+ * 结果只作为候选合并进下拉，不自动覆盖用户已经输入的模型名。
  */
-const canFreeModelName = computed(() =>
-  ['custom', 'vllm', 'ollama'].includes(modelDialog.form.providerType),
-)
+async function fetchProviderModels() {
+  if (!canFetchModels.value || modelFetching.value) return
+  modelFetching.value = true
+  fetchModelHint.value = '正在拉取…'
+  try {
+    const resp = await fetchModels({
+      providerType: modelDialog.form.providerType,
+      baseUrl: modelDialog.form.baseUrl.trim(),
+      apiKey: fetchApiKey(),
+      apiKeyEnv: modelDialog.form.apiKeyEnv.trim(),
+    })
+    if (resp.ok === false) {
+      fetchedModels.value = []
+      fetchModelHint.value = resp.message || '拉取失败，请检查接入地址与密钥'
+    } else {
+      fetchedModels.value = (resp.models || []).map((m) => String(m)).filter(Boolean)
+      fetchModelHint.value = fetchedModels.value.length
+        ? `已拉取 ${fetchedModels.value.length} 个模型，可点候选直接选用`
+        : '厂商未返回可用模型，请检查接入地址与密钥'
+    }
+  } catch (e: any) {
+    fetchedModels.value = []
+    fetchModelHint.value = e?.message || '拉取失败，请检查接入地址与密钥'
+  } finally {
+    modelFetching.value = false
+  }
+}
 
 /**
  * 选了另一个预设标识时，把厂商一起切过去并重新套用整组预设。
@@ -764,6 +803,8 @@ async function loadModels() {
  * 这里按「上一次应用的厂商」判断真实切换，清空旧 Key 并重置校验态。</p>
  */
 function applyPreset() {
+  fetchedModels.value = []
+  fetchModelHint.value = ''
   const type = modelDialog.form.providerType
   const preset = modelPresets.value.find((p) => p.type === type)
   const previous = modelPresets.value.find((p) => p.type === appliedPresetType)
@@ -843,6 +884,8 @@ function openModelDialog(row?: ModelItem) {
     applyPreset()
   }
   if (row) appliedPresetType = modelDialog.form.providerType
+  fetchedModels.value = []
+  fetchModelHint.value = ''
   nextTick(() => modelFormRef.value?.clearValidate())
   modelDialog.visible = true
 }
