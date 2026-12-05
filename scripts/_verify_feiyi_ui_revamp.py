@@ -129,6 +129,10 @@ def probe(page) -> dict:
             const r = c.getBoundingClientRect();
             return [Math.round(r.width), Math.round(r.height), getComputedStyle(c).paddingLeft];
           }),
+          pandaPct: img && img.parentElement ? Math.round(
+            img.getBoundingClientRect().width / img.parentElement.getBoundingClientRect().width * 100) : 0,
+          bambooBg: (() => { const s=document.getElementById('oaStage');
+                             return s ? getComputedStyle(s, '::before').backgroundImage : ''; })(),
           thinkStyle: think ? {
             radius: getComputedStyle(think).borderRadius,
             border: getComputedStyle(think).borderTopColor,
@@ -170,7 +174,8 @@ def main() -> int:
             for name in ("feiyi-panda.webp", "feiyi-stage-shujin.jpg",
                          "feiyi-corner-left.png", "feiyi-corner-right.png",
                          "feiyi-corner-left-bottom.png", "feiyi-corner-right-bottom.png",
-                         "feiyi-bg-tile.png", "feiyi-input-bg.png", "feiyi-nav-bg.png")
+                         "feiyi-bg-tile.png", "feiyi-input-bg.png", "feiyi-nav-bg.png",
+                         "feiyi-bamboo.png", "feiyi-leaf.png")
         }
         result["assetPixels"] = page.evaluate("""async () => {
             const names = ['feiyi-stage-shujin.jpg', 'feiyi-bg-tile.png', 'feiyi-input-bg.png'];
@@ -214,7 +219,35 @@ def main() -> int:
         }""")
         page.wait_for_timeout(700)
         result["pc"] = probe(page)
-        shot(page, "08", "shujin-1to1-pc", "PC 首屏：蜀锦花纹 1:1 还原")
+        shot(page, "08", "shujin-1to1-pc", "PC 首屏：蜀锦花纹 + 放大熊猫 + 竹枝")
+
+        # 子页面主题：抽屉 / 办公协同（用户截图指出的白蓝组件）
+        # oaOpenDrawer 在 IIFE 内，不是全局函数；点顶栏「目录」按钮才是真实入口
+        page.click("#oaLeft")
+        page.wait_for_timeout(900)
+        result["drawer"] = page.evaluate("""() => {
+            const d = document.getElementById('oaDrawer');
+            const item = document.querySelector('#oaDrawer .dnav-item.on');
+            return {bg: d ? getComputedStyle(d).backgroundImage : '',
+                    onBg: item ? getComputedStyle(item).backgroundImage : ''};
+        }""")
+        shot(page, "09", "drawer-theme", "抽屉：米白丝绸 + 蜀锦暗纹")
+        page.click("#oaOverlay")
+        page.click('#oaTabs .tab[data-view="collab"]')
+        page.wait_for_timeout(900)
+        result["collab"] = page.evaluate("""() => {
+            const h = document.querySelector('.collab-head');
+            const rail = document.getElementById('oaRail');
+            const ct = document.querySelector('.collab-head .ct');
+            const on = document.querySelector('#oaRail .rail-item.on');
+            return {head: h ? getComputedStyle(h).backgroundImage : '',
+                    rail: rail ? getComputedStyle(rail).backgroundImage : '',
+                    color: ct ? getComputedStyle(ct).color : '',
+                    activeBar: on ? getComputedStyle(on, '::before').backgroundColor : '',
+                    mainBg: (() => { const m=document.querySelector('.rail-main');
+                                     return m ? getComputedStyle(m).backgroundColor : ''; })()};
+        }""")
+        shot(page, "10", "collab-theme", "办公协同：朱砂标题条 + 米白导轨")
         page.set_viewport_size({"width": 430, "height": 932})
 
         inject(page, NORMAL_ME)
@@ -269,6 +302,20 @@ def main() -> int:
                    and ts.get("height") == 26
                    and ks.get("color") == "rgb(107, 58, 46)",
                    f"think={ts} kb={ks}"))
+    checks.append(("PC 熊猫放大且两侧有竹枝",
+                   pc.get("pandaPct", 0) >= 105
+                   and "feiyi-bamboo.png" in (pc.get("bambooBg") or ""),
+                   f"panda={pc.get('pandaPct')}% bamboo={pc.get('bambooBg')}"))
+    checks.append(("抽屉已换成非遗丝绸主题",
+                   "feiyi-bg-tile.png" in ((result["drawer"] or {}).get("bg") or ""),
+                   f"bg={str((result['drawer'] or {}).get('bg'))[:100]}"))
+    co = result["collab"]
+    checks.append(("办公协同已换成非遗主题",
+                   "rgb(110, 51, 40)" in (co.get("head") or "")
+                   and "feiyi-bg-tile.png" in (co.get("rail") or "")
+                   and "178, 58, 72" in (co.get("activeBar") or "")
+                   and "0.96" in (co.get("mainBg") or ""),
+                   f"head={str(co.get('head'))[:90]} bar={co.get('activeBar')} main={co.get('mainBg')}"))
     checks.append(("顶部芙蓉/竹叶角花 1:1", "feiyi-corner-left.png" in (f["screenBg"] or "")
                    and "feiyi-corner-right.png" in (f["screenBg"] or "")))
     checks.append(("输入栏织锦花纹 1:1", "feiyi-input-bg.png" in (f["inputBg"] or "")))

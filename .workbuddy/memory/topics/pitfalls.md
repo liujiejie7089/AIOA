@@ -2492,3 +2492,17 @@ radial-gradient——因为已有 `.feiyi-tenant .oa #oaTabs` 带 ID，特异度
   `feiyi-jiuzhaigou.jpg` 像素 diff=0），别再中心裁方+罩色生成低清派生图。
 - 验收加**像素断言**（浏览器里 `new Image()` 读 naturalWidth/Height），
   确保素材是高清重绘而不是又把老图换了个名字。
+
+## 144. 租户主题要覆盖下属页面就改令牌；--brand 漏改会留青绿；测试别调 IIFE 内函数
+
+2026-12-05 用户指出抽屉和办公协同仍是白/蓝组件。正确做法是在
+`.feiyi-tenant .oa` 里覆盖整套令牌（`--surface/--border/--text/--blue/--amber/--red/
+--brand*`），所有 `var()` 组件自动跟随，不用逐个页面写样式。
+★ 最容易漏的是 `--brand`：任务导轨/侧栏选中条、徽标、按钮都吃它，漏掉后在非遗
+朱砂主题里会冒出青绿色（实测协同截图）。
+另两个坑：
+- 竹枝装饰别挂在 `.robot-wrap`（宽度太窄，竹子会穿到熊猫身上像杂线），
+  挂 `#v-home .stage` 并按熊猫实际水平位置（约 60%）调整左右百分比。
+- `oaOpenDrawer` / `oaGo` 都在 IIFE 内，**不是全局函数**；Playwright 里
+  `page.evaluate('oaOpenDrawer()')` 会 ReferenceError。要点真实控件
+  `#oaLeft` 开抽屉、点 `#oaTabs .tab[data-view=collab]` 切页。

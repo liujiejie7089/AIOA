@@ -58,15 +58,17 @@
         "4px"
       ]
     ],
+    "pandaPct": 93,
+    "bambooBg": "none",
     "thinkStyle": {
       "radius": "999px",
-      "border": "rgb(230, 234, 242)",
+      "border": "rgba(201, 160, 99, 0.48)",
       "bg": "none",
-      "color": "rgb(98, 108, 128)",
+      "color": "rgb(107, 88, 70)",
       "height": 30
     },
     "kbStyle": {
-      "color": "rgb(10, 109, 94)"
+      "color": "rgb(122, 46, 42)"
     },
     "titleFont": "\"Songti SC\", STSong, SimSun, serif",
     "titleFill": "rgba(0, 0, 0, 0)",
@@ -113,6 +115,8 @@
     "screenSize": "auto",
     "sideBg": "none",
     "chipBoxes": [],
+    "pandaPct": 100,
+    "bambooBg": "none",
     "thinkStyle": {
       "radius": "999px",
       "border": "rgb(230, 234, 242)",
@@ -213,6 +217,21 @@
       "detail": "think={'radius': '999px', 'border': 'rgba(201, 160, 99, 0.55)', 'bg': 'linear-gradient(rgb(250, 246, 236), rgb(241, 233, 216))', 'color': 'rgb(138, 116, 88)', 'height': 26} kb={'color': 'rgb(107, 58, 46)'}"
     },
     {
+      "name": "PC 熊猫放大且两侧有竹枝",
+      "pass": true,
+      "detail": "panda=113% bamboo=url(\"http://127.0.0.1:5181/assets/feiyi-bamboo.png\")"
+    },
+    {
+      "name": "抽屉已换成非遗丝绸主题",
+      "pass": true,
+      "detail": "bg=url(\"http://127.0.0.1:5181/assets/feiyi-bg-tile.png\"), linear-gradient(rgb(255, 253, 247), rgb(243, "
+    },
+    {
+      "name": "办公协同已换成非遗主题",
+      "pass": true,
+      "detail": "head=linear-gradient(120deg, rgb(110, 51, 40), rgb(166, 58, 60)) bar=rgb(178, 58, 72) main=rgba(255, 253, 247, 0.96)"
+    },
+    {
       "name": "顶部芙蓉/竹叶角花 1:1",
       "pass": true,
       "detail": ""
@@ -230,7 +249,7 @@
     {
       "name": "花纹素材全部可访问",
       "pass": true,
-      "detail": "{'feiyi-panda.webp': 200, 'feiyi-stage-shujin.jpg': 200, 'feiyi-corner-left.png': 200, 'feiyi-corner-right.png': 200, 'feiyi-corner-left-bottom.png': 200, 'feiyi-corner-right-bottom.png': 200, 'feiyi-bg-tile.png': 200, 'feiyi-input-bg.png': 200, 'feiyi-nav-bg.png': 200}"
+      "detail": "{'feiyi-panda.webp': 200, 'feiyi-stage-shujin.jpg': 200, 'feiyi-corner-left.png': 200, 'feiyi-corner-right.png': 200, 'feiyi-corner-left-bottom.png': 200, 'feiyi-corner-right-bottom.png': 200, 'feiyi-bg-tile.png': 200, 'feiyi-input-bg.png': 200, 'feiyi-nav-bg.png': 200, 'feiyi-bamboo.png': 200, 'feiyi-leaf.png': 200}"
     },
     {
       "name": "纹样为高清重绘非截图放大",
@@ -310,8 +329,20 @@
     {
       "no": "08",
       "name": "shujin-1to1-pc",
-      "note": "PC 首屏：蜀锦花纹 1:1 还原",
+      "note": "PC 首屏：蜀锦花纹 + 放大熊猫 + 竹枝",
       "shot": "docs/screenshots/feiyi-ui-revamp-2026-12-02/08-shujin-1to1-pc.png"
+    },
+    {
+      "no": "09",
+      "name": "drawer-theme",
+      "note": "抽屉：米白丝绸 + 蜀锦暗纹",
+      "shot": "docs/screenshots/feiyi-ui-revamp-2026-12-02/09-drawer-theme.png"
+    },
+    {
+      "no": "10",
+      "name": "collab-theme",
+      "note": "办公协同：朱砂标题条 + 米白导轨",
+      "shot": "docs/screenshots/feiyi-ui-revamp-2026-12-02/10-collab-theme.png"
     },
     {
       "no": "04",
@@ -329,7 +360,9 @@
     "feiyi-corner-right-bottom.png": 200,
     "feiyi-bg-tile.png": 200,
     "feiyi-input-bg.png": 200,
-    "feiyi-nav-bg.png": 200
+    "feiyi-nav-bg.png": 200,
+    "feiyi-bamboo.png": 200,
+    "feiyi-leaf.png": 200
   },
   "assetPixels": [
     [
@@ -408,6 +441,8 @@
         "13px"
       ]
     ],
+    "pandaPct": 113,
+    "bambooBg": "url(\"http://127.0.0.1:5181/assets/feiyi-bamboo.png\")",
     "thinkStyle": {
       "radius": "999px",
       "border": "rgba(201, 160, 99, 0.55)",
@@ -430,6 +465,17 @@
     ],
     "tabOnLabel": "首页",
     "hasWaveTimer": true
+  },
+  "drawer": {
+    "bg": "url(\"http://127.0.0.1:5181/assets/feiyi-bg-tile.png\"), linear-gradient(rgb(255, 253, 247), rgb(243, 233, 214))",
+    "onBg": ""
+  },
+  "collab": {
+    "head": "linear-gradient(120deg, rgb(110, 51, 40), rgb(166, 58, 60))",
+    "rail": "url(\"http://127.0.0.1:5181/assets/feiyi-bg-tile.png\"), linear-gradient(rgb(247, 241, 227), rgb(239, 229, 210))",
+    "color": "rgb(255, 253, 247)",
+    "activeBar": "rgb(178, 58, 72)",
+    "mainBg": "rgba(255, 253, 247, 0.96)"
   },
   "pageErrors": []
 }
