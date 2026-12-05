@@ -82,6 +82,10 @@ def probe(page) -> dict:
         const ripple = document.querySelector('#oaRobot .panda-ripple');
         const plate = document.querySelector('#v-home .panda-nameplate');
         const chips = Array.from(document.querySelectorAll('#oaFeiyiChips .feiyi-chip'));
+        const deco = document.querySelectorAll('.feiyi-stage-bg .fy-deco');
+        const tabs = Array.from(document.querySelectorAll('#oaTabs .tab'));
+        const title = document.getElementById('oaHomeTitle');
+        const box = document.querySelector('#v-home .composer .box');
         return {
           feiyiBody: document.body.classList.contains('feiyi-tenant'),
           feiyiAttr: document.documentElement.getAttribute('data-feiyi-tenant'),
@@ -99,9 +103,17 @@ def probe(page) -> dict:
           rippleVisible: vis(ripple),
           rippleAnim: ripple ? getComputedStyle(ripple.querySelector('i')).animationName : '',
           plateVisible: vis(plate),
-          plateText: plate ? plate.innerText.replace(/\s+/g, ' ').trim() : '',
+          plateText: plate ? plate.innerText.replace(/\\s+/g, ' ').trim() : '',
           chipCount: chips.length,
           chipVisible: chips.filter(vis).length,
+          chipLabels: chips.filter(vis).map(c => c.innerText.replace(/\\s+/g,'').trim()),
+          decoCount: deco.length,
+          decoVisible: Array.from(deco).filter(vis).length,
+          titleFont: title ? getComputedStyle(title).fontFamily : '',
+          titleFill: title ? getComputedStyle(title).webkitTextFillColor : '',
+          inputBorder: box ? getComputedStyle(box).borderTopColor : '',
+          tabLabels: tabs.map(t => t.innerText.replace(/\\s+/g,'').trim()),
+          tabOnLabel: (tabs.find(t => t.classList.contains('on')) || {}).innerText?.trim() || '',
           hasWaveTimer: !!(window.applyTenantTheme && applyTenantTheme._waveTimer),
         };
     }""")
@@ -163,7 +175,21 @@ def main() -> int:
     checks.append(("熊猫四周四卡已移除", f["sceneVisible"] == 0))
     checks.append(("水面涟漪显示且有呼吸动画", f["rippleVisible"] and "ripple" in (f["rippleAnim"] or "")))
     checks.append(("熊猫身份题签显示", f["plateVisible"] and "四川非遗" in (f["plateText"] or "")))
-    checks.append(("底部快捷问保留可点", f["chipCount"] >= 4 and f["chipVisible"] == f["chipCount"]))
+    expect_chips = ["查非遗", "找传承人", "看手工作坊", "了解生态保护"]
+    checks.append(("四个蜀锦胶囊按钮文案正确", f["chipCount"] == 4 and f["chipVisible"] == 4
+                   and f["chipLabels"] == expect_chips,
+                   f"labels={f['chipLabels']}"))
+    checks.append(("标题定制宋体+朱砂渐变字", "Songti" in (f["titleFont"] or "")
+                   and "rgba(0, 0, 0, 0)" in (f["titleFill"] or ""),
+                   f"font={f['titleFont']} fill={f['titleFill']}"))
+    checks.append(("蜀锦装饰层（云纹/竹叶/芙蓉）", f["decoCount"] == 6 and f["decoVisible"] == 6,
+                   f"deco={f['decoVisible']}/{f['decoCount']}"))
+    checks.append(("输入栏暖金描边", "201, 160, 99" in (f["inputBorder"] or ""),
+                   f"border={f['inputBorder']}"))
+    checks.append(("底部导航顺序与首页朱砂高亮",
+                   f["tabLabels"] == ["首页", "任务", "知识库", "部门", "我的"]
+                   and f["tabOnLabel"] == "首页",
+                   f"tabs={f['tabLabels']} on={f['tabOnLabel']}"))
     checks.append(("定时欢迎定时器已建", f["hasWaveTimer"]))
     checks.append(("欢迎动效keyframes绑定", result.get("waveAnimName") == "panda-wave"))
     checks.append(("快捷问点击发起对话", result.get("sceneClickFilled") is True))
@@ -173,7 +199,8 @@ def main() -> int:
     checks.append(("普通租户无场景卡", n["sceneVisible"] == 0))
     checks.append(("普通租户原机器人形象", not n["isPanda"] and "base64" in n["imgSrc"]))
     checks.append(("无页面JS错误", len(result["pageErrors"]) == 0))
-    result["checks"] = [{"name": k, "pass": bool(v)} for k, v in checks]
+    result["checks"] = [{"name": c[0], "pass": bool(c[1]),
+                         "detail": c[2] if len(c) > 2 else ""} for c in checks]
 
     (OUT / "report.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -2692,7 +2692,7 @@ body.kb-on .tabbar{display:none !important}
   font-family:"Songti SC","STSong",serif;
   pointer-events:none;
 }
-/* ② 标题：眉标（织金细线 + 朱砂字）体现「非遗名录」的文书感 */
+/* ② 眉标：织金细线 + 朱砂字，非遗名录文书感 */
 .feiyi-tenant .oa .feiyi-eyebrow{
   display:inline-flex; align-items:center; gap:6px;
   font-size:11px; font-weight:700; letter-spacing:.14em; color:var(--feiyi-red);
@@ -2700,21 +2700,58 @@ body.kb-on .tabbar{display:none !important}
 }
 .feiyi-tenant .oa .feiyi-eyebrow::before{content:''; width:16px; height:2px; background:var(--feiyi-gold); border-radius:2px}
 .feiyi-tenant .oa .feiyi-eyebrow::after{content:''; width:16px; height:2px; background:var(--feiyi-gold); border-radius:2px}
+/* ②b 标题定制字（2026-12-05 蜀锦风）：深墨棕→朱砂红渐变 + 宋体书法感 + 微微浮雕。
+   ★ 只作用于非遗租户 h1，普通租户保持原 sans 标题，零影响。 */
+.feiyi-tenant .oa .assist h1#oaHomeTitle{
+  font-family:"Songti SC","STSong","SimSun",serif;
+  font-weight:700; letter-spacing:.1em; line-height:1.15;
+  background:linear-gradient(105deg, #4A3628 0%, #7A3B2E 42%, #B23A2E 78%, #8E3A26 100%);
+  -webkit-background-clip:text; background-clip:text;
+  -webkit-text-fill-color:transparent; color:transparent;
+  filter:drop-shadow(0 1px 0 rgba(201,160,99,.55)) drop-shadow(0 2px 3px rgba(74,54,40,.12));
+}
+.feiyi-tenant .oa .assist .sub{color:#5C4A3A; font-weight:500; letter-spacing:.02em}
 /* ③ 图标：脸谱/蜀绣/竹编/年画四枚线性图标，与既有 .ic 同尺寸，可直接 <use> */
 .feiyi-tenant .oa .feiyi-ic{width:15px; height:15px; flex:0 0 auto}
-/* ④ 快捷问（把「非遗特色」做成**能用**的入口，而不是只换个皮肤）：四类高频问法 */
-.feiyi-tenant .oa .feiyi-chips{display:flex; gap:7px; overflow-x:auto; padding:2px 2px 4px; margin:8px 0 2px;
-  scrollbar-width:none}
-.feiyi-tenant .oa .feiyi-chips::-webkit-scrollbar{display:none}
-.feiyi-tenant .oa .feiyi-chip{
-  flex:0 0 auto; display:inline-flex; align-items:center; gap:5px;
-  height:30px; padding:0 11px; border-radius:var(--r-full);
-  border:1px solid rgba(178,58,46,.22); background:#fff;
-  color:var(--text); font:inherit; font-size:12px; font-weight:600; cursor:pointer;
-  transition:background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+/* ④ 快捷问胶囊卡片（2026-12-05 蜀锦风）：暖金描边 + 米白丝绸底 + 角花 + 线性小图标。
+   四个文案：查非遗 / 找传承人 / 看手工作坊 / 了解生态保护，data-feiyi 问法不变。 */
+.feiyi-tenant .oa .feiyi-chips{
+  display:grid; grid-template-columns:0.95fr 1fr 1.15fr 1.35fr; gap:5px;
+  padding:2px 2px 6px; margin:8px 0 2px; width:100%;
 }
-.feiyi-tenant .oa .feiyi-chip:hover{border-color:rgba(178,58,46,.5); background:rgba(251,246,236,.9)}
-.feiyi-tenant .oa .feiyi-chip .ic{width:14px; height:14px; color:var(--feiyi-red)}
+.feiyi-tenant .oa .feiyi-chip{
+  position:relative; min-width:0; display:inline-flex; align-items:center; justify-content:center; gap:4px;
+  height:36px; padding:0 4px; border-radius:999px;
+  border:1px solid var(--feiyi-gold); background:linear-gradient(180deg,#FFFDF7,#F7EFDC);
+  color:#6B3A2E; font:inherit; font-size:12px; font-weight:700; cursor:pointer;
+  white-space:nowrap;
+  box-shadow:0 2px 6px rgba(120,80,40,.10), 0 0 0 2px rgba(201,160,99,.12) inset;
+  transition:background var(--dur) var(--ease), border-color var(--dur) var(--ease), transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.feiyi-tenant .oa .feiyi-chip::after{
+  content:''; position:absolute; inset:3px; border-radius:999px;
+  border:1px dashed rgba(201,160,99,.42); pointer-events:none;
+}
+.feiyi-tenant .oa .feiyi-chip .fc-corner{
+  position:absolute; left:-1px; top:50%; width:7px; height:7px; margin-top:-3.5px;
+  border-radius:50%; background:var(--feiyi-red); border:1px solid #FFF3D8;
+  box-shadow:0 0 0 1px var(--feiyi-gold);
+}
+.feiyi-tenant .oa .feiyi-chip:nth-child(2) .fc-corner{background:#3E7A5A}
+.feiyi-tenant .oa .feiyi-chip:nth-child(3) .fc-corner{background:#B07D3A}
+.feiyi-tenant .oa .feiyi-chip:nth-child(4) .fc-corner{background:#2E6F7E}
+.feiyi-tenant .oa .feiyi-chip:hover{
+  border-color:var(--feiyi-red); transform:translateY(-2px);
+  box-shadow:0 4px 12px rgba(178,58,46,.18), 0 0 0 2px rgba(201,160,99,.2) inset;
+}
+.feiyi-tenant .oa .feiyi-chip:active{transform:translateY(0) scale(.98)}
+.feiyi-tenant .oa .feiyi-chip .ic{width:14px; height:14px; flex:0 0 auto; color:var(--feiyi-red)}
+/* 窄屏四胶囊均分，缩小字号保证「了解生态保护」完整显示不裁切 */
+@media (max-width:420px){
+  .feiyi-tenant .oa .feiyi-chips{gap:4px}
+  .feiyi-tenant .oa .feiyi-chip{font-size:10.5px; gap:3px; padding:0 2px}
+  .feiyi-tenant .oa .feiyi-chip .ic{width:12px; height:12px}
+}
 
 /* ===== 四川非遗租户 UI 改版 v3「锦绣迎宾 · 水墨栖熊猫」（2026-12-03）====================
    方案一收敛版：九寨沟织锦山水背景 + 熊猫瘦身融入水面(涟漪) + 非遗识别元素(题签/回纹/朱印)。
@@ -2751,6 +2788,25 @@ body.kb-on .tabbar{display:none !important}
 }
 .feiyi-tenant .oa .feiyi-stage-bg::before{top:12px; left:12px; border-right:0; border-bottom:0}
 .feiyi-tenant .oa .feiyi-stage-bg::after{bottom:12px; right:12px; border-left:0; border-top:0}
+/* 蜀锦装饰层（2026-12-05）：淡金云纹 / 竹叶 / 芙蓉花 + 宣纸纹理。
+   ★ 全部 pointer-events:none、低透明度，只做氛围，绝不压过熊猫与山水主体。 */
+.feiyi-tenant .oa .feiyi-stage-bg .fy-deco{position:absolute; z-index:1; pointer-events:none}
+.feiyi-tenant .oa .fy-deco.cloud{fill:none; stroke:#C9A063; stroke-width:1.4; stroke-linecap:round; opacity:.5}
+.feiyi-tenant .oa .fy-deco.cloud.c1{width:64px; height:40px; top:8%; left:2%; transform:scaleX(1.1)}
+.feiyi-tenant .oa .fy-deco.cloud.c2{width:56px; height:35px; bottom:16%; right:1%; transform:scaleX(-1); opacity:.42}
+.feiyi-tenant .oa .fy-deco.leaf{fill:rgba(62,122,90,.20); stroke:#3E7A5A; stroke-width:.8; opacity:.6}
+.feiyi-tenant .oa .fy-deco.leaf.l1{width:26px; height:40px; top:20%; right:4%; transform:rotate(18deg)}
+.feiyi-tenant .oa .fy-deco.leaf.l2{width:22px; height:34px; bottom:24%; left:4%; transform:rotate(-24deg); opacity:.45}
+.feiyi-tenant .oa .fy-deco.flower{fill:rgba(178,58,46,.10); stroke:#B23A2E; stroke-width:.9; opacity:.5}
+.feiyi-tenant .oa .fy-deco.flower.f1{width:30px; height:30px; top:6%; right:10%}
+.feiyi-tenant .oa .fy-deco.flower.f2{width:24px; height:24px; bottom:8%; left:12%; opacity:.42}
+/* 宣纸纹理：极淡的横竖纤维格，叠在山水上做纸本质感 */
+.feiyi-tenant .oa .feiyi-stage-bg .fy-paper{
+  position:absolute; inset:0; z-index:1; pointer-events:none; opacity:.5;
+  background:
+    repeating-linear-gradient(0deg, rgba(120,96,60,.035) 0 1px, transparent 1px 7px),
+    repeating-linear-gradient(90deg, rgba(120,96,60,.03) 0 1px, transparent 1px 9px);
+}
 
 /* ③ 水面涟漪：三圈扁平椭圆，平时极淡呼吸；熊猫欢迎(.waving)时由内向外扩散一次。
    ★ 放在 .r-bob 之外，水纹不随熊猫身体上下浮动，才有「浮在水面」的稳定感。 */
@@ -2826,6 +2882,45 @@ body.kb-on .tabbar{display:none !important}
 }
 .feiyi-tenant .oa .panda-nameplate span{
   font-size:9.5px; letter-spacing:.08em; color:var(--feiyi-ink); white-space:nowrap;
+}
+
+/* ⑥ 输入栏（2026-12-05 蜀锦风）：浅米白丝绸底 + 暖金描边 + 蜀绣花纹边框。
+   麦克风/发送/加号按钮结构不动，只换容器视觉。 */
+.feiyi-tenant .oa .composer{
+  background:linear-gradient(180deg, rgba(247,241,227,0) 0%, rgba(247,241,227,.72) 55%, rgba(243,233,212,.9) 100%);
+}
+.feiyi-tenant .oa .composer .box{
+  border:1px solid var(--feiyi-gold); border-radius:24px;
+  background:
+    repeating-linear-gradient(135deg, rgba(201,160,99,.055) 0 6px, transparent 6px 12px),
+    linear-gradient(180deg,#FFFDF7,#F8F1E2);
+  box-shadow:0 2px 10px rgba(120,80,40,.12), 0 0 0 2px rgba(201,160,99,.15) inset;
+}
+.feiyi-tenant .oa .composer .box::after{
+  content:''; position:absolute; inset:3px; border-radius:21px; pointer-events:none;
+  border:1px dashed rgba(201,160,99,.5);
+}
+.feiyi-tenant .oa .composer textarea::placeholder{color:#8A7458}
+.feiyi-tenant .oa .composer .box .cbtn{color:#8E6A3E}
+.feiyi-tenant .oa .composer .box .cbtn.send{color:#B23A2E}
+
+/* ⑦ 底部导航（2026-12-05 蜀锦风）：顺序/结构不动，首页朱砂高亮 + 淡蜀绣暗纹 + 竹叶芙蓉。 */
+.feiyi-tenant .oa #oaTabs{
+  position:relative; overflow:hidden;
+  background:
+    radial-gradient(circle at 12% 24%, rgba(62,122,90,.14) 0 5px, transparent 6px),
+    radial-gradient(circle at 88% 72%, rgba(178,58,46,.12) 0 5px, transparent 6px),
+    repeating-linear-gradient(45deg, rgba(201,160,99,.05) 0 8px, transparent 8px 16px),
+    linear-gradient(180deg,#FBF6EC,#F3E9D6);
+  border-top:1px solid rgba(201,160,99,.6);
+}
+.feiyi-tenant .oa #oaTabs .tab{color:#7A6850}
+.feiyi-tenant .oa #oaTabs .tab .ic{stroke-width:1.6}
+.feiyi-tenant .oa #oaTabs .tab.on{color:#B23A2E; font-weight:700}
+.feiyi-tenant .oa #oaTabs .tab.on .ic{color:#B23A2E}
+.feiyi-tenant .oa #oaTabs .tab.on::after{
+  content:''; position:absolute; bottom:2px; left:50%; transform:translateX(-50%);
+  width:18px; height:2px; border-radius:2px; background:#B23A2E;
 }
 
 /* 对话态：熊猫是紧凑锚点（72px），背景/涟漪/题签全部让位给对话坞 */
@@ -2972,6 +3067,23 @@ body.kb-on .tabbar{display:none !important}
     <symbol id="i-feiyi-scroll" viewBox="0 0 24 24">
       <path d="M6 4h11a2 2 0 0 1 2 2v12a2 2 0 0 0 2 2H8a2 2 0 0 1-2-2V4Z"/>
       <path d="M6 4a2 2 0 0 0-2 2v0a2 2 0 0 0 2 2h2M10 9h6M10 12.5h6M10 16h4"/>
+    </symbol>
+    <symbol id="i-feiyi-cloud" viewBox="0 0 64 40">
+      <path d="M6 30c5 0 6-5 12-5 4 0 5 3 9 3 5 0 6-6 12-6 4 0 5 3 9 3 4 0 5-3 10-3"/>
+      <path d="M6 36c5 0 6-5 12-5 4 0 5 3 9 3 5 0 6-6 12-6 4 0 5 3 9 3 4 0 5-3 10-3"/>
+      <path d="M14 25c0-4 4-7 8-6M38 20c0-4 4-7 8-6"/>
+    </symbol>
+    <symbol id="i-feiyi-leaf" viewBox="0 0 32 48">
+      <path d="M28 4C14 8 6 20 6 34c0 6 3 10 8 10C26 44 30 24 28 4Z"/>
+      <path d="M9 40C14 30 20 20 27 10M14 31l-6-3M19 23l-6-3M23 15l-6-3"/>
+    </symbol>
+    <symbol id="i-feiyi-flower" viewBox="0 0 40 40">
+      <path d="M20 20c-5-6-13-4-13 2 0 5 8 7 13-2Zm0 0c5-6 13-4 13 2 0 5-8 7-13-2Zm0 0c-6-5-4-13 2-13 5 0 7 8-2 13Zm0 0c-6 5-4 13 2 13 5 0 7-8-2-13Z"/>
+      <circle cx="20" cy="20" r="3"/>
+    </symbol>
+    <symbol id="i-feiyi-seal" viewBox="0 0 40 40">
+      <rect x="4" y="4" width="32" height="32" rx="3"/>
+      <path d="M11 13h18M11 20h18M11 27h18M20 9v22"/>
     </symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
     <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/></symbol>
@@ -3496,7 +3608,15 @@ body.kb-on .tabbar{display:none !important}
       <div class="stage" id="oaStage">
         <!-- 锦绣迎宾背景层（2026-12-03）：九寨沟织锦山水图。
              仅四川非遗租户显示，进入对话后随 stage 一起隐藏；纯装饰，不承载交互。 -->
-        <div class="feiyi-stage-bg" aria-hidden="true"></div>
+        <div class="feiyi-stage-bg" aria-hidden="true">
+          <svg class="fy-deco cloud c1"><use href="#i-feiyi-cloud"/></svg>
+          <svg class="fy-deco cloud c2"><use href="#i-feiyi-cloud"/></svg>
+          <svg class="fy-deco leaf l1"><use href="#i-feiyi-leaf"/></svg>
+          <svg class="fy-deco leaf l2"><use href="#i-feiyi-leaf"/></svg>
+          <svg class="fy-deco flower f1"><use href="#i-feiyi-flower"/></svg>
+          <svg class="fy-deco flower f2"><use href="#i-feiyi-flower"/></svg>
+          <span class="fy-paper"></span>
+        </div>
         <div class="kpi-float k1"><div class="k-label">待我审批</div><div class="k-val" id="oaK1">—<span>项</span></div></div>
         <div class="kpi-float k2"><div class="k-label">我发起的</div><div class="k-val" id="oaK2">—<span>项</span></div></div>
         <div class="kpi-float k3"><div class="k-label">知会未读</div><div class="k-val" id="oaK3">—<span>条</span></div></div>
@@ -3526,15 +3646,13 @@ body.kb-on .tabbar{display:none !important}
            不写「政策问答」这类连接器没有覆盖的问法 —— 点了答不出来比没有入口更糟。 -->
       <div class="feiyi-chips" id="oaFeiyiChips" role="group" aria-label="非遗快捷提问">
         <button type="button" class="feiyi-chip" data-feiyi="四川省有哪些国家级非遗代表性项目？按类别说说">
-          <svg class="ic"><use href="#i-feiyi-scroll"/></svg>锦绣名录</button>
+          <span class="fc-corner"></span><svg class="ic"><use href="#i-feiyi-scroll"/></svg>查非遗</button>
         <button type="button" class="feiyi-chip" data-feiyi="四川各市州的非遗代表性传承人分布如何？">
-          <svg class="ic"><use href="#i-feiyi-mask"/></svg>匠人谱</button>
+          <span class="fc-corner"></span><svg class="ic"><use href="#i-feiyi-mask"/></svg>找传承人</button>
         <button type="button" class="feiyi-chip" data-feiyi="四川非遗工坊的分布和类别情况怎么样？">
-          <svg class="ic"><use href="#i-feiyi-bamboo"/></svg>手作工坊</button>
+          <span class="fc-corner"></span><svg class="ic"><use href="#i-feiyi-bamboo"/></svg>看手工作坊</button>
         <button type="button" class="feiyi-chip" data-feiyi="四川有哪些文化生态保护区？">
-          <svg class="ic"><use href="#i-feiyi-needle"/></svg>生态保护区</button>
-        <button type="button" class="feiyi-chip" data-feiyi="四川有哪些非遗主题旅游线路？">
-          <svg class="ic"><use href="#i-feiyi-scroll"/></svg>非遗旅游</button>
+          <span class="fc-corner"></span><svg class="ic"><use href="#i-feiyi-flower"/></svg>了解生态保护</button>
       </div>
 
       <div class="attach-strip" id="oaAttachStrip"></div>
@@ -5333,7 +5451,7 @@ function applyTenantTheme(){
   if(h1) h1.textContent = on ? '非遗小助手' : '智能小助手';
   var sub = document.getElementById('oaHomeSub');
   if(sub) sub.textContent = on
-      ? '四川非遗数据一键查 · 项目 / 传承人 / 工坊 / 保护区'
+      ? '四川非遗数据一键查 ・ 项目 / 传承人 / 工坊 / 保护区'
       : '你的 AI 工作助手：查资料、问制度、办流程';
   /* 非遗连接器场景定位（2026-12-02）：非遗租户首页以连接器为核心，提示改口径。
      普通租户保持「数字员工/专家」原文案，互不影响。 */

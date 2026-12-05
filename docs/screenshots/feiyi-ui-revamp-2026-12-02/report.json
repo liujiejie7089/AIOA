@@ -4,8 +4,8 @@
     "feiyiBody": true,
     "feiyiAttr": "1",
     "title": "非遗小助手",
-    "sub": "四川非遗数据一键查 · 项目 / 传承人 / 工坊 / 保护区",
-    "hint": "点击熊猫，或用下方场景卡直接查询四川非遗数据",
+    "sub": "四川非遗数据一键查 ・ 项目 / 传承人 / 工坊 / 保护区",
+    "hint": "点击熊猫，或用下方快捷问直接查询四川非遗数据",
     "imgSrc": "assets/feiyi-panda.webp",
     "isPanda": true,
     "imgNatural": "596x434",
@@ -18,8 +18,27 @@
     "rippleAnim": "panda-ripple-idle",
     "plateVisible": true,
     "plateText": "四川非遗 数字推广大使",
-    "chipCount": 5,
-    "chipVisible": 5,
+    "chipCount": 4,
+    "chipVisible": 4,
+    "chipLabels": [
+      "查非遗",
+      "找传承人",
+      "看手工作坊",
+      "了解生态保护"
+    ],
+    "decoCount": 6,
+    "decoVisible": 6,
+    "titleFont": "\"Songti SC\", STSong, SimSun, serif",
+    "titleFill": "rgba(0, 0, 0, 0)",
+    "inputBorder": "rgb(201, 160, 99)",
+    "tabLabels": [
+      "首页",
+      "任务",
+      "知识库",
+      "部门",
+      "我的"
+    ],
+    "tabOnLabel": "首页",
     "hasWaveTimer": true
   },
   "normal": {
@@ -40,78 +59,129 @@
     "rippleAnim": "none",
     "plateVisible": false,
     "plateText": "四川非遗数字推广大使",
-    "chipCount": 5,
+    "chipCount": 4,
     "chipVisible": 0,
+    "chipLabels": [],
+    "decoCount": 6,
+    "decoVisible": 0,
+    "titleFont": "\"IBM Plex Sans\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+    "titleFill": "rgb(20, 26, 38)",
+    "inputBorder": "rgb(230, 234, 242)",
+    "tabLabels": [
+      "首页",
+      "任务",
+      "知识库",
+      "部门",
+      "我的"
+    ],
+    "tabOnLabel": "首页",
     "hasWaveTimer": false
   },
   "checks": [
     {
       "name": "非遗主题生效",
-      "pass": true
+      "pass": true,
+      "detail": ""
     },
     {
       "name": "首页副标题非遗口径",
-      "pass": true
+      "pass": true,
+      "detail": ""
     },
     {
       "name": "提示语非遗口径",
-      "pass": true
+      "pass": true,
+      "detail": ""
     },
     {
       "name": "熊猫形象已加载",
-      "pass": true
+      "pass": true,
+      "detail": ""
     },
     {
       "name": "四个OA指标卡隐藏",
-      "pass": true
+      "pass": true,
+      "detail": ""
     },
     {
       "name": "熊猫四周四卡已移除",
-      "pass": true
+      "pass": true,
+      "detail": ""
     },
     {
       "name": "水面涟漪显示且有呼吸动画",
-      "pass": true
+      "pass": true,
+      "detail": ""
     },
     {
       "name": "熊猫身份题签显示",
-      "pass": true
+      "pass": true,
+      "detail": ""
     },
     {
-      "name": "底部快捷问保留可点",
-      "pass": true
+      "name": "四个蜀锦胶囊按钮文案正确",
+      "pass": true,
+      "detail": "labels=['查非遗', '找传承人', '看手工作坊', '了解生态保护']"
+    },
+    {
+      "name": "标题定制宋体+朱砂渐变字",
+      "pass": true,
+      "detail": "font=\"Songti SC\", STSong, SimSun, serif fill=rgba(0, 0, 0, 0)"
+    },
+    {
+      "name": "蜀锦装饰层（云纹/竹叶/芙蓉）",
+      "pass": true,
+      "detail": "deco=6/6"
+    },
+    {
+      "name": "输入栏暖金描边",
+      "pass": true,
+      "detail": "border=rgb(201, 160, 99)"
+    },
+    {
+      "name": "底部导航顺序与首页朱砂高亮",
+      "pass": true,
+      "detail": "tabs=['首页', '任务', '知识库', '部门', '我的'] on=首页"
     },
     {
       "name": "定时欢迎定时器已建",
-      "pass": true
+      "pass": true,
+      "detail": ""
     },
     {
       "name": "欢迎动效keyframes绑定",
-      "pass": true
+      "pass": true,
+      "detail": ""
     },
     {
       "name": "快捷问点击发起对话",
-      "pass": true
+      "pass": true,
+      "detail": ""
     },
     {
       "name": "普通租户无非遗主题",
-      "pass": true
+      "pass": true,
+      "detail": ""
     },
     {
       "name": "普通租户四卡保留",
-      "pass": true
+      "pass": true,
+      "detail": ""
     },
     {
       "name": "普通租户无场景卡",
-      "pass": true
+      "pass": true,
+      "detail": ""
     },
     {
       "name": "普通租户原机器人形象",
-      "pass": true
+      "pass": true,
+      "detail": ""
     },
     {
       "name": "无页面JS错误",
-      "pass": true
+      "pass": true,
+      "detail": ""
     }
   ],
   "shots": [
