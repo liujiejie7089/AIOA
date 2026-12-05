@@ -3,6 +3,7 @@ package cn.aios.admin.controller;
 import cn.aios.admin.entity.ModelConfig;
 import cn.aios.admin.service.ModelConfigService;
 import cn.aios.admin.service.ModelConfigView;
+import cn.aios.admin.support.ModelCapability;
 import cn.aios.common.exception.BizException;
 import cn.aios.common.resp.ApiResponse;
 import cn.aios.security.AuthUser;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
@@ -77,6 +79,24 @@ public class ModelConfigController {
                 body.providerType(), body.baseUrl(), body.apiKey(), body.apiKeyEnv()));
     }
 
+    /**
+     * 按模型名推断能力与本系统适用性（V121）。
+     *
+     * <p>前端在用户输入 / 选完模型名后调用，避免前后端各写一套推断规则导致标注不一致。
+     * 只做本地推断，不联网、不调上游。</p>
+     */
+    @GetMapping("/capabilities")
+    public ApiResponse<ModelConfigService.DiscoveredModel> capabilities(
+            @RequestParam String modelName,
+            @RequestParam(required = false) String providerKey,
+            @RequestParam(required = false) String baseUrl) {
+        requireAdmin();
+        if (modelName == null || modelName.isBlank()) {
+            throw BizException.badRequest("模型名不能为空");
+        }
+        return ApiResponse.ok(service.inferCapabilities(modelName.trim(), providerKey, baseUrl));
+    }
+
     @PostMapping
     public ApiResponse<ModelConfigView> create(@RequestBody ModelConfig body) {
         AuthUser user = requireAdmin();
@@ -129,8 +149,10 @@ public class ModelConfigController {
         if (service.defaultKey().equals(key)) {
             throw BizException.badRequest("默认模型不可删除，请先将其他模型设为默认");
         }
-        service.delete(key);
-        return ApiResponse.ok(Map.of("providerKey", key, "deleted", true));
+        boolean synced = service.delete(key);
+        // synced=false：agent 离线，内存里那条还在。但用户端调用已被 Java 侧模型闸门按库拦住，
+        // 所以这里只是提示「稍后补推」，不是「删除没生效」。
+        return ApiResponse.ok(Map.of("providerKey", key, "deleted", true, "synced", synced));
     }
 
     /** 配置历史（最近 20 次写操作的快照元信息），回滚入口用。 */
@@ -218,6 +240,15 @@ public class ModelConfigController {
         Integer retry = body.getRetryAttempts();
         if (retry != null && (retry < 1 || retry > 5)) {
             throw BizException.badRequest("重试次数需介于 1 与 5 之间（含首次尝试）");
+        }
+        // V121：适用性只接受三个枚举值。非法值直接 400，而不是静默回落 ——
+        // 静默回落会让管理员以为「保存成功且标成不适用」，实际库里是另一个值。
+        String fit = body.getSystemFit();
+        if (fit != null && !fit.isBlank() && !ModelCapability.FIT_VALUES.contains(fit)) {
+            throw BizException.badRequest("本系统适用性只能是 SUPPORTED / PARTIAL / UNSUPPORTED");
+        }
+        if (body.getFitNote() != null && body.getFitNote().length() > 255) {
+            throw BizException.badRequest("适用性说明不能超过 255 字");
         }
     }
 

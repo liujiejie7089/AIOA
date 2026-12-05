@@ -33,6 +33,24 @@ public class ModelConfig {
 
     private String modelName;
 
+    /** 多模态输入（图片/文档）1=支持（V121）。 */
+    private Boolean capMultimodal;
+
+    /** 深度思考（返回 reasoning_content）1=支持（V121）。 */
+    private Boolean capReasoning;
+
+    /** 图片生成 1=支持（V121）。 */
+    private Boolean capImageGen;
+
+    /** 工具调用 1=支持；本系统 agent 循环依赖它（V121）。 */
+    private Boolean capToolCall;
+
+    /** 本系统适用性：SUPPORTED / PARTIAL / UNSUPPORTED（V121）。 */
+    private String systemFit;
+
+    /** 适用性说明（为何 PARTIAL / UNSUPPORTED），可直接展示给管理员（V121）。 */
+    private String fitNote;
+
     private String apiKeyEnv;
 
     /** API Key 密文（ModelKeyCodec 加密）；为空表示仅走环境变量 apiKeyEnv。 */
@@ -99,6 +117,18 @@ public class ModelConfig {
 
     public String getModelName() { return modelName; }
 
+    public Boolean getCapMultimodal() { return capMultimodal; }
+
+    public Boolean getCapReasoning() { return capReasoning; }
+
+    public Boolean getCapImageGen() { return capImageGen; }
+
+    public Boolean getCapToolCall() { return capToolCall; }
+
+    public String getSystemFit() { return systemFit; }
+
+    public String getFitNote() { return fitNote; }
+
     public String getProviderType() { return providerType; }
 
     public String getApiKeyEnv() { return apiKeyEnv; }
@@ -152,6 +182,18 @@ public class ModelConfig {
     public void setBaseUrl(String baseUrl) { this.baseUrl = baseUrl; }
 
     public void setModelName(String modelName) { this.modelName = modelName; }
+
+    public void setCapMultimodal(Boolean capMultimodal) { this.capMultimodal = capMultimodal; }
+
+    public void setCapReasoning(Boolean capReasoning) { this.capReasoning = capReasoning; }
+
+    public void setCapImageGen(Boolean capImageGen) { this.capImageGen = capImageGen; }
+
+    public void setCapToolCall(Boolean capToolCall) { this.capToolCall = capToolCall; }
+
+    public void setSystemFit(String systemFit) { this.systemFit = systemFit; }
+
+    public void setFitNote(String fitNote) { this.fitNote = fitNote; }
 
     public void setProviderType(String providerType) { this.providerType = providerType; }
 

@@ -43,7 +43,13 @@ public record ModelConfigView(
         Boolean lastCheckOk,
         LocalDateTime lastCheckAt,
         Long lastCheckLatencyMs,
-        String lastCheckMessage
+        String lastCheckMessage,
+        Boolean capMultimodal,
+        Boolean capReasoning,
+        Boolean capImageGen,
+        Boolean capToolCall,
+        String systemFit,
+        String fitNote
 ) {
 
     public static final String SOURCE_DB = "DB";
@@ -95,6 +101,12 @@ public record ModelConfigView(
                 cfg.getLastCheckOk(),
                 cfg.getLastCheckAt(),
                 cfg.getLastCheckLatencyMs(),
-                cfg.getLastCheckMessage());
+                cfg.getLastCheckMessage(),
+                cfg.getCapMultimodal(),
+                cfg.getCapReasoning(),
+                cfg.getCapImageGen(),
+                cfg.getCapToolCall(),
+                cfg.getSystemFit(),
+                cfg.getFitNote());
     }
 }

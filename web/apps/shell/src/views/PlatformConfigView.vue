@@ -135,6 +135,27 @@
         <el-table-column prop="providerKey" label="标识" width="110" />
         <el-table-column prop="name" label="名称" min-width="120" />
         <el-table-column prop="modelName" label="模型" min-width="150" />
+        <el-table-column label="模型类型" min-width="190">
+          <template #default="{ row }">
+            <div class="cap-tags">
+              <el-tag v-for="t in capabilityTags(row)" :key="t.label" size="small" effect="plain"
+                      :type="t.type">{{ t.label }}</el-tag>
+              <span v-if="!capabilityTags(row).length" class="cell-sub">文本对话</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="本系统" width="120">
+          <template #default="{ row }">
+            <el-tooltip v-if="row.fitNote" :content="row.fitNote" placement="top">
+              <el-tag :type="fitTagType(row.systemFit)" effect="plain" size="small">
+                {{ fitLabel(row.systemFit) }}
+              </el-tag>
+            </el-tooltip>
+            <el-tag v-else :type="fitTagType(row.systemFit)" effect="plain" size="small">
+              {{ fitLabel(row.systemFit) }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="baseUrl" label="接入地址" min-width="220" show-overflow-tooltip />
         <el-table-column label="默认" width="80">
           <template #default="{ row }">
@@ -250,17 +271,48 @@
         </el-form-item>
         <el-form-item label="后端模型名称（请求体 model）" prop="modelName">
           <el-select v-model="modelDialog.form.modelName" filterable allow-create default-first-option
-                     style="width: 100%" placeholder="从常用模型名里选，或直接输入要调用的模型名">
-            <el-option v-for="m in presetModelOptions" :key="m" :value="m" :label="m" />
+                     style="width: 100%" placeholder="从常用模型名里选，或直接输入要调用的模型名"
+                     @change="onModelNameChange">
+            <el-option v-for="m in presetModelOptions" :key="m" :value="m" :label="modelOptionLabel(m)">
+              <span>{{ m }}</span>
+              <span v-if="fetchedDetailsMap[m]" class="opt-tags">
+                <el-tag v-for="t in fetchedDetailsMap[m].tags" :key="t" size="small" effect="plain"
+                        :type="t === '无工具调用' ? 'warning' : 'info'">{{ t }}</el-tag>
+                <el-tag size="small" effect="plain" :type="fitTagType(fetchedDetailsMap[m].systemFit)">
+                  {{ fetchedDetailsMap[m].fitLabel }}
+                </el-tag>
+              </span>
+            </el-option>
           </el-select>
           <div style="color: var(--el-text-color-secondary); font-size: 12px">
             可直接输入任意模型名（含私有部署 / 厂家新上的模型）；下方候选来自预设，也可点「一键拉取」用当前 Key 从厂商实时获取。
+            拉取到的模型会在名字后面标注类型（多模态 / 深度思考 / 图片生成）与是否适用于本系统。
           </div>
           <div style="margin-top: 8px; display: flex; align-items: center; gap: 8px">
             <el-button size="small" :loading="modelFetching" :disabled="modelFetching || !canFetchModels"
                        @click="fetchProviderModels">一键拉取厂商模型</el-button>
             <span style="color: var(--el-text-color-secondary); font-size: 12px">{{ fetchModelHint }}</span>
           </div>
+        </el-form-item>
+        <el-form-item label="模型能力（可手工修正）">
+          <el-checkbox-group v-model="modelDialog.form.caps" @change="onCapsChange">
+            <el-checkbox value="multimodal">多模态（图片/文档输入）</el-checkbox>
+            <el-checkbox value="reasoning">深度思考（有思维链）</el-checkbox>
+            <el-checkbox value="imageGen">图片生成</el-checkbox>
+            <el-checkbox value="toolCall">工具调用（本系统联网检索/连接器依赖）</el-checkbox>
+          </el-checkbox-group>
+          <div style="color: var(--el-text-color-secondary); font-size: 12px">
+            选完模型名会自动按名字推断一次；推断只是默认值（例如自建网关的模型名可能不含 vl/reasoner 字样），请按实际能力修正。
+          </div>
+        </el-form-item>
+        <el-form-item label="是否适用于本系统">
+          <el-select v-model="modelDialog.form.systemFit" style="width: 100%">
+            <el-option value="SUPPORTED" label="适用于本系统（可正常对话）" />
+            <el-option value="PARTIAL" label="部分可用（如不支持工具调用 ⇒ 无联网检索）" />
+            <el-option value="UNSUPPORTED" label="不适用于本系统（图片生成/向量/语音类）" />
+          </el-select>
+          <el-input v-model="modelDialog.form.fitNote" maxlength="255" show-word-limit
+                    placeholder="适用性说明（选填，会在列表里以提示展示）" style="margin-top: 6px" />
         </el-form-item>
         <el-form-item label="API Key" prop="apiKey">
           <el-input
@@ -397,6 +449,7 @@ import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import {
   deleteModel,
   fetchModels,
+  inferModelCapability,
   listAllApps,
   listModelHistory,
   listModelPresets,
@@ -411,6 +464,7 @@ import {
   testModel,
   updateApp,
   type AppItem,
+  type DiscoveredModel,
   type ModelCheckResult,
   type ModelConfigHistoryItem,
   type ModelItem,
@@ -563,8 +617,53 @@ const modelDialog = reactive({
     retryAttempts: 3 as number,
     streamEnabled: true,
     enabled: true,
+    /** 能力勾选（V121）：提交时展开成 capMultimodal / capReasoning / capImageGen / capToolCall */
+    caps: [] as string[],
+    /** 本系统适用性：SUPPORTED / PARTIAL / UNSUPPORTED（V121） */
+    systemFit: 'SUPPORTED',
+    fitNote: '',
   },
 })
+
+/* ---------------------------------------------------------------------------
+ * 模型能力标注（V121，2026-12-05 用户要求）
+ * 在模型名后面标出类型（多模态 / 深度思考 / 图片生成）与是否适用于本系统。
+ * 推断规则只在服务端一份（GET /admin/models/capabilities），前端不重复实现，
+ * 避免两边标注不一致。
+ * ------------------------------------------------------------------------- */
+
+/** 列表行 → 能力标签（只标「具备」的能力；纯文本对话模型返回空数组）。 */
+function capabilityTags(row: ModelItem): { label: string; type: string }[] {
+  const tags: { label: string; type: string }[] = []
+  if (row.capMultimodal) tags.push({ label: '多模态', type: 'info' })
+  if (row.capReasoning) tags.push({ label: '深度思考', type: 'primary' })
+  if (row.capImageGen) tags.push({ label: '图片生成', type: 'warning' })
+  if (row.capToolCall === false) tags.push({ label: '无工具调用', type: 'danger' })
+  return tags
+}
+
+function fitLabel(fit?: string): string {
+  if (fit === 'UNSUPPORTED') return '不适用'
+  if (fit === 'PARTIAL') return '部分可用'
+  return '适用'
+}
+
+function fitTagType(fit?: string): string {
+  if (fit === 'UNSUPPORTED') return 'danger'
+  if (fit === 'PARTIAL') return 'warning'
+  return 'success'
+}
+
+/** 行 → 表单勾选数组。 */
+function capsOf(row: ModelItem): string[] {
+  const caps: string[] = []
+  if (row.capMultimodal) caps.push('multimodal')
+  if (row.capReasoning) caps.push('reasoning')
+  if (row.capImageGen) caps.push('imageGen')
+  // 库里的 null（旧数据）按「支持工具调用」处理，与后端默认一致
+  if (row.capToolCall !== false) caps.push('toolCall')
+  return caps
+}
 
 const historyDialog = reactive({
   visible: false,
@@ -712,6 +811,63 @@ const canFetchModels = computed(() => {
 const modelFetching = ref(false)
 const fetchModelHint = ref('')
 const fetchedModels = ref<string[]>([])
+/** 拉取到的模型 → 能力标注（V121）；下拉里据此在模型名后面显示类型与适用性。 */
+const fetchedDetails = ref<DiscoveredModel[]>([])
+const fetchedDetailsMap = computed<Record<string, DiscoveredModel>>(() => {
+  const map: Record<string, DiscoveredModel> = {}
+  for (const d of fetchedDetails.value) map[d.modelName] = d
+  return map
+})
+
+/** 下拉项文案：拉取过的模型带上标注，纯预设名保持原样。 */
+function modelOptionLabel(name: string): string {
+  const d = fetchedDetailsMap.value[name]
+  if (!d) return name
+  const parts = [...d.tags, d.fitLabel]
+  return parts.length ? `${name}（${parts.join(' · ')}）` : name
+}
+
+/**
+ * 模型名变了就重新推断一次能力：模型名是能力的主要线索（reasoner / vl / dall-e …）。
+ * 推断走服务端，前端不重复实现规则。
+ * 失败只静默保留当前值 —— 标注是辅助信息，不能因为一次接口抖动挡住用户保存。
+ */
+async function onModelNameChange(name: string) {
+  const model = (name || '').trim()
+  if (!model) return
+  try {
+    const d = await inferModelCapability({
+      modelName: model,
+      providerKey: modelDialog.form.providerKey,
+      baseUrl: modelDialog.form.baseUrl,
+    })
+    modelDialog.form.caps = [
+      ...(d.capMultimodal ? ['multimodal'] : []),
+      ...(d.capReasoning ? ['reasoning'] : []),
+      ...(d.capImageGen ? ['imageGen'] : []),
+      ...(d.capToolCall ? ['toolCall'] : []),
+    ]
+    modelDialog.form.systemFit = d.systemFit || 'SUPPORTED'
+    modelDialog.form.fitNote = d.fitNote || ''
+  } catch {
+    // 保持当前值，不打断用户
+  }
+}
+
+/** 手工改能力勾选：图片生成 / 去掉工具调用时，适用性要跟着提示，避免自相矛盾。 */
+function onCapsChange(caps: string[]) {
+  if (caps.includes('imageGen') && !caps.includes('toolCall')) {
+    modelDialog.form.systemFit = 'UNSUPPORTED'
+    if (!modelDialog.form.fitNote) {
+      modelDialog.form.fitNote = '图片生成模型走 /images/generations，不是 chat/completions，配进本系统会必然失败'
+    }
+  } else if (!caps.includes('toolCall') && modelDialog.form.systemFit === 'SUPPORTED') {
+    modelDialog.form.systemFit = 'PARTIAL'
+    if (!modelDialog.form.fitNote) {
+      modelDialog.form.fitNote = '不支持工具调用：本系统的联网检索 / 连接器 / 表单闸都用不了'
+    }
+  }
+}
 
 /** 常用模型名下拉：预设 + 本轮实时拉取的厂商模型 + 当前值，去重后展示。 */
 const presetModelOptions = computed(() =>
@@ -735,15 +891,18 @@ async function fetchProviderModels() {
     })
     if (resp.ok === false) {
       fetchedModels.value = []
+      fetchedDetails.value = []
       fetchModelHint.value = resp.message || '拉取失败，请检查接入地址与密钥'
     } else {
       fetchedModels.value = (resp.models || []).map((m) => String(m)).filter(Boolean)
+      fetchedDetails.value = resp.details || []
       fetchModelHint.value = fetchedModels.value.length
-        ? `已拉取 ${fetchedModels.value.length} 个模型，可点候选直接选用`
+        ? `已拉取 ${fetchedModels.value.length} 个模型（已标注类型与适用性），可点候选直接选用`
         : '厂商未返回可用模型，请检查接入地址与密钥'
     }
   } catch (e: any) {
     fetchedModels.value = []
+    fetchedDetails.value = []
     fetchModelHint.value = e?.message || '拉取失败，请检查接入地址与密钥'
   } finally {
     modelFetching.value = false
@@ -804,6 +963,7 @@ async function loadModels() {
  */
 function applyPreset() {
   fetchedModels.value = []
+  fetchedDetails.value = []
   fetchModelHint.value = ''
   const type = modelDialog.form.providerType
   const preset = modelPresets.value.find((p) => p.type === type)
@@ -858,6 +1018,9 @@ function openModelDialog(row?: ModelItem) {
       retryAttempts: row.retryAttempts ?? 3,
       streamEnabled: row.streamEnabled ?? true,
       enabled: !!row.enabled,
+      caps: capsOf(row),
+      systemFit: row.systemFit || 'SUPPORTED',
+      fitNote: row.fitNote || '',
     }
   } else {
     appliedPresetType = ''
@@ -880,11 +1043,15 @@ function openModelDialog(row?: ModelItem) {
       retryAttempts: 3,
       streamEnabled: true,
       enabled: true,
+      caps: [] as string[],
+      systemFit: 'SUPPORTED',
+      fitNote: '',
     }
     applyPreset()
   }
   if (row) appliedPresetType = modelDialog.form.providerType
   fetchedModels.value = []
+  fetchedDetails.value = []
   fetchModelHint.value = ''
   nextTick(() => modelFormRef.value?.clearValidate())
   modelDialog.visible = true
@@ -959,6 +1126,15 @@ async function saveModelForm() {
     apiKeyEnv: modelDialog.form.apiKeyEnv.trim(),
     apiKey: modelDialog.form.apiKey.trim(),
   }
+  // 能力勾选数组 → 后端四个布尔列（V121）。caps 本身不是后端字段，必须删掉，
+  // 否则会被当成未知属性忽略（还算好）甚至触发反序列化问题。
+  const caps = new Set(modelDialog.form.caps)
+  payload.capMultimodal = caps.has('multimodal')
+  payload.capReasoning = caps.has('reasoning')
+  payload.capImageGen = caps.has('imageGen')
+  payload.capToolCall = caps.has('toolCall')
+  delete payload.caps
+  payload.fitNote = (modelDialog.form.fitNote || '').trim() || null
   if (!modelDialog.form.id && models.value.some((m) => m.providerKey === payload.providerKey)) {
     ElMessage.error(`模型标识「${String(payload.providerKey)}」已存在，请换一个唯一标识`)
     return
@@ -1029,9 +1205,19 @@ async function checkModel(row: ModelItem) {
 
 async function removeModel(row: ModelItem) {
   try {
-    await ElMessageBox.confirm(`确认删除模型「${row.name}」？`, '删除确认', { type: 'warning' })
-    await deleteModel(row.providerKey)
-    ElMessage.success('已删除')
+    await ElMessageBox.confirm(
+      `确认删除模型「${row.name}」？删除后用户端将不再显示该模型，也无法再调用它。`,
+      '删除确认',
+      { type: 'warning' },
+    )
+    const res = await deleteModel(row.providerKey)
+    // synced=false 说明 agent 离线、内存里那条还在；但用户端调用已被服务端按库拦住，
+    // 所以这不是「删除没生效」，只是「模型服务稍后补推」。
+    if (res && res.synced === false) {
+      ElMessage.warning('已删除，用户端已无法调用。模型服务当前离线，稍后会自动补推（或点「同步到模型服务」）。')
+    } else {
+      ElMessage.success('已删除，用户端不再显示该模型')
+    }
     await loadModels()
   } catch (e) {
     if ((e as string) !== 'cancel') ElMessage.error(apiError(e, '删除失败'))
@@ -1073,4 +1259,20 @@ onMounted(loadSection)
   white-space: nowrap;
 }
 .cell-sub.err { color: var(--el-color-danger); }
+
+/* 模型能力标签（V121）：多个标签换行排布，标签之间留一点间隙 */
+.cap-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+/* 下拉项里模型名后面的标注：靠右排，不挤占模型名 */
+.opt-tags {
+  float: right;
+  display: inline-flex;
+  gap: 4px;
+  margin-left: 12px;
+}
 </style>

@@ -4,6 +4,7 @@ import cn.aios.admin.entity.ModelConfig;
 import cn.aios.admin.entity.ModelConfigSnapshot;
 import cn.aios.admin.mapper.ModelConfigMapper;
 import cn.aios.admin.mapper.ModelConfigSnapshotMapper;
+import cn.aios.admin.support.ModelCapability;
 import cn.aios.admin.support.ModelKeyCodec;
 import cn.aios.common.exception.BizException;
 import cn.aios.common.http.AgentHttpClient;
@@ -340,6 +341,8 @@ public class ModelConfigService {
         }
         // 未填的参数补默认值：库里不留 NULL，两端读到的结构才一致
         applyParamDefaults(cfg, existing);
+        // 能力标注与适用性：新建按模型名推断，编辑时保留库里已有的（管理员可能手工改过）
+        applyCapabilityDefaults(cfg, existing);
         // 校验结果是服务端的实测事实，不能让管理端回传的旧对象覆盖（也不该因改参数而丢失）。
         if (existing != null) {
             cfg.setLastCheckOk(existing.getLastCheckOk());
@@ -420,6 +423,47 @@ public class ModelConfigService {
     }
 
     /**
+     * 能力标注与适用性补齐（V121）。
+     *
+     * <p><b>编辑时保留旧值</b>：管理员手工改过的标注不能被模型名推断覆盖 —— 推断只是
+     * 「大概率对」的默认值（例如自建网关的模型名可能完全不含 vl/reasoner 字样）。
+     * <b>新建时按模型名推断</b>：让「一键拉取」回来的模型一落地就带标注。</p>
+     *
+     * <p>systemFit 非法值一律回落 SUPPORTED，避免脏值把一个能用的模型标成不可用。</p>
+     */
+    private void applyCapabilityDefaults(ModelConfig cfg, ModelConfig existing) {
+        ModelCapability.Inferred inferred = ModelCapability.infer(
+                cfg.getModelName(), cfg.getProviderKey(), cfg.getBaseUrl());
+
+        if (cfg.getCapMultimodal() == null) {
+            cfg.setCapMultimodal(existing != null && existing.getCapMultimodal() != null
+                    ? existing.getCapMultimodal() : inferred.multimodal());
+        }
+        if (cfg.getCapReasoning() == null) {
+            cfg.setCapReasoning(existing != null && existing.getCapReasoning() != null
+                    ? existing.getCapReasoning() : inferred.reasoning());
+        }
+        if (cfg.getCapImageGen() == null) {
+            cfg.setCapImageGen(existing != null && existing.getCapImageGen() != null
+                    ? existing.getCapImageGen() : inferred.imageGen());
+        }
+        if (cfg.getCapToolCall() == null) {
+            cfg.setCapToolCall(existing != null && existing.getCapToolCall() != null
+                    ? existing.getCapToolCall() : inferred.toolCall());
+        }
+        if (isBlank(cfg.getSystemFit()) || !ModelCapability.FIT_VALUES.contains(cfg.getSystemFit())) {
+            cfg.setSystemFit(existing != null && !isBlank(existing.getSystemFit())
+                    && ModelCapability.FIT_VALUES.contains(existing.getSystemFit())
+                    ? existing.getSystemFit() : inferred.systemFit());
+        }
+        if (cfg.getFitNote() == null) {
+            // 空串与 null 同义：管理员主动清空说明时不要被推断值填回来
+            cfg.setFitNote(existing != null ? existing.getFitNote() : inferred.fitNote());
+        }
+        cfg.setFitNote(clip(cfg.getFitNote(), 255));
+    }
+
+    /**
      * 掩码判定：列表只返回掩码，管理员打开编辑再保存时如果没动密钥，回传的就是掩码，
      * 此时必须保持库里的密文不变，否则会把真实密钥覆盖成 "****"。
      */
@@ -427,10 +471,18 @@ public class ModelConfigService {
         return v != null && v.contains("****");
     }
 
-    public void delete(String providerKey) {
+    /**
+     * 删除模型。
+     *
+     * <p>返回「是否已同步到 agent」：以前 push() 的结果被丢弃，agent 离线时管理员看到
+     * 「删除成功」，但 agent 内存里那条 provider 还在（用户端带着旧 model_ref 仍能调）。
+     * 现在把结果回执给前端；即便同步失败，Java 侧的模型闸门（RunService#requirePlatformModelUsable）
+     * 也会按库拦住调用，所以「删了就调不了」这件事不再依赖 agent 同步成功。</p>
+     */
+    public boolean delete(String providerKey) {
         snapshot("DELETE", null);
         mapper.delete(new LambdaQueryWrapper<ModelConfig>().eq(ModelConfig::getProviderKey, providerKey));
-        push();
+        return push();
     }
 
     public void setDefault(String providerKey) {
@@ -562,8 +614,13 @@ public class ModelConfigService {
                 String id = n.asText("").trim();
                 if (!id.isEmpty() && !models.contains(id)) models.add(id);
             });
+            // V121：拉回来的模型要带能力标注与本系统适用性，否则用户只看到一串裸模型名，
+            // 配了图片生成 / 向量模型进对话链路只会得到「生成中断」。
+            List<DiscoveredModel> details = models.stream()
+                    .map(id -> DiscoveredModel.of(id, providerType, base))
+                    .toList();
             return new DiscoverResult(data.path("ok").asBoolean(false), models,
-                    data.path("message").asText(""), cost);
+                    data.path("message").asText(""), cost, details);
         } catch (Exception e) {
             log.warn("model discover failed: base={} exc={}", base, e.getMessage());
             return new DiscoverResult(false, List.of(),
@@ -572,10 +629,78 @@ public class ModelConfigService {
         }
     }
 
-    /** 厂商模型拉取结果：ok=false 时 message 是可直接展示给用户的失败原因。 */
-    public record DiscoverResult(boolean ok, List<String> models, String message, long latencyMs) {
+    /** 按模型名推断能力与适用性（V121）；前端输入模型名后调用，规则只在服务端一份。 */
+    public DiscoveredModel inferCapabilities(String modelName, String providerKey, String baseUrl) {
+        return DiscoveredModel.of(modelName, providerKey, baseUrl);
+    }
+
+    /**
+     * 厂商模型拉取结果：ok=false 时 message 是可直接展示给用户的失败原因。
+     *
+     * <p>{@code models} 保留为纯字符串列表（老前端只认这个）；{@code details} 是 V121 新增的
+     * 带能力标注的结构，前端下拉据此在模型名后面显示「深度思考 / 多模态 / 图片生成 / 不适用」。</p>
+     */
+    public record DiscoverResult(boolean ok, List<String> models, String message, long latencyMs,
+                                 List<DiscoveredModel> details) {
         public DiscoverResult(boolean ok, List<String> models, String message) {
-            this(ok, models, message, 0L);
+            this(ok, models, message, 0L, List.of());
+        }
+
+        public DiscoverResult(boolean ok, List<String> models, String message, long latencyMs) {
+            this(ok, models, message, latencyMs, List.of());
+        }
+    }
+
+    /**
+     * 拉取到的单个模型 + 能力标注 + 本系统适用性（V121）。
+     *
+     * <p>{@code tags} 是可直接展示的中文标签（如「深度思考」「多模态」「图片生成」）；
+     * {@code fitLabel} 是适用性中文（「适用于本系统」「部分可用」「不适用于本系统」）。</p>
+     */
+    public record DiscoveredModel(
+            String modelName,
+            boolean capMultimodal,
+            boolean capReasoning,
+            boolean capImageGen,
+            boolean capToolCall,
+            String systemFit,
+            String fitNote,
+            List<String> tags,
+            String fitLabel
+    ) {
+        public static DiscoveredModel of(String modelName, String providerType, String baseUrl) {
+            ModelCapability.Inferred c = ModelCapability.infer(modelName, providerType, baseUrl);
+            return new DiscoveredModel(modelName, c.multimodal(), c.reasoning(), c.imageGen(),
+                    c.toolCall(), c.systemFit(), c.fitNote(), tagsOf(c), fitLabelOf(c.systemFit()));
+        }
+
+        /** 能力标签：只标「具备」的能力；纯文本对话模型返回空列表（前端就不显示标签）。 */
+        public static List<String> tagsOf(ModelCapability.Inferred c) {
+            List<String> tags = new ArrayList<>();
+            if (c.multimodal()) {
+                tags.add("多模态");
+            }
+            if (c.reasoning()) {
+                tags.add("深度思考");
+            }
+            if (c.imageGen()) {
+                tags.add("图片生成");
+            }
+            if (!c.toolCall()) {
+                // 反向标注：不支持工具调用意味着本系统的联网检索 / 连接器 / 表单闸都用不了
+                tags.add("无工具调用");
+            }
+            return List.copyOf(tags);
+        }
+
+        public static String fitLabelOf(String systemFit) {
+            if (ModelCapability.FIT_UNSUPPORTED.equals(systemFit)) {
+                return "不适用于本系统";
+            }
+            if (ModelCapability.FIT_PARTIAL.equals(systemFit)) {
+                return "部分可用";
+            }
+            return "适用于本系统";
         }
     }
 

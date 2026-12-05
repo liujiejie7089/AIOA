@@ -493,6 +493,18 @@ export interface ModelItem {
   lastCheckAt?: string | null
   lastCheckLatencyMs?: number | null
   lastCheckMessage?: string | null
+  /** 多模态输入（图片/文档）—— V121 */
+  capMultimodal?: boolean
+  /** 深度思考（返回 reasoning_content）—— V121 */
+  capReasoning?: boolean
+  /** 图片生成 —— V121 */
+  capImageGen?: boolean
+  /** 工具调用；本系统 agent 循环依赖它 —— V121 */
+  capToolCall?: boolean
+  /** 本系统适用性：SUPPORTED / PARTIAL / UNSUPPORTED —— V121 */
+  systemFit?: string
+  /** 适用性说明（为何 PARTIAL / UNSUPPORTED）—— V121 */
+  fitNote?: string | null
   /** 提交专用：留空或原样回传掩码 = 不修改密钥 */
   apiKey?: string
   [key: string]: unknown
@@ -565,8 +577,10 @@ export function saveModel(body: Partial<ModelItem>): Promise<ModelItem> {
   return http.post('/admin/models', body).then((r) => unwrap<ModelItem>(r))
 }
 
-export function deleteModel(key: string): Promise<unknown> {
-  return http.delete(`/admin/models/${key}`).then((r) => unwrap(r))
+export function deleteModel(key: string): Promise<{ providerKey: string; deleted: boolean; synced?: boolean }> {
+  return http.delete(`/admin/models/${key}`).then((r) =>
+    unwrap<{ providerKey: string; deleted: boolean; synced?: boolean }>(r),
+  )
 }
 
 export function setDefaultModel(key: string): Promise<unknown> {
@@ -579,16 +593,40 @@ export function listModelPresets(): Promise<{ presets: ModelPreset[]; keyEncrypt
   )
 }
 
+/** 拉取到的单个模型 + 能力标注 + 本系统适用性（V121） */
+export interface DiscoveredModel {
+  modelName: string
+  capMultimodal: boolean
+  capReasoning: boolean
+  capImageGen: boolean
+  capToolCall: boolean
+  systemFit: string
+  fitNote?: string | null
+  /** 可直接展示的中文能力标签，如「深度思考」「多模态」「图片生成」「无工具调用」 */
+  tags: string[]
+  /** 适用性中文：「适用于本系统」「部分可用」「不适用于本系统」 */
+  fitLabel: string
+}
+
 /** 一键拉取当前厂商的模型列表（用弹窗里现填的地址/密钥，不落库） */
 export function fetchModels(body: {
   providerType?: string
   baseUrl: string
   apiKey?: string
   apiKeyEnv?: string
-}): Promise<{ ok?: boolean; models: string[]; message?: string }> {
+}): Promise<{ ok?: boolean; models: string[]; message?: string; details?: DiscoveredModel[] }> {
   return http.post('/admin/models/discover', body).then((r) =>
-    unwrap<{ ok?: boolean; models: string[]; message?: string }>(r),
+    unwrap<{ ok?: boolean; models: string[]; message?: string; details?: DiscoveredModel[] }>(r),
   )
+}
+
+/** 按模型名推断能力与本系统适用性（规则只在服务端一份，避免前后端标注不一致） */
+export function inferModelCapability(params: {
+  modelName: string
+  providerKey?: string
+  baseUrl?: string
+}): Promise<DiscoveredModel> {
+  return http.get('/admin/models/capabilities', { params }).then((r) => unwrap<DiscoveredModel>(r))
 }
 
 /** 启停：启用时后端先做连通性校验，不通过会返回明确原因（抛 ApiError） */
