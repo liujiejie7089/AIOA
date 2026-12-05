@@ -188,6 +188,14 @@ def main() -> int:
                 img.src = '/assets/' + n;
             })));
         }""")
+        result["bgPixel"] = page.evaluate("""async () => {
+            const i = new Image(); i.src = '/assets/feiyi-stage-shujin.jpg';
+            await i.decode();
+            const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight;
+            c.getContext('2d').drawImage(i, 0, 0);
+            const d = c.getContext('2d').getImageData(60, 30, 1, 1).data;
+            return [d[0], d[1], d[2]];
+        }""")
         shot(page, "01", "feiyi-home", "四川非遗租户首页：重绘清晰纹样 + 无题签")
         print("FEIYI", json.dumps(f, ensure_ascii=False))
 
@@ -285,6 +293,12 @@ def main() -> int:
                    and "cover" in (pc.get("screenSize") or "")
                    and pc.get("stageBg") == "none",
                    f"size={pc.get('screenSize')} stage={pc.get('stageBg')}"))
+    checks.append(("PC 背景不加罩色保留原图颜色",
+                   "linear-gradient" not in (pc.get("screenBg") or ""),
+                   f"bg={(pc.get('screenBg') or '')[-130:]}"))
+    checks.append(("背景左上角水印已去除",
+                   sum(result["bgPixel"]) / 3 < 130,
+                   f"pixel={result['bgPixel']}"))
     checks.append(("PC 四角花纹对称且暗纹贯穿背景",
                    all(k in (pc.get("screenBg") or "") for k in (
                        "feiyi-corner-left.png", "feiyi-corner-right.png",

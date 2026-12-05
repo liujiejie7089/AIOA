@@ -2675,7 +2675,8 @@ body.kb-on .tabbar{display:none !important}
 .feiyi-tenant .oa .assist{
   position:relative; overflow:hidden; border-radius:var(--r-lg);
   /* 角花已上移到 .oa 页面级背景，四角对称；这里只留内容区的宣纸渐变 */
-  background:linear-gradient(180deg, rgba(251,246,236,.92), rgba(251,246,236,0));
+  /* 用户要求背景颜色不改：标题区不加罩色，靠文字自身阴影保证可读 */
+  background:none;
 }
 /* 右下角的朱砂印：一枚方印（印文「非」），非遗文书的视觉锚点。
    ★ 这里刻意用**字符**而不是两条对角渐变拼图形：上一版用 linear-gradient 拼出来的
@@ -2708,7 +2709,7 @@ body.kb-on .tabbar{display:none !important}
   -webkit-text-fill-color:transparent; color:transparent;
   filter:drop-shadow(0 1px 0 rgba(201,160,99,.55)) drop-shadow(0 2px 3px rgba(74,54,40,.12));
 }
-.feiyi-tenant .oa .assist .sub{color:#5C4A3A; font-weight:500; letter-spacing:.02em}
+.feiyi-tenant .oa .assist .sub{color:#4A3628; font-weight:600; letter-spacing:.02em; text-shadow:0 1px 3px rgba(255,255,255,.9)}
 /* ③ 图标：脸谱/蜀绣/竹编/年画四枚线性图标，与既有 .ic 同尺寸，可直接 <use> */
 .feiyi-tenant .oa .feiyi-ic{width:15px; height:15px; flex:0 0 auto}
 /* ④ 快捷问胶囊卡片（2026-12-05 蜀锦风）：暖金描边 + 米白丝绸底 + 角花 + 线性小图标。
@@ -3029,14 +3030,15 @@ body.kb-on .tabbar{display:none !important}
   }
   /* 全屏铺底（2026-12-05 用户红框指定）：山水图直接做 .screen 的背景，
      让标题区、舞台、快捷问所在的整块内容区连成一张图，不再只在中间留方形画框。
-     宣纸渐层压住图面保证文字可读；stage 自身改为透明，只保留装饰角花与熊猫锚点。 */
+     2026-12-05 用户要求「背景颜色不要修改」，因此不再叠加宣纸渐层，直接用原图像素；
+     stage 自身改为透明，只保留装饰角花与熊猫锚点。 */
   .feiyi-tenant .oa .screen{
     background:
       url('assets/feiyi-corner-left.png') left 2px top 4px / 170px 62px no-repeat,
       url('assets/feiyi-corner-right.png') right 2px top 4px / 170px 62px no-repeat,
       url('assets/feiyi-corner-left-bottom.png') left 2px bottom 4px / 170px 62px no-repeat,
       url('assets/feiyi-corner-right-bottom.png') right 2px bottom 4px / 170px 62px no-repeat,
-      linear-gradient(180deg, rgba(247,241,227,.55) 0%, rgba(247,241,227,.45) 45%, rgba(247,241,227,.72) 100%),
+      /* 用户要求背景颜色不改：去掉宣纸罩色层，直接用原图像素 */
       url('assets/feiyi-stage-shujin.jpg') center center / cover no-repeat,
       #F7F1E3;
   }

@@ -30,7 +30,7 @@
     "decoVisible": 0,
     "stageBg": "url(\"http://127.0.0.1:5181/assets/feiyi-stage-shujin.jpg\")",
     "stageSize": "cover",
-    "assistBg": "linear-gradient(rgba(251, 246, 236, 0.92), rgba(251, 246, 236, 0))",
+    "assistBg": "none",
     "inputBg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-bg.png\"), linear-gradient(rgb(255, 253, 247), rgb(248, 241, 226))",
     "navDecoBg": "url(\"http://127.0.0.1:5181/assets/feiyi-nav-bg.png\")",
     "screenBg": "url(\"http://127.0.0.1:5181/assets/feiyi-corner-left.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-left-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-bg-tile.png\"), none",
@@ -199,7 +199,17 @@
     {
       "name": "PC 主图铺满整块内容区",
       "pass": true,
-      "detail": "size=170px 62px, 170px 62px, 170px 62px, 170px 62px, auto, cover, auto stage=none"
+      "detail": "size=170px 62px, 170px 62px, 170px 62px, 170px 62px, cover, auto stage=none"
+    },
+    {
+      "name": "PC 背景不加罩色保留原图颜色",
+      "pass": true,
+      "detail": "bg=rl(\"http://127.0.0.1:5181/assets/feiyi-corner-right-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-stage-shujin.jpg\"), none"
+    },
+    {
+      "name": "背景左上角水印已去除",
+      "pass": true,
+      "detail": "pixel=[76, 96, 107]"
     },
     {
       "name": "PC 四角花纹对称且暗纹贯穿背景",
@@ -379,6 +389,11 @@
       100
     ]
   ],
+  "bgPixel": [
+    76,
+    96,
+    107
+  ],
   "waveAnimName": "panda-wave",
   "sceneClickFilled": true,
   "pc": {
@@ -411,11 +426,11 @@
     "decoVisible": 0,
     "stageBg": "none",
     "stageSize": "auto",
-    "assistBg": "linear-gradient(rgba(251, 246, 236, 0.92), rgba(251, 246, 236, 0))",
+    "assistBg": "none",
     "inputBg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-bg.png\"), linear-gradient(rgb(255, 253, 247), rgb(248, 241, 226))",
     "navDecoBg": "none",
-    "screenBg": "url(\"http://127.0.0.1:5181/assets/feiyi-corner-left.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-left-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right-bottom.png\"), linear-gradient(rgba(247, 241, 227, 0.55) 0%, rgba(247, 241, 227, 0.45) 45%, rgba(247, 241, 227, 0.72) 100%), url(\"http://127.0.0.1:5181/assets/feiyi-stage-shujin.jpg\"), none",
-    "screenSize": "170px 62px, 170px 62px, 170px 62px, 170px 62px, auto, cover, auto",
+    "screenBg": "url(\"http://127.0.0.1:5181/assets/feiyi-corner-left.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-left-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-stage-shujin.jpg\"), none",
+    "screenSize": "170px 62px, 170px 62px, 170px 62px, 170px 62px, cover, auto",
     "sideBg": "url(\"http://127.0.0.1:5181/assets/feiyi-bg-tile.png\"), linear-gradient(rgb(251, 246, 236), rgb(243, 233, 214))",
     "chipBoxes": [
       [

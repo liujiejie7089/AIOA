@@ -9,6 +9,8 @@
 """
 from pathlib import Path
 
+import cv2
+import numpy as np
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -166,13 +168,24 @@ def nav():
 
 
 def stage():
-    """用户 2026-12-05 再次指定 jiuzhaigou161.jpg 作背景。
+    """用户 2026-12-05 指定 jiuzhaigou161.jpg 作背景，并要求去掉左上「AI生成」水印。
 
-    上传图与 `assets/feiyi-jiuzhaigou.jpg` 像素完全一致（1920×1080，diff=0）。
-    这里直接复制原图，不再中心裁方/罩色，保证「背景就是这张图」。
+    ★ 源文件是 `feiyi-jiuzhaigou-source.jpg`（用户上传原图），输出仍写到两个旧文件名。
+    水印位于 x≈20..95 / y≈17..50 的暗色山体上；直接 inpaint 会留糊块，
+    改用同列下方 72px 的相同山体纹理羽化贴回，纹理方向一致、无拼接痕。
+    ★ 不再做任何罩色/调色，保留原图颜色。
     """
-    src = Image.open(A / "feiyi-jiuzhaigou.jpg")
-    src.save(A / "feiyi-stage-shujin.jpg", quality=95, subsampling=0)
+    src = np.asarray(Image.open(A / "feiyi-jiuzhaigou-source.jpg").convert("RGB")).astype(np.float32)
+    x1, y1, x2, y2 = 12, 10, 104, 58
+    patch = src[y1 + 72:y2 + 72, x1:x2].copy()
+    mask = np.zeros((y2 - y1, x2 - x1), np.float32)
+    mask[5:-5, 5:-5] = 1
+    mask = cv2.GaussianBlur(mask, (0, 0), 4)[:, :, None]
+    area = src[y1:y2, x1:x2]
+    src[y1:y2, x1:x2] = area * (1 - mask) + patch * mask
+    out = Image.fromarray(src.astype(np.uint8))
+    for name in ("feiyi-jiuzhaigou.jpg", "feiyi-stage-shujin.jpg"):
+        out.save(A / name, quality=95, subsampling=0)
 
 
 def main():
