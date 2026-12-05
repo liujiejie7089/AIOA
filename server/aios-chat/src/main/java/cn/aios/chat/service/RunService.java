@@ -85,6 +85,8 @@ public class RunService {
     private static final String EVENT_RUN_FAILED = "run.failed";
     private static final String EVENT_ERROR = "error";
     private static final String EVENT_PING = "ping";
+    /** 联网检索评估事件（检索词/打分/判定理由）：只进服务端日志，**不转发前端**。 */
+    private static final String EVENT_SEARCH_EVAL = "search.eval";
     /** Agent 在 ask_user 暂停时补发的澄清事件（SSE 末帧，之后本轮流正常结束）。 */
     private static final String EVENT_NEED_CLARIFICATION = "need_clarification";
     /**
@@ -1555,6 +1557,14 @@ public class RunService {
         if (event.id() != null) {
             lastId.set(event.id());
         }
+        // search.eval 是**排障用**的检索评估事件（检索词 / 每条结果相关性打分 / 分支判定理由）。
+        // 它必须留在服务端日志里，绝不能转发给浏览器：用户此前明确要求不得展示检索词这类
+        // 调试信息，而 forward() 原本是「无条件转发所有事件」—— 独立事件只是绕开了
+        // think.delta，并没有绕开前端。2026-12-05 审查发现并在此拦下。
+        if (EVENT_SEARCH_EVAL.equals(name)) {
+            log.info("[search-eval] {}", data);
+            return;
+        }
         try {
             emitter.send(SseEmitter.event().id(event.id()).name(name).data(outData));
         } catch (IOException e) {
@@ -1588,6 +1598,15 @@ public class RunService {
         } else if (EVENT_RUN_COMPLETED.equals(name)) {
             // 尾帧同样带 usage，取后到的为准
             usageRef.set(readUsage(data));
+            // delivery_complete=false 表示「链路正常收口，但交付未达标」（agent 已补齐到上限仍
+            // 不完整，正文末尾会带「【本轮回答不完整】」）。2026-12-05 审查发现这个字段
+            // Java 侧**从来没读过** —— 状态仍记 SUCCEEDED，运维从状态看不出「这次回答其实没写完」。
+            // 这里只记 WARN：改状态会牵动前端与计费口径，先让问题在日志里可见。
+            String complete = readField(data, "delivery_complete");
+            if ("false".equalsIgnoreCase(complete)) {
+                log.warn("run 交付未达标（delivery_complete=false）：链路成功但正文不完整，"
+                        + "agent 已补齐到上限；用户看到的回答末尾带未完成标注");
+            }
         } else if (EVENT_NEED_CLARIFICATION.equals(name)) {
             // ask_user 暂停帧：记下澄清负载，流末由 completeRun 据其置 WAITING_INPUT。
             // 该帧**已**原样转发给前端（上面的 emitter.send），故前端能渲染澄清卡。

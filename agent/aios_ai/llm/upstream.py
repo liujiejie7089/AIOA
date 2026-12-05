@@ -198,8 +198,16 @@ def _key_candidates(provider, primary: str) -> list[str]:
     为什么放环境变量而不是数据库：Key 是凭据，落库就要再配一套加密与轮换；
     多 Key 目前属于「运维级兜底」，放部署环境最简单，也不会被库备份带出去。
     没有配 `_BACKUP` 时行为与改动前完全一致（只有一把 Key）。
+
+    ⚠ **用户自带凭证时不追加平台备用 Key**（2026-12-05 审查发现）：`primary` 若是
+    用户自己注册的账号 Key，再把平台 `_BACKUP` 拼进轮换，等于用户的请求会去消耗平台
+    额度、并在用户不知情的情况下用平台身份发出去（反过来也一样：平台 Key 轮换里会混进
+    一把属于某个用户的 Key）。凭证模式的语义是「这次运行就用这一把」，所以只给 primary。
     """
     out: list[str] = []
+    if getattr(provider, "api_key_value", ""):
+        k = (primary or "").strip()
+        return [k] if k else []
     env_name = str(getattr(provider, "api_key_env", "") or "").strip()
     backups = os.getenv(f"{env_name}_BACKUP", "") if env_name else ""
     for raw in (primary, *backups.split(",")):

@@ -444,9 +444,14 @@ def _apply_credential(provider: Provider, credential: object | None) -> Provider
     model = str(data.get("model") or data.get("modelName") or data.get("model_name") or "").strip()
     # provider 不同（用户换了供应商）时不能用原注册表的 base_url/model，
     # 否则「选了 deepseek 的凭证、ref 却是 dashscope」会打到别的供应商上去。
+    # ⚠ 必须一并查 _DISABLED_KEYS（2026-12-05 审查发现）：只判 `key in _REGISTRY_SPEC`
+    # 时，管理员已停用的 provider 会被用户凭证「复活」—— 停用闸门在 resolve() 里拦了
+    # model_ref，却在这里被绕过，等于停用对带凭证的请求完全无效。
     key = str(data.get("providerKey") or data.get("provider_key") or "").strip().lower()
-    if key and key in _REGISTRY_SPEC:
+    if key and key in _REGISTRY_SPEC and key not in _DISABLED_KEYS:
         provider = _build_provider(key)
+    elif key and key in _DISABLED_KEYS:
+        logger.warning("凭证指定的 provider '%s' 已被停用，忽略该字段（沿用 model_ref 解析结果）", key)
 
     def _num(name: str, fallback):
         """凭证里带了才覆盖，没带沿用平台注册表的值（两端结构一致，缺省即继承）。"""

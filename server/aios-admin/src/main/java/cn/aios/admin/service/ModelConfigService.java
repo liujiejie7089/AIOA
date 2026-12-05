@@ -227,6 +227,31 @@ public class ModelConfigService {
 
     /** 问 agent 哪些 provider 已经拿到 Key（密钥只回「是否配置」，不回值）。 */
     private Set<String> agentConfiguredKeys() {
+        Set<String> out = new LinkedHashSet<>();
+        for (JsonNode node : agentProviderStates().values()) {
+            if ("yes".equalsIgnoreCase(node.path("api_key_configured").asText(""))) {
+                out.add(node.path("key").asText(""));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 拉 agent 当前**内存里真正生效**的 provider 状态（key → 节点）。
+     *
+     * <p>agent 的 {@code /internal/v1/models} 本来就回显了 model / base_url / enabled /
+     * stream_enabled 等全部生效值（2026-11-04 起，为的是让管理端确认「热更新真的进了内存」），
+     * 但 Java 侧一直只取 key 用 —— 于是 {@link #ensureAgentSynced()} 只能发现「agent 少了
+     * 某个模型」，**模型名/接入地址被改掉它完全检测不到**。</p>
+     *
+     * <p>2026-12-05 现场：库里把 model_name 从 {@code deepseek-v4.1-flash} 改成上游支持的
+     * {@code deepseek-v4-pro}，60 秒兜底一次都没推（key 集合没变），agent 继续按旧模型名
+     * 请求 ⇒ chat/completions 恒 400，用户看到「分析已完成，但本次生成中断」。</p>
+     *
+     * <p>取不到（agent 离线 / 非 200）时返回空 Map：调用方按「agent 一条都没有」处理，
+     * 会走一次补推，与旧行为一致。</p>
+     */
+    private Map<String, JsonNode> agentProviderStates() {
         try {
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(agentBaseUrl + "/internal/v1/models"))
@@ -236,19 +261,26 @@ public class ModelConfigService {
                     .build();
             HttpResponse<String> resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() != 200) {
-                return Set.of();
+                return Map.of();
             }
             JsonNode providers = objectMapper.readTree(resp.body()).path("providers");
-            Set<String> out = new LinkedHashSet<>();
+            Map<String, JsonNode> out = new LinkedHashMap<>();
             for (JsonNode node : providers) {
-                if ("yes".equalsIgnoreCase(node.path("api_key_configured").asText(""))) {
-                    out.add(node.path("key").asText(""));
+                String key = node.path("key").asText("");
+                if (!key.isBlank()) {
+                    out.put(key.toLowerCase(java.util.Locale.ROOT), node);
                 }
             }
             return out;
         } catch (Exception e) {
-            return Set.of();
+            return Map.of();
         }
+    }
+
+    /** 库里的值与 agent 生效值是否一致（null 与空串视为相同）。 */
+    private static boolean sameValue(String lib, String agent) {
+        return java.util.Objects.equals(lib == null ? "" : lib.trim(),
+                agent == null ? "" : agent.trim());
     }
 
     private static String readEnvKey(String envName) {
@@ -610,34 +642,76 @@ public class ModelConfigService {
      * <p>2026-11-28 现场：agent 重启后内存注册表退回内置 echo + .env，管理端库里
      * 「已校验」的 deepseek-reasoner 仍在，但请求里点名它会被判成 unknown model_ref
      * 回落默认模型 ⇒ 思考模式永远等不到 think.delta。原来只能靠人去管理端点「补推」，
-     * 用户不会知道要这么做。这里由定时任务兜底：发现 agent 缺了任何一个「库里有 Key」
-     * 的已启用模型就补推一次；配置一致时不推，避免每分钟刷 INFO 日志。</p>
+     * 用户不会知道要这么做。这里由定时任务兜底。</p>
+     *
+     * <p><b>2026-12-05 修正判据</b>：原来只比「agent 有没有这个 provider_key」，所以
+     * <b>模型名 / 接入地址被改掉时一次都不会推</b>（key 集合没变）—— 库里把
+     * {@code deepseek-v4.1-flash} 改成上游支持的 {@code deepseek-v4-pro} 后，agent 仍按
+     * 旧模型名请求 ⇒ 恒 400，界面报「模型服务本次没有返回结果」。现在逐条比对
+     * model / base_url / enabled / stream_enabled，任一不一致即补推。</p>
+     *
+     * <p>API Key 无法比对（agent 只回「是否已配置」），但改密钥走的是管理端保存路径，
+     * 保存时本来就会立刻推一次，不依赖这个兜底。</p>
      */
     public boolean ensureAgentSynced() {
-        Set<String> agentKeys = agentConfiguredKeys();
-        boolean missing = list().stream().anyMatch(c -> Boolean.TRUE.equals(c.getEnabled())
-                && c.getApiKey() != null && !c.getApiKey().isBlank()
-                && !agentKeys.contains(c.getProviderKey()));
-        if (!missing) {
+        Map<String, JsonNode> agent = agentProviderStates();
+        List<String> drifts = new java.util.ArrayList<>();
+        for (ModelConfig c : list()) {
+            // 与旧判据同口径：只管「已启用 + 库里有 Key」的模型，没 Key 的推过去也没用。
+            if (!Boolean.TRUE.equals(c.getEnabled())
+                    || c.getApiKey() == null || c.getApiKey().isBlank()) {
+                continue;
+            }
+            String key = c.getProviderKey() == null ? ""
+                    : c.getProviderKey().toLowerCase(java.util.Locale.ROOT);
+            JsonNode node = agent.get(key);
+            if (node == null) {
+                drifts.add(c.getProviderKey() + "（agent 未注册）");
+                continue;
+            }
+            if (!sameValue(c.getModelName(), node.path("model").asText(""))) {
+                drifts.add(c.getProviderKey() + " model 库=" + c.getModelName()
+                        + " agent=" + node.path("model").asText(""));
+            }
+            if (!sameValue(c.getBaseUrl(), node.path("base_url").asText(""))) {
+                drifts.add(c.getProviderKey() + " baseUrl 库=" + c.getBaseUrl()
+                        + " agent=" + node.path("base_url").asText(""));
+            }
+            boolean agentEnabled = node.path("enabled").asBoolean(true);
+            if (agentEnabled != Boolean.TRUE.equals(c.getEnabled())) {
+                drifts.add(c.getProviderKey() + " enabled 库=" + c.getEnabled()
+                        + " agent=" + agentEnabled);
+            }
+            boolean libStream = c.getStreamEnabled() == null || c.getStreamEnabled();
+            if (node.path("stream_enabled").asBoolean(true) != libStream) {
+                drifts.add(c.getProviderKey() + " streamEnabled 库=" + libStream
+                        + " agent=" + node.path("stream_enabled").asBoolean(true));
+            }
+        }
+        if (drifts.isEmpty()) {
             return false;  // 没变化，不打扰
         }
-        log.warn("agent 模型注册表与库不一致（agent keys={}），自动补推", agentKeys);
+        log.warn("agent 模型注册表与库不一致（{} 条），自动补推：{}", drifts.size(), drifts);
         return push();
     }
 
     public boolean push() {
         try {
             List<ModelConfig> all = list();
+            // ⚠ 解密失败的行**不能只是跳过**（2026-12-05 审查发现）：agent 的 apply 是
+            // **全量替换**，跳过的行在 agent 眼里等于「这条没了」⇒ agent 会把它当删除处理，
+            // 连带清掉内存里可能仍可用的旧 Key。注释里写的「跳过则 agent 保留现状」与
+            // 实际行为相反 —— 管理员改一个模型的 Key，会让另一个密钥解不开的模型从 agent 消失。
+            //
+            // 这里改为**整次推送作废**：宁可这次不同步（列表显示 PENDING、可用 /sync 重试），
+            // 也不能静默删掉 agent 里的模型。管理员重填 Key 后再推即自愈。
+            List<String> undecryptable = new java.util.ArrayList<>();
             List<Map<String, Object>> models = all.stream().map(m -> {
-                // 解密失败的行整条跳过：apiKey 传空串的语义是「清掉 agent 覆盖、回到环境变量」，
-                // 在「密钥被更换」的场景下那会把 agent 内存里可能仍可用的旧 Key 也抹掉。
-                // 跳过则 agent 保留现状，管理员重填 Key 后再推送即自愈。
                 String plainKey;
                 try {
                     plainKey = keyCodec.decrypt(m.getApiKey());
                 } catch (IllegalStateException e) {
-                    log.warn("模型 {} 的 API Key 解密失败，本次推送跳过该条（agent 保留旧配置）：{}",
-                            m.getProviderKey(), e.getMessage());
+                    undecryptable.add(m.getProviderKey() + "（" + e.getMessage() + "）");
                     return null;
                 }
                 if (plainKey == null || plainKey.isBlank()) {
@@ -664,6 +738,13 @@ public class ModelConfigService {
                 o.put("isDefault", Boolean.TRUE.equals(m.getIsDefault()));
                 return o;
             }).filter(java.util.Objects::nonNull).toList();
+            if (!undecryptable.isEmpty()) {
+                // 整次推送作废（见上方注释）：agent 的 apply 是全量替换，少推一条 = 删一条。
+                log.error("模型配置本次不推送：{} 个模型的 API Key 解密失败（密钥被更换或密文损坏），"
+                                + "推送会导致 agent 侧删除这些模型。管理员重填 Key 后再保存/补推即恢复：{}",
+                        undecryptable.size(), undecryptable);
+                return false;
+            }
             String body = objectMapper.writeValueAsString(Map.of("models", models, "default", defaultKey()));
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(agentBaseUrl + "/internal/v1/models/apply"))

@@ -116,25 +116,25 @@ class Settings(BaseModel):
 
 
 def _load() -> Settings:
+    # ⚠ 2026-12-05：这里原来只显式传了 15 个键，其余字段（AIOS_WEB_SEARCH / AIOS_WEB_TIMEOUT /
+    # AIOS_SEARCH_ALLOW_CONSENSUS / AIOS_AGGREGATE 等）全部落到 Field 默认值 ——
+    # **环境变量对它们完全不生效**，运维在 .env 里写了等于没写（典型「配置改了不生效」）。
+    # 现在改成按 alias 全量读取：alias 就是环境变量名，取不到才回落字段默认值。
+    # 例外：SERVICE_JWT_SECRET 必须用 `or DEV_SECRET`（见下方注释）。
+    kwargs: dict[str, object] = {}
+    for name, field in Settings.model_fields.items():
+        alias = field.alias or name
+        if alias in os.environ:
+            kwargs[alias] = os.environ[alias]
+    # SERVICE_JWT_SECRET 必须在 kwargs **之后**覆盖回去：它在 kwargs 里出现（.env 里写了
+    # 空串）时会把下面的 `or` 回落结果盖掉，鉴权就变成「失败关闭」⇒ 全站 /internal/v1/* 一起 401。
     return Settings(
         **{
+            **kwargs,
             # ⚠ 这里**不能**写 os.getenv("SERVICE_JWT_SECRET", "")：显式传空串会覆盖字段默认值，
             # 而 verify() 对空密钥是「失败关闭」⇒ 全站 /internal/v1/* 一起 401。
             # 2026-10-18 实测踩到：加了鉴权后 Java → agent 全链路直接 401，配置默认值形同虚设。
             "SERVICE_JWT_SECRET": os.getenv("SERVICE_JWT_SECRET") or DEV_SERVICE_JWT_SECRET,
-            "AIOS_SERVER_BASE_URL": os.getenv("AIOS_SERVER_BASE_URL", "http://aios-server:8080"),
-            "MODEL_DEFAULT": os.getenv("MODEL_DEFAULT", "echo"),
-            "AGENT_STREAM": os.getenv("AGENT_STREAM", "true"),
-            "AGENT_PARALLEL_TOOLS": os.getenv("AGENT_PARALLEL_TOOLS", "true"),
-            "AGENT_MAX_CONCURRENCY": os.getenv("AGENT_MAX_CONCURRENCY", "4"),
-            "PG_DSN": os.getenv("PG_DSN", ""),
-            "AIOS_HITL": os.getenv("AIOS_HITL", "false"),
-            "AIOS_CHECKPOINT_URL": os.getenv("AIOS_CHECKPOINT_URL", ""),
-            "AIOS_MCP_HUB": os.getenv("AIOS_MCP_HUB", "false"),
-            "AIOS_MCP_TIMEOUT": os.getenv("AIOS_MCP_TIMEOUT", "8.0"),
-            "HOST": os.getenv("HOST", "0.0.0.0"),
-            "PORT": os.getenv("PORT", "8000"),
-            "LOG_LEVEL": os.getenv("LOG_LEVEL", "INFO"),
         }
     )
 

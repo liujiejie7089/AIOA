@@ -4594,7 +4594,15 @@ const API = {
           // 通用表单暂停帧：模型需要结构化数据才能继续（如提交请假/报销单）。
           // 与 need_clarification 同属暂停帧（暂停时不发 run.completed），选完即 return，
           // 立刻把表单交出去，不等连接自然关闭。前端只渲染、不做取数决策（Java 补全 fields）。
-          const p = safeJson(ev.data); if(h.onForm) h.onForm(p); return;
+          // ⚠ 定义查不到的帧带 error（Java 侧 needFormHasError 会放行让 run 正常收尾），
+          // 此时**不能**再渲染一张空表单卡把用户卡住 —— 2026-12-05 审查发现：这里原先
+          // 无条件 onForm(p)，用户看到空表单、run 却已 SUCCEEDED，只能刷新页面。
+          const p = safeJson(ev.data);
+          if(p && p.error){
+            if(!_sseErr){ _sseErr = sseError(ev.data); h.onError(_sseErr); }
+            return;
+          }
+          if(h.onForm) h.onForm(p); return;
         }else if(ev.event === 'need_confirm'){
           // 确认暂停帧（request_confirm）：模型要用户对某个不可逆动作做二选一决策。
           // 同属暂停帧 ⇒ 后端已把 run 置 WAITING_INPUT，本轮 SSE 到此为止，处理完即 return。
@@ -4613,7 +4621,17 @@ const API = {
           const p = safeJson(ev.data);
           try{ if(h.onSuggestWorker) h.onSuggestWorker(p); }catch(e){ console.warn('onSuggestWorker failed', e); }
         }else if(ev.event === 'run.completed'){
-          // usage 已在 message.completed 分支上报过，这里不再重复触发，避免消耗行输出两条
+          // usage 已在 message.completed 分支上报过，这里不再重复触发，避免消耗行输出两条。
+          // ⚠ 但**不能直接 return**：run.completed 帧里还挂着两类前端要用的信息 ——
+          //   · suggest.worker / deliveryComplete 等同批到达的尾部附加数据；
+          //   · 内容安全「仅风险提示」的 error（ev.data 带 error 且 content 已在
+          //     message.completed 正常展示）—— 直接 return 会把它当成功，用户看不到风险提示。
+          // 2026-12-05 审查发现：这里原本无条件 return，尾部信息被整批丢弃。
+          const p = safeJson(ev.data);
+          if(p && p.error && !_sseErr){
+            _sseErr = sseError(ev.data);
+            try{ h.onError(_sseErr); }catch(e){ console.warn('onError failed', e); }
+          }
           return;
         }else if(ev.event === 'error'){
           /* 统一错误帧（docs/73）：{code,category,message,suggestion,errorId,retryable}。

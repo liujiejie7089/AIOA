@@ -49,6 +49,11 @@ class RunState(TypedDict, total=False):
     allow_tools: bool            # 本次 agent 调用是否挂工具（达到上限后为 False）
     pending_calls: list[dict]    # 本轮模型给出的 tool_calls
     content_parts: list[str]     # 正文分片（累计）
+    # 被判为「中间轮过程独白 / 非交付内容」而从 content_parts 剔除的正文（2026-12-05）。
+    # 正常情况下它们只进思考过程；但若最后一轮模型仍带 tool_calls，剔除后可能**一段正文
+    # 都不剩** ⇒ finalize 只能落「已完成的工具查询结果」+「本轮回答不完整」，用户拿不到答案。
+    # 留着它，finalize 在零正文时回退到最后一段（已清过内部术语），比工具清单有价值得多。
+    dropped_mid_text: list[str]
     tool_calls_log: list[dict]   # 工具调用日志（回传前端）
     mcp_breakers: dict           # MCP 连接器熔断态：{server: {consecutive_failures, tripped}}
                                  # 一次 run 内跨轮累计；连续失败达阈值后同 server 调用直接短路

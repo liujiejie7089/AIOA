@@ -26,7 +26,8 @@ from aios_ai import aggregate as aggregate_tool
 from aios_ai.config import settings
 from aios_ai.contracts import RunRequest
 from aios_ai.graph import delivery
-from aios_ai.graph.answer_sanitize import strip_internal_jargon
+from aios_ai.graph.answer_sanitize import (
+    strip_internal_jargon, strip_internal_rules, strip_process_recap)
 from aios_ai.graph.dsml_sieve import DsmlThinkSieve, strip_dsml
 from aios_ai.guard import WallClock, check_text_len
 from aios_ai.intent import intake as worker_intake
@@ -478,6 +479,41 @@ _CALL_TEXT_SIG_RE = re.compile(
     r"|<\s*/?\s*[|｜][^<>]{0,40}\bDSML\b|[|｜]\s*DSML",
     re.I | re.S)
 _TAG_CALL_RE = re.compile(r"<function_call>.*?</function_call>", re.S | re.I)
+
+# 「过程独白」特征（2026-12-05 真机）：模型在**还要继续调工具**的中间轮，会把
+# 「我需要联网搜索…让我重新搜索」这类计划写进 content。它不是调用文本（_CALL_TEXT_SIG_RE
+# 抓不到），也不是 DSML，于是原样进了 message.delta 与 content_parts —— 用户看到的
+# 回答开头是一屏「我要去搜索了」，真正的答案被挤到后面，且落库口径同样被污染。
+#
+# 判据要求「第一人称意图 + 检索动作」同时出现，缺一不判：
+#   · 只看动作词会误杀「下面介绍几个搜索工具的使用场景」这类正常正文；
+#   · 只看第一人称会误杀「我们需要更多数据支撑」这类正常结论。
+# 且只在**本轮开头**（前 _PLANNING_WINDOW 字）判定 —— 答案正文里出现「下面我介绍一下」
+# 不算独白，答案后面引用检索过程也不该被整轮压掉。
+_PLANNING_WINDOW = 60
+# 开头扣住多少字再做独白判定：够覆盖「我需要联网搜索一下」这类最短独白，
+# 又不拖慢正常回答的首字（14 字约 2~3 个上游分片）。
+_PLANNING_HOLD = 14
+# 但**不能无条件扣**：真机上游分片很碎，无条件攒够 14 字会把「你好」「世界」两片
+# 合成一片下发，破坏 message.delta 与上游分片的一对一契约（前端打字机效果跟着变，
+# 2026-11-28 已踩过一次）。只有开头**可能是**独白（第一人称意图）时才暂扣。
+_PLANNING_START_RE = re.compile(r"^\s*(?:我|让|现|接|let\b|i\b|i')", re.I)
+_PLANNING_SIG_RE = re.compile(
+    r"(?:我|让我|我来|我先|我需要|我要|现在我|接下来我|我将)[^。\n！？]{0,14}?"
+    r"(?:联网搜索|搜索一下|检索一下|重新搜索|再搜索|换个词|搜索|检索|查询|抓取|调用工具|查一下"
+    r"|找到|获取|查证|核实|查阅|访问|翻一下)"
+    r"|(?:let me|i need to|i'll|i will)\s+(?:search|look up|fetch|query|google|find)",
+    re.I | re.S)
+
+
+def _looks_like_planning(text: str) -> bool:
+    """本轮正文开头是否是「宣告即将去检索」的过程独白。"""
+    head = (text or "")[:_PLANNING_WINDOW]
+    if not head.strip():
+        return False
+    return bool(_PLANNING_SIG_RE.search(head))
+
+
 # 流式期间先攒够这么多字符再决定发不发（够看出是不是调用文本，又不至于让用户等太久）
 _STREAM_HOLD = 40
 # 正文开头**可能是**调用表达式的前缀：只有这种开头才暂扣，普通中文/英文照常逐片下发。
@@ -925,11 +961,17 @@ async def agent(state: dict) -> dict:
                         req.run_id, MAX_SEARCH_ROUNDS, len(kept))
             use_tools = kept
             if messages:
-                messages[0]["content"] = (messages[0].get("content") or "") + SEARCH_LIMIT_NOTE
+                # 只追加一次：agent 节点在搜索用尽后还会被自环回来（补齐轮 / 追问轮），
+                # 无条件 append 会让同一段声明在 system 里堆 N 份（实测连堆 5 份），
+                # 既吃 token 又让模型以为「上限」被反复强调。2026-12-05 审查发现。
+                head = messages[0].get("content") or ""
+                if "【联网检索已达上限】" not in head:
+                    messages[0]["content"] = head + SEARCH_LIMIT_NOTE
 
     # 流式开关：全局设置打开，且**该模型配置允许流式**（管理端/用户端可关，兼容不支持 SSE 的网关）
     stream = bool(settings.agent_stream) and bool(getattr(provider, "stream_enabled", True))
     content_parts = list(state.get("content_parts") or [])
+    dropped_mid_text = list(state.get("dropped_mid_text") or [])
     usage = dict(state.get("usage") or {"prompt_tokens": 0, "completion_tokens": 0,
                                         "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 0})
 
@@ -1002,12 +1044,14 @@ async def agent(state: dict) -> dict:
         u: dict = {}
         round_text = ""
         suppressed_body = False   # 本轮正文因「模型把调用写成正文」被抑制，不能直接算交付
+        planning_suppressed = False  # 本轮正文开头是「我需要联网搜索…」过程独白，已压住
         if stream:
             round_parts: list[str] = []
             round_reason: list[str] = []   # 本轮思维链全文（仅供日志/排障，不外发聚合版）
             buf = ""            # 已收但尚未决定可见性的正文
             emitted = 0         # buf 里已经发出去的长度
             suppress = False    # 命中「调用文本」特征后，本轮正文不再外发
+            planning_checked = False  # 开头独白判定只做一次（窗口内没命中就不再判）
             think_sieve = DsmlThinkSieve()  # 流式筛掉 DSML 工具调用标记，只留真推理文字
             async for item in _post_stream(http, provider, api_key, messages, use_tools, temperature):
                 if item[0] == "think":
@@ -1034,6 +1078,23 @@ async def agent(state: dict) -> dict:
                         suppressed_body = True
                         logger.warning("正文里出现工具调用文本，本轮正文停止外发（等救援）")
                         continue
+                    # 开头先扣一小段，专门用来判「过程独白」：特征要求「人称 + 检索动作」
+                    # 同时出现，而「我需要联网搜索」这类开头只有 7~8 个字 —— 不先扣住，
+                    # 第一片就以 message.delta 发给用户了，再判定已经收不回来。
+                    # 只在开头疑似独白时扣，普通回答照常逐片下发（见 _PLANNING_START_RE）。
+                    if emitted == 0 and len(buf) < _PLANNING_HOLD and _PLANNING_START_RE.match(buf):
+                        continue
+                    if not planning_checked:
+                        planning_checked = True
+                        if _looks_like_planning(buf):
+                            # 本轮正文是「我先去联网搜索…」的计划独白（2026-12-05 真机）。
+                            # 不外发、不进 content_parts；收口处按本轮是否有 tool_calls
+                            # 决定转进「思考过程」还是走补齐（见下方 stream 收口段）。
+                            planning_suppressed = True
+                            suppress = True
+                            logger.warning("正文开头是过程独白（宣告即将检索），本轮正文停止外发：%s",
+                                           buf[:_PLANNING_WINDOW].replace("\n", " "))
+                            continue
                     # 开头可能是调用表达式时先扣住，攒够 _STREAM_HOLD 再判；否则照常下发
                     if emitted == 0 and len(buf) < _STREAM_HOLD and _looks_like_call_start(buf):
                         continue
@@ -1121,15 +1182,58 @@ async def agent(state: dict) -> dict:
         # 内部术语清洗**无条件执行**：最终回答轮 calls 为空，不能只在 _strip_call_text
         # 里做——否则用户看到的正是最终回答里的 mcp__ 工具名与「接口直接返回」。
         cleaned = strip_internal_jargon(cleaned)
+        # 系统提示词规则名（【联网检索已达上限】/分支 C…）与开头的检索过程复述段落：
+        # 用户要的是答案，不是内部机制名与检索日志（2026-12-05 真机，提示词压不住）。
+        # **只在最终交付轮做**（calls 为空）：中间轮正文本来就不进正文通道，
+        # 而在中间轮剥离开头段落会破坏「上一轮说了什么」的上下文一致性。
+        if not calls:
+            cleaned = strip_internal_rules(cleaned)
+            cleaned = strip_process_recap(cleaned)
         if cleaned != round_text:
             round_text = cleaned
-        if len(round_text) > emitted:
+        if planning_suppressed:
+            # 本轮正文开头是「我需要联网搜索…」的过程独白（流式里已压住，未外发）。
+            # 按本轮**是否真的还要调工具**分两种收口，绝不能一律丢掉：
+            #   · 有 calls ⇒ 确认是中间轮：独白不是交付，转进「思考过程」让用户在
+            #     思考模式下看到模型在做什么（上游没给 reasoning_content 时这里就是
+            #     唯一的思考来源），**不进 content_parts** —— 落库/引用/计费口径保持干净。
+            #   · 无 calls ⇒ 判定误杀（真正的答案开头恰好长得像独白）：正文已被压住，
+            #     界面会空着，所以置 suppressed_body 走既有补齐轮把它接着写完。
+            if calls:
+                if round_text.strip():
+                    _emit("think.delta", {"text": round_text})
+                    dropped_mid_text.append(round_text)
+                logger.info("run %s: 中间轮过程独白已转进思考过程（%d 字），不进正文",
+                            req.run_id, len(round_text))
+                round_text = ""
+            else:
+                # **误杀**（最终回答的开头恰好长得像独白，如「好的，我来帮你查一下这个政策」）。
+                # 这里不能置 suppressed_body 走补齐：补齐 2 轮仍不达标时 finalize 会追加
+                # 「【本轮回答不完整】上面的文字不得当作结果使用」，用户从头到尾看不到那句
+                # 真实答案 —— 误杀代价远大于漏放一句独白。所以解除抑制、把正文补发出去。
+                logger.warning("run %s: 最终轮正文开头疑似过程独白，但本轮无工具调用 ⇒ 判为误杀，"
+                               "解除抑制并补发正文（%d 字）", req.run_id, len(round_text))
+                planning_suppressed = False
+        elif calls and round_text.strip():
+            # 兜底（2026-12-05 真机）：开头判据只覆盖本轮**前 60 字**，而模型常常是
+            # 「先说 web_fetch 抓取失败」→ 40 字之后才冒出「我将立即执行新一轮联网搜索」。
+            # 这类后续独白开头判据抓不到，流式里也已经发给用户收不回来了 —— 但**落库、
+            # 引用抽取、计费、上下文里的最终交付**不能带着它。所以只要本轮确实还要调工具
+            # （calls 非空），本轮正文一律不算交付：转进思考过程、不进 content_parts。
+            # 界面那部分残留靠提示词约束（禁止在调用轮写过程说明）从源头压掉。
+            _emit("think.delta", {"text": round_text})
+            dropped_mid_text.append(round_text)
+            logger.info("run %s: 中间轮正文（%d 字）非交付内容，已转进思考过程、不进正文",
+                        req.run_id, len(round_text))
+            round_text = ""
+        if len(round_text) > emitted and not planning_suppressed:
             # 补发段与收口同口径：先整块删、再逐标记删，避免把 suppress 扣住后
             # 残留的半截标记或参数值碎片补回前端（用户二次截图「数据返回格式问题」）。
             tail = strip_dsml(_drop_dsml_blocks(round_text[emitted:]))
             if tail:
                 _emit("message.delta", {"text": tail})
-        content_parts.append(round_text)
+        if round_text:
+            content_parts.append(round_text)
     elif not calls:
         # 非流式：该 message 即最终回答，本地切片为 delta（保持事件契约）。
         # 与流式收口同口径先清 DSML 整块/调用文本再下发：模型把整段 DSML 调用
@@ -1253,6 +1357,7 @@ async def agent(state: dict) -> dict:
         "allow_tools": allow_tools,
         "pending_calls": calls,
         "content_parts": content_parts,
+        "dropped_mid_text": dropped_mid_text,
         "usage": usage,
         "messages": messages,
         # 完成判定：每次都写回，避免上一轮的 pending=True 残留导致自环停不下来
@@ -1616,6 +1721,18 @@ async def finalize(state: dict) -> dict:
     # 且因补齐轮数没用尽，连「未完成」都不标注 —— 用户拿到一份工具清单却看到 SUCCEEDED。
     # 故用 fallback_only 记下来，收口判定时一律视为不达标并如实标注。
     fallback_only = False
+    if not content and state.get("dropped_mid_text"):
+        # 最后一轮模型仍带 tool_calls，本轮正文被判为「中间轮内容」剔掉了 ⇒ content_parts 空。
+        # 宁可回退到被剔除的正文（已清过内部术语），也不要落「工具查询结果清单」——
+        # 那是 2026-12-05 真机实测的退化：用户拿到一份 web_search 成功/失败清单 + 未完成标注，
+        # 一个字的答案都没有。取最后一段（最接近收尾的那轮）。
+        rescued = [t for t in (state.get("dropped_mid_text") or []) if str(t).strip()]
+        if rescued:
+            content = str(rescued[-1]).strip()
+            logger.warning("零正文但有 %d 段被剔除的中间轮正文 ⇒ 回退到最后一段（%d 字）",
+                           len(rescued), len(content))
+            for ch in content:
+                _emit("message.delta", {"text": ch})
     if not content and tool_calls_log:
         # 工具轮数用尽仍未产出正文：汇总已获取的数据（保留信息量，但不许冒充成稿）
         fallback_only = True
