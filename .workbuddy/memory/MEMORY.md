@@ -46,6 +46,9 @@
 | **四川非遗租户 UI 改版** | `user-client/index.html` 熊猫形象(assets/feiyi-panda.webp 27KB)+CSS 富动效 · 四卡隐藏改连接器场景卡 · `applyTenantTheme._origSrc/_waveTimer` · `_verify_feiyi_ui_revamp.py`(14) · 截图 `feiyi-ui-revamp-2026-12-02/` · pitfalls 133/134 · `2026-12-02` |
 | **本地非遗租户重建+统计口径bug** | `scripts/_seed_feiyi_tenant_local.py` tenant5(主键66)+机构+部门+scfy/000000 · `TenantController.list()` 用 getTenantId 非 id · `_verify_tenant_list_stats.py`(10) · 截图 `feiyi-tenant-rebuild-2026-12-03/` · pitfalls 135/136 · `2026-12-03` |
 | **回答内部术语出口清洗** | `answer_sanitize.py::strip_internal_jargon()` 删工具名/参数/接口话术 · `nodes.py` 流式出口无条件调 · 前端 onCompleted 用完成帧覆盖 · `_verify_no_internal_jargon.py`(4) · 截图 `no-internal-jargon-2026-12-03/` · pitfalls 137 · `2026-12-03` |
+| **租户重置密码/登录失效（主键≠tenant_id）** | `resetAdminPassword`/`changeStatus`/`AuthService.tenantNameOf` 三处把 sys_tenant 主键当业务号 ⇒ 404重置失败/停用账号没冻结/租户名"未知" · 统一 `resolveTenantId`+按 tenant_id 列查 · `_verify_tenant_id_mixup_fix.py`(10) · 截图 `tenant-reset-pwd-fix-2026-12-05/` · pitfalls 139 · commit 7e500ea · `2026-12-05` |
+| **非遗首页 v3 水墨栖熊猫+生产素材漏包** | `user-client/index.html` 九寨沟背景(assets/feiyi-jiuzhaigou.jpg)+熊猫92%瘦身(原105%突兀)+脚下三圈水面涟漪(idle呼吸/waving扩散)+「四川非遗 数字推广大使」竹简题签+金线回纹角花 · **已删熊猫四周四卡**(查询入口保留底部 chips) · `Dockerfile.server` 补 COPY assets(原来只 COPY index.html⇒生产图全404) · `_verify_feiyi_ui_revamp.py`(17) · 截图 `feiyi-ui-revamp-2026-12-02/` · pitfalls 138 · commit 2410653/4024214 · `2026-12-03` |
+| **蜀锦风 UI 统一（本地+生产同源）** | 结构/熊猫位置/按钮数/导航顺序/比例全不变，只换视觉 · 标题宋体深墨棕→朱砂渐变 · 副标题「四川非遗数据一键查 ・ 项目/传承人/工坊/保护区」 · 4 胶囊「查非遗/找传承人/看手工作坊/了解生态保护」加权 grid 单行 · 云纹/竹叶/芙蓉 6 装饰+宣纸纹理 · 输入栏暖金描边+蜀绣暗纹 · `_verify_feiyi_ui_revamp.py`(21) · 截图 `07-shujin-390/07-shujin-pc` · commit d320e22 · `2026-12-05` |
 
 ## 最常踩（全文见 iron-rules）
 

@@ -2413,3 +2413,29 @@ org_institution / org_department / org_member / org_member_account / tenant_reso
 `calls` 为空，若只在 `_strip_call_text` 里清洗会漏（和 DSML 整块删除同一个坑），必须显式
 无条件调用 `strip_internal_jargon`。★ 流式 delta 已发出无法撤回，前端 `onCompleted`
 必须用服务端完成帧 content（清洗后）覆盖 delta 累积文本，否则泄漏词留屏。
+
+## 138. 生产 H5 只 COPY index.html：assets 目录漏进镜像 ⇒ 图片全 404（本地正常）
+
+2026-12-03 非遗首页用九寨沟背景 + 熊猫图，两者走相对路径 `assets/*`。
+本地 5181 是单文件静态服务、直接读磁盘，截图全正常；但 `deploy/Dockerfile.server` 阶段 1
+只有 `COPY user-client/index.html /out/h5/index.html`，**没有 COPY assets 目录**。
+生产镜像 `/app/h5/` 里因此没有 `feiyi-panda.webp` / `feiyi-jiuzhaigou.jpg`，线上必然 404
+（此前熊猫改版在生产可能就没真正生效，只是没人用非遗租户登录去看）。
+修正：`COPY user-client/assets /out/h5/assets` + 构建期 `test -f` 断言，把"本地正常生产坏"
+这类问题降到构建期拦截。★ 通用教训：给自包含单文件 H5 新增任何相对路径素材，
+必须先查生产 Dockerfile 是否 COPY 了对应目录——本地实时服务会掩盖这个缺口。
+
+## 139. sys_tenant.id ≠ tenant_id：一个租户两套号，凡是用户表过滤都要归一
+
+2026-12-05 用户实测「四川非遗租户重置不了密码、登录异常」。四川非遗 id=66 / tenant_id=5，
+三处都把主键当业务号用：
+- `TenantController.resetAdminPassword`：列表返回主键 66，接口查 `u.tenant_id=66` ⇒ 404
+  「该租户没有租户管理员账号」（实测传 5 就成功）。
+- `changeStatus`：用 66 冻结账号 ⇒ 停用租户但账号仍 ENABLED（安全漏洞）。
+- `AuthService.tenantNameOf` / `tenantNameMatches`：`selectById(tenant_id=5)` 取错行或空
+  ⇒ 登录响应 tenantName 缺失、错误提示「租户『未知』」、按名称/编码匹配失效。
+★ 凡路径参数来自租户列表（主键）、下游按 `tenant_id` 归属过滤（sys_user / sys_user_role /
+org_* / tenant_resource_pool / connector_tenant_access 等），必须 `resolveTenantId()` 归一。
+坑 135 只修了 list 统计口径，没覆盖写接口，这次补齐。回归哨兵 `_verify_tenant_id_mixup_fix.py`(10)。
+★ 验证坑：pymysql 默认事务隔离，别 connections 写完后用旧 cursor 读判断"没生效"——
+要先 `conn.commit()` 刷新快照，否则误判成代码 bug。
