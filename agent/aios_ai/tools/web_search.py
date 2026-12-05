@@ -199,8 +199,13 @@ WEB_SEARCH_TOOL: dict = {
             "（每条 results[*].image 是结果缩略图，顶层 images 是相关原图；没有图就是空串/空列表）。"
             "用户要「找图片/配图/看看长什么样」时，把拿到的地址用 ![名称](地址) 原样写进回答。"
             "每条结果还带 score（0-1 相关性打分）、authority（是否权威站点）、matchedTerms（命中的检索词），"
-            "顶层 relevance 给出本次检索的整体判定（verdict=good/weak/irrelevant）与 advice，"
-            "**必须**据此决定是直接作答、改写检索词重查，还是如实说明检索不足。"
+            "以及 **sourceLevel（来源等级 1~6）与 sourceLevelName、reprint（是否转载）**："
+            "1 政府官网正式发文 > 2 权威行业协会/官方白皮书 > 3 权威主流媒体原创报道 > "
+            "4 企业官网产品页 > 5 百科词条 > 6 自媒体/财富号/转载文章。"
+            "**回答里每条事实都要标出来源等级；L4 企业宣传稿与 L5 百科不得作为唯一权威证据。**"
+            "顶层 relevance 给出本次检索的整体判定（verdict=good/weak/irrelevant）、advice、"
+            "bestLevel、onlyWeakEvidence（是否只有非权威来源）、needsOriginalCheck（关键事实是否需要抓原文核验），"
+            "**必须**据此决定是直接作答、改写检索词重查、抓原文核验，还是如实说明检索不足。"
             "需要正文细节时，对返回的链接再调用 web_fetch。"
         ),
         "parameters": {
@@ -833,6 +838,122 @@ def _is_authority(host: str) -> bool:
     return any(h == s or h.endswith("." + s) for s in _AUTHORITY_SUFFIXES)
 
 
+# --------------------------------------------------------------------------- 来源等级
+# 2026-12-05 用户明确要求：来源优先级从高到低，且回答里必须标出每条事实的来源等级。
+# 等级是**给模型用的决策依据**，不是打分项 —— 打分管「切不切题」，等级管「能不能当证据」。
+# 关键约束：百科（L5）与企业宣传稿（L4）**不能作为唯一权威证据**；自媒体/转载（L6）最低。
+SOURCE_LEVELS = {
+    1: "政府官网正式发文",
+    2: "权威行业协会/官方白皮书",
+    3: "权威主流媒体原创报道",
+    4: "企业官网产品页",
+    5: "百科词条",
+    6: "自媒体/财富号/转载文章",
+}
+SOURCE_LEVEL_NAMES = dict(SOURCE_LEVELS)
+# 「唯一权威证据」的下限：bestLevel >= 这个值就必须声明证据等级不足。
+_WEAK_EVIDENCE_LEVEL = 5
+
+# 来源等级 → **排序**加权（2026-12-05 用户要求：来源优先级从高到低）。
+# 真机实测原先只按相关性分数排序，会出现「L6 自媒体 0.76 排在 L1 政府原文 0.67 前面」，
+# 模型从上往下读就先吃到二手稿。
+# ⚠ 刻意**不改 score 本身**、只在排序时叠加：score 参与 good/weak/irrelevant 判定，
+# 一旦把它压低，borderline 查询会从 good 掉到 irrelevant ⇒ 触发缩短重查 ⇒ 把已经够用的
+# 结果（含图片）整个换掉（实测 test_run_search_falls_back_to_image_search_only_when_asked
+# 就是这么挂的）。等级只用来在相关性接近时把权威来源顶到前面。
+_LEVEL_BONUS = {1: 0.06, 2: 0.06, 3: 0.03}
+_WEAK_LEVEL_FACTOR = 0.85
+
+
+def _rank_key(result: dict) -> float:
+    """排序键：相关性分数 + 来源等级加权（等级只在切题结果之间起作用）。"""
+    score = float(result.get("score") or 0.0)
+    if score <= 0.0:
+        return score                     # 跑题结果不因来源权威而抬升
+    level = int(result.get("sourceLevel") or 6)
+    score += _LEVEL_BONUS.get(level, 0.0)
+    if level >= _WEAK_EVIDENCE_LEVEL:
+        score *= _WEAK_LEVEL_FACTOR
+    return score
+
+# L1：政府域名（gov.cn / gov / mil.cn）。政策原文只可能在这里。
+_GOV_SUFFIXES = ("gov.cn", "gov", "mil.cn")
+# L2：社团/科研/教育域名 + 明确是「白皮书/标准/公报/年鉴」这类官方容器。
+_ASSOC_SUFFIXES = ("org.cn", "ac.cn", "edu.cn")
+_ASSOC_HOSTS = (
+    "stats.gov.cn",            # 统计局虽然带 gov.cn，单独列是为了优先判 L1（顺序上 gov 先判）
+    "caict.ac.cn",             # 信通院
+    "cnnic.cn",                # CNNIC
+    "iresearch.com.cn",        # 艾瑞（商业研究机构，归 L2 偏宽，但白皮书有署名）
+)
+_OFFICIAL_DOC_RE = re.compile(
+    r"白皮书|蓝皮书|统计公报|统计年鉴|年度报告|发展报告|研究报告|行业标准|国家标准|"
+    r"团体标准|技术规范|标准定义|规划纲要|实施方案|指导意见|管理办法|实施细则|"
+    r"官方名单|公示名单|入选名单|目录")
+# L3：权威主流媒体（原创报道）。白名单而不是规则 —— 媒体域名没有统一后缀。
+_MAINSTREAM_MEDIA = (
+    "xinhuanet.com", "news.cn", "people.com.cn", "cctv.com", "cctv.cn", "cnr.cn",
+    "gmw.cn", "ce.cn", "stcn.com", "cs.com.cn", "cnstock.com", "cls.cn",
+    "caixin.com", "yicai.com", "jiemian.com", "thepaper.cn", "bjnews.com.cn",
+    "nbd.com.cn", "eeo.com.cn", "21jingji.com", "chinadaily.com.cn", "chinanews.com.cn",
+    "cyol.com", "workercn.cn", "sciencenet.cn", "stdaily.com", "chinanews.com",
+    "scdaily.cn", "scol.com.cn", "cqnews.net", "xhby.net", "zju.edu.cn",
+)
+# L5：百科词条。**永远不能当唯一权威证据**（词条本身可被任何人编辑）。
+_ENCYCLOPEDIA_HOSTS = (
+    "baike.baidu.com", "baike.so.com", "baike.sogou.com", "wikipedia.org",
+    "zh.wikipedia.org", "en.wikipedia.org", "britannica.com", "baike.com",
+    "wiki.mbalib.com", "moegirl.org.cn",
+)
+# L6：自媒体 / 财富号 / 聚合转载。
+_SELF_MEDIA_HOSTS = (
+    "baijiahao.baidu.com", "mp.weixin.qq.com", "zhuanlan.zhihu.com", "weibo.com",
+    "toutiao.com", "xueqiu.com", "eastmoney.com", "caifuhao.eastmoney.com",
+    "c.m.163.com", "dy.163.com", "sohu.com", "baijiahao.baidu.com",
+    "zhidao.baidu.com", "tieba.baidu.com", "douyin.com", "kuaibao.qq.com",
+    "new.qq.com", "163.com", "sina.com.cn", "ifeng.com", "qq.com",
+)
+# 转载标记：标题/摘要里明说「转载/转自/来源：XX网」—— 这类条目必须提示「未核验原文」。
+_REPRINT_RE = re.compile(r"转载|转自|来源[:：]\s*\S+网|原文刊发|【转】|编辑[:：]")
+
+
+def _host_matches(host: str, candidates) -> bool:
+    h = (host or "").lower()
+    if not h:
+        return False
+    return any(h == c or h.endswith("." + c) for c in candidates)
+
+
+def _source_level(result: dict, brand: str = "") -> tuple[int, bool]:
+    """判定来源等级与「是否转载」。
+
+    返回 (level, reprint)。未知站点一律给 6 —— 保守方向：宁可让模型声明证据等级不足，
+    也不把来路不明的页面当权威来源用。
+    """
+    host = _host_of(str(result.get("url") or ""))
+    title = str(result.get("title") or "")
+    snippet = str(result.get("snippet") or "")
+    blob = title + " " + snippet
+    reprint = bool(_REPRINT_RE.search(blob))
+    if _host_matches(host, _GOV_SUFFIXES):
+        return 1, reprint
+    if _host_matches(host, _ASSOC_HOSTS) or _host_matches(host, _ASSOC_SUFFIXES):
+        # 社团/科研域名：内容是官方容器（白皮书/标准/公报）才算 L2，否则仍按 L2 但会被
+        # 转载标记拖到 L6 —— 协会网站转载媒体报道的情况很常见。
+        return (6 if reprint else 2), reprint
+    if _host_matches(host, _ENCYCLOPEDIA_HOSTS):
+        return 5, reprint
+    if _host_matches(host, _MAINSTREAM_MEDIA):
+        # 主流媒体转载别人的稿子仍是二手来源：降一级并标转载，供模型声明「未核验原文」。
+        return (6 if reprint else 3), reprint
+    if brand:
+        # 品牌官网产品页：对自己产品是一手来源，但**不是行业权威**（L4）。
+        return 4, reprint
+    if _OFFICIAL_DOC_RE.search(title) and _host_matches(host, ("org.cn", "ac.cn", "edu.cn", "gov.cn")):
+        return 2, reprint
+    return 6, reprint
+
+
 def _score_result(result: dict, terms: list[str], site: str, query: str = "") -> dict:
     """给单条结果补 score / authority / matchedTerms / siteMatch（不改动原有字段）。
 
@@ -871,6 +992,7 @@ def _score_result(result: dict, terms: list[str], site: str, query: str = "") ->
     mirror = _is_mirror_page(result, query) and not authority and not brand
     if mirror:
         score *= 0.3          # 站内搜索镜像页：标题是查询原文，分数全靠这个假象
+    level, reprint = _source_level(result, brand)
     out = dict(result)
     out["score"] = round(min(1.0, score), 3)
     out["authority"] = authority
@@ -878,46 +1000,84 @@ def _score_result(result: dict, terms: list[str], site: str, query: str = "") ->
     out["brandOfficial"] = bool(brand)
     out["mirrorPage"] = bool(mirror)
     out["matchedTerms"] = matched[:8]
+    # 来源等级（2026-12-05 用户要求）：模型必须据此标注每条事实的来源等级，
+    # 且 L5（百科）/ L4（企业宣传稿）不得作为唯一权威证据。
+    out["sourceLevel"] = level
+    out["sourceLevel"] = level
+    out["sourceLevelName"] = SOURCE_LEVEL_NAMES[level]
+    out["reprint"] = reprint
     return out
 
 
 def _judge(scored: list[dict]) -> dict:
-    """整体判定：good / weak / irrelevant + 给模型的一句话建议。"""
+    """整体判定：good / weak / irrelevant + 给模型的一句话建议。
+
+    另给来源等级汇总（2026-12-05 用户要求）：bestLevel / levelCounts / onlyWeakEvidence /
+    needsOriginalCheck —— 模型据此决定「能不能当权威证据」「要不要 web_fetch 抓原文核验」。
+    """
+    levels = [int(r.get("sourceLevel") or 6) for r in scored]
+    best = min(levels) if levels else 6
+    level_counts: dict[str, int] = {}
+    for lv in levels:
+        key = str(lv)
+        level_counts[key] = level_counts.get(key, 0) + 1
+    reprints = sum(1 for r in scored if r.get("reprint"))
+    # 最高等级也只是百科/企业稿/自媒体 ⇒ 没有权威证据，必须让模型声明。
+    only_weak = bool(scored) and best >= _WEAK_EVIDENCE_LEVEL
+    # 有转载条目且最高等级不是 L1 ⇒ 关键事实需要抓原文核验（政策批次/名单/报告数据尤其）。
+    needs_original = bool(scored) and (reprints > 0 or best >= 3)
+
     if not scored:
         return {"verdict": "irrelevant", "max": 0.0, "avg": 0.0, "goodCount": 0,
-                "authorityCount": 0,
+                "authorityCount": 0, "bestLevel": 6, "bestLevelName": SOURCE_LEVEL_NAMES[6],
+                "levelCounts": {}, "reprintCount": 0, "onlyWeakEvidence": True,
+                "needsOriginalCheck": False,
                 "advice": "本轮没有可用结果：必须改写检索词重查，或如实说明未检索到公开资料。"}
     scores = [float(r.get("score") or 0.0) for r in scored]
     mx = max(scores)
     avg = sum(scores) / len(scores)
     good = sum(1 for s in scores if s >= 0.45)
     auth = sum(1 for r in scored if r.get("authority"))
+    level_note = f"最高来源等级 L{best}（{SOURCE_LEVEL_NAMES[best]}）"
+    if only_weak:
+        level_note += "，**无权威来源**（百科/企业稿/自媒体不能作唯一证据，必须声明并给核验路径）"
+    if needs_original:
+        level_note += f"，有 {reprints} 条转载 ⇒ 关键事实须 web_fetch 抓原文核验"
     if mx >= 0.45:
         verdict = "good"
-        advice = ("已有切题结果：优先采用 score 高且 authority=true 的条目作答，"
-                  "并按数据源名称标注来源；细节不足时对高分行调用 web_fetch。")
+        advice = ("已有切题结果：优先采用 score 高且 sourceLevel 高（L1 政府 > L2 协会/白皮书 > "
+                  f"L3 主流媒体）的条目作答，逐条标注来源等级。{level_note}。")
     elif mx >= 0.2:
         verdict = "weak"
         advice = ("相关性偏低：改写检索词（核心主题词 + 权威定向词，必要时加 site: 限定）"
-                  "再查一轮，最多重试 2 轮；仍不足则按证据不足作答并说明局限。")
+                  f"再查一轮，最多重试 2 轮；仍不足则按证据不足作答并说明局限。{level_note}。")
     else:
         verdict = "irrelevant"
         advice = ("本轮结果与问题基本无关：不得据此作答，也不得判定「网上没有」——"
-                  "必须改写检索词重查（去掉噪声词、换核心主题词、加 site: 权威站点）。")
+                  "必须改写检索词重查（去掉噪声词、换核心主题词、加 site: 权威站点）。"
+                  f"{level_note}。")
     return {"verdict": verdict, "max": round(mx, 3), "avg": round(avg, 3),
-            "goodCount": good, "authorityCount": auth, "advice": advice}
+            "goodCount": good, "authorityCount": auth, "advice": advice,
+            "bestLevel": best, "bestLevelName": SOURCE_LEVEL_NAMES[best],
+            "levelCounts": level_counts, "reprintCount": reprints,
+            "onlyWeakEvidence": only_weak, "needsOriginalCheck": needs_original}
 
 
 def _log_eval(query: str, site: str, terms: list[str], scored: list[dict], verdict: dict) -> None:
     """评估日志（用户要求分开打印）：检索词 / 每条打分 / 分支判定理由。"""
     logger.info("[search-eval] 检索词=%s site=%s 词项=%s", query, site or "-", terms)
     for i, r in enumerate(scored, 1):
-        logger.info("[search-eval] #%d score=%s authority=%s siteMatch=%s host=%s title=%s",
-                    i, r.get("score"), r.get("authority"), r.get("siteMatch"),
+        logger.info("[search-eval] #%d score=%s level=L%s(%s) reprint=%s authority=%s "
+                    "siteMatch=%s host=%s title=%s",
+                    i, r.get("score"), r.get("sourceLevel"), r.get("sourceLevelName"),
+                    r.get("reprint"), r.get("authority"), r.get("siteMatch"),
                     _host_of(str(r.get("url") or "")) or "-", str(r.get("title") or "")[:60])
-    logger.info("[search-eval] 判定=%s max=%s avg=%s good=%s authority=%s 理由=%s",
+    logger.info("[search-eval] 判定=%s max=%s avg=%s good=%s authority=%s bestLevel=L%s "
+                "onlyWeak=%s needsOriginal=%s 理由=%s",
                 verdict.get("verdict"), verdict.get("max"), verdict.get("avg"),
-                verdict.get("goodCount"), verdict.get("authorityCount"), verdict.get("advice"))
+                verdict.get("goodCount"), verdict.get("authorityCount"),
+                verdict.get("bestLevel"), verdict.get("onlyWeakEvidence"),
+                verdict.get("needsOriginalCheck"), verdict.get("advice"))
 
 
 
@@ -1039,10 +1199,52 @@ async def run_search(query: str, count: int = 6, top_k: int | None = None) -> di
             if better and upgraded:
                 retry["rewrittenFrom"] = q
                 retry["rawQuery"] = raw
-                return retry
+                data = retry
+                break
             # 候选用尽前若已不是「跑题」，就停手，别为提分继续打请求
             if retry_verdict != "irrelevant":
                 break
+
+    # —— 官方文件 / 专项报告 / 标准定义：自动补 site 定向检索（最多两轮）——
+    # 2026-12-05 用户要求：这三类问题泛检索常只拿到转载摘要与自媒体解读，模型会拿二手稿
+    # 当权威。这里在工具侧补 site:gov.cn / site:org.cn，接受条件是**来源等级真的变好**
+    # （bestLevel 变小），而不是分数变高 —— 定向检索的相关性分数天然偏低。
+    # 两轮都拿不到更权威的来源时，把 officialSearch 标记留给模型，由提示词要求它
+    # 给「公开渠道未找到 + 核验路径」而不是硬编。
+    #
+    # ⚠ 必须放在缩短重查**之后**、且不能被它提前 return 跳过：缩短重查解决的是「跑题」，
+    # 定向检索解决的是「来源不够权威」，两者正交；先 return 就会让政策类问题永远拿不到
+    # 政府原文（单测 test_official_search_* 锁定）。
+    official_cands = _official_queries(q)
+    base_level = int((data.get("relevance") or {}).get("bestLevel") or 6)
+    # 只有**首查缺权威来源**（bestLevel ≥ 4，即没有 L1~L3）才值得补 site 定向检索。
+    # 首查已经拿到政府原文 / 协会白皮书 / 主流媒体原创（L1~L3）时再打两轮纯属浪费请求，
+    # 还会把已经够用的结果换掉（单测 test_run_search_does_not_retry_when_relevant 锁定
+    # 「已有 mohrss.gov.cn 就绝不能再出现 site: 查询词」）。
+    # 这也让「判 good 就不重查」的原语义保持不变 —— 定向检索只在来源等级不足时介入。
+    if official_cands and base_level >= _OFFICIAL_NEED_LEVEL:
+        rounds = 0
+        for cand in official_cands[:_MAX_OFFICIAL_ROUNDS]:
+            rounds += 1
+            try:
+                targeted = await _search_once(cand, limit)
+            except RuntimeError as exc:
+                logger.info("[search-eval] 官方定向检索失败 query=%s：%s", cand, exc)
+                continue
+            t_rel = targeted.get("relevance") or {}
+            t_level = int(t_rel.get("bestLevel") or 6)
+            t_verdict = t_rel.get("verdict")
+            logger.info("[search-eval] 官方定向检索 %s→%s bestLevel L%s→L%s verdict=%s",
+                        q, cand, base_level, t_level, t_verdict)
+            if t_level < base_level and t_verdict != "irrelevant":
+                targeted["rewrittenFrom"] = q
+                targeted["rawQuery"] = raw
+                targeted["officialSearch"] = {"rounds": rounds, "site": _split_site(cand)[1],
+                                              "improved": True}
+                return targeted
+        data["officialSearch"] = {"rounds": rounds, "improved": False,
+                                  "sites": list(_OFFICIAL_SITES),
+                                  "note": "已做官方站点定向检索，未找到更权威的原文来源"}
     return data
 
 
@@ -1096,6 +1298,44 @@ _GENERIC_TERMS = frozenset({
     "案例", "落地", "建设", "发展", "项目", "中心", "大会", "论坛", "报告", "白皮书",
     "信息", "数据", "智能", "智慧", "数字", "行业", "产业", "市场", "企业", "机构",
 })
+
+# —— 官方文件 / 专项报告 / 标准定义意图（2026-12-05 用户要求）——
+# 用户问这三类东西时，泛检索很容易只拿到转载摘要和自媒体解读，模型就会拿二手稿当权威。
+# 这里在工具侧**自动补 site 定向检索**（最多两轮），失败后由提示词给「公开渠道未找到 + 核验路径」。
+_OFFICIAL_INTENT_RE = re.compile(
+    r"政策|文件|通知|办法|规定|条例|批次|名单|公示|目录|报告|白皮书|蓝皮书|"
+    r"标准|定义|规范|指南|规划|纲要|实施方案|指导意见|统计|口径|数据|"
+    r"官方|正式发布|印发|出台")
+# 定向站点：政府优先，其次社团/科研（协会白皮书、行业标准多在这里）。
+_OFFICIAL_SITES = ("gov.cn", "org.cn")
+_MAX_OFFICIAL_ROUNDS = 2
+# 首查 bestLevel 已经 ≤ 3（政府/协会白皮书/主流媒体原创）时不再补定向检索：
+# 定向检索的目的是**提升来源等级**，等级够用时多打两轮只会浪费请求（还会撞反爬）。
+_OFFICIAL_NEED_LEVEL = 4
+
+
+def _official_queries(query: str) -> list[str]:
+    """官方意图的 site 定向检索候选（最多 2 个，已带 site: 就原样返回空）。
+
+    为什么不复用 `_shorten_queries`：那里的候选是为「跑题」设计的（取最长词组），
+    这里是「切题但来源不够权威」，需要的是**同一个主题 + 权威站点限定**。
+    检索词主体取原查询去掉已有 site: 与口语前缀，控制在 2~4 个核心词量级。
+    """
+    plain, site = _split_site(query)
+    if site:
+        return []                       # 用户/模型已经限定过站点，不重复加
+    if not _OFFICIAL_INTENT_RE.search(plain):
+        return []
+    chunks = [c for c in _CJK_RE.findall(plain)
+              if len(c) >= 2 and c not in _STOP_TERMS and c not in _GENERIC_TERMS]
+    if not chunks:
+        return []
+    # 取最长的 2~3 个词组拼成主体（去掉泛词后剩下的才是主题）
+    core = " ".join(sorted(chunks, key=len, reverse=True)[:3])
+    core = core.strip()
+    if len(core) < 2:
+        return []
+    return [f"{core} site:{s}" for s in _OFFICIAL_SITES]
 
 
 def _shorten_query(query: str) -> str:
@@ -1432,7 +1672,8 @@ async def _search_once(q: str, limit: int) -> dict:
             logger.warning("web_search 附带图片搜索失败 query=%s：%s", q, exc)
     scored = [_score_result(r, terms, site, q) for r in merged]
     # 高分在前：模型从上往下读，弱模型尤其需要「第一条就是最该用的」。
-    scored.sort(key=lambda r: float(r.get("score") or 0.0), reverse=True)
+    # 排序键叠加来源等级（_rank_key），score 字段本身不变 —— 见 _rank_key 的注释。
+    scored.sort(key=_rank_key, reverse=True)
     scored = scored[:limit]
     verdict = _judge(scored)
     _log_eval(q, site, terms, scored, verdict)

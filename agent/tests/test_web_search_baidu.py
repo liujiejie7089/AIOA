@@ -643,3 +643,206 @@ def test_cache_failure_is_never_cached(monkeypatch):
     with pytest.raises(RuntimeError):
         asyncio.run(ws._search_once("文旅智能体", 8))
     assert not ws._search_cache, "失败不得写入缓存"
+
+
+# --------------------------------------------------------------------------- 来源等级
+# 2026-12-05 用户要求：来源优先级 1 政府 > 2 协会/白皮书 > 3 主流媒体 > 4 企业官网
+# > 5 百科 > 6 自媒体/转载；每条事实都要标等级；百科与企业稿不得作唯一权威证据。
+def _lv(url, title="标题", snippet=""):
+    r = {"url": url, "title": title, "snippet": snippet}
+    return ws._source_level(r)
+
+
+def test_level1_government():
+    assert _lv("https://www.mohrss.gov.cn/xxgk/2026.html")[0] == 1
+    assert _lv("https://www.gov.cn/zhengce/1.htm")[0] == 1
+
+
+def test_level2_association_and_research():
+    assert _lv("https://www.caict.ac.cn/report/1.html")[0] == 2
+    assert _lv("https://www.china-xxx.org.cn/news/1.html")[0] == 2
+
+
+def test_level3_mainstream_media():
+    assert _lv("https://www.xinhuanet.com/politics/1.htm")[0] == 3
+    assert _lv("https://www.thepaper.cn/newsDetail_1.html")[0] == 3
+
+
+def test_level5_encyclopedia_never_authoritative():
+    assert _lv("https://baike.baidu.com/item/文旅")[0] == 5
+    assert _lv("https://zh.wikipedia.org/wiki/文旅")[0] == 5
+
+
+def test_level6_self_media_and_aggregator():
+    assert _lv("https://baijiahao.baidu.com/s?id=1")[0] == 6
+    assert _lv("https://mp.weixin.qq.com/s/abc")[0] == 6
+    assert _lv("https://www.163.com/dy/article/1.html")[0] == 6
+
+
+def test_level4_brand_official_site():
+    r = {"url": "https://www.deepseek.com/news", "title": "DeepSeek", "snippet": ""}
+    assert ws._source_level(r, brand="deepseek")[0] == 4
+
+
+def test_reprint_downgrades_mainstream_media_to_level6():
+    """主流媒体转载别人的稿子仍是二手来源：降级并标 reprint，供模型声明「未核验原文」。"""
+    level, reprint = _lv("https://www.thepaper.cn/newsDetail_1.html",
+                         title="转载：某某报告发布", snippet="来源：某网")
+    assert level == 6, "转载必须降级"
+    assert reprint is True
+
+
+def test_reprint_flag_on_government_page_keeps_level1():
+    """政府站上的转载标记不影响等级（域名本身就是权威），但仍标 reprint 提醒核验。"""
+    level, reprint = _lv("https://www.gov.cn/a.htm", title="转载自某报")
+    assert level == 1
+    assert reprint is True
+
+
+def test_unknown_host_defaults_to_lowest_level():
+    """未知站点一律 L6 —— 保守方向：宁可声明证据不足，也不把来路不明当权威。"""
+    assert _lv("https://some-random-site.xyz/a")[0] == 6
+
+
+def test_score_result_carries_level_fields():
+    r = {"url": "https://www.gov.cn/zhengce/1.htm", "title": "2026年就业政策", "snippet": "政策"}
+    out = ws._score_result(r, ["就业", "政策"], "", "2026年就业政策")
+    assert out["sourceLevel"] == 1
+    assert out["sourceLevelName"] == "政府官网正式发文"
+    assert out["reprint"] is False
+
+
+def test_judge_flags_only_weak_evidence():
+    scored = [ws._score_result({"url": "https://baike.baidu.com/item/a", "title": "文旅AI",
+                                "snippet": "文旅"}, ["文旅"], "", "文旅AI"),
+              ws._score_result({"url": "https://baijiahao.baidu.com/s?id=1", "title": "文旅AI",
+                                "snippet": "文旅"}, ["文旅"], "", "文旅AI")]
+    v = ws._judge(scored)
+    assert v["bestLevel"] == 5
+    assert v["onlyWeakEvidence"] is True, "只有百科/自媒体时必须标记证据等级不足"
+    assert "无权威来源" in v["advice"]
+
+
+def test_judge_flags_needs_original_check_when_reprints_present():
+    scored = [ws._score_result({"url": "https://www.thepaper.cn/a.html",
+                                "title": "转载：2026年就业政策", "snippet": "来源：某网"},
+                               ["就业", "政策"], "", "就业政策")]
+    v = ws._judge(scored)
+    assert v["reprintCount"] == 1
+    assert v["needsOriginalCheck"] is True, "有转载条目时必须提示抓原文核验"
+    assert "web_fetch" in v["advice"]
+
+
+def test_judge_empty_marks_weak():
+    v = ws._judge([])
+    assert v["onlyWeakEvidence"] is True
+    assert v["bestLevel"] == 6
+
+
+# --------------------------------------------------------------------------- 官方定向检索
+def test_official_queries_triggered_for_policy_questions():
+    cands = ws._official_queries("2026年 就业政策 补贴")
+    assert cands, "政策类问题必须自动补 site 定向检索"
+    assert len(cands) <= ws._MAX_OFFICIAL_ROUNDS
+    assert any("site:gov.cn" in c for c in cands)
+    assert all("补贴" in c or "就业政策" in c for c in cands), "主体必须保留主题词"
+
+
+def test_official_queries_not_triggered_for_product_questions():
+    """给产品查询硬加 site:gov.cn 会把真正发布产品的企业页全挡掉（既有血泪）。"""
+    assert ws._official_queries("给我推荐一个文旅AI agent2.0") == []
+
+
+def test_official_queries_skip_when_site_already_given():
+    assert ws._official_queries("就业政策 site:gov.cn") == []
+
+
+def test_official_queries_drop_generic_terms():
+    cands = ws._official_queries("行业 报告 平台")
+    # 三个词全是泛词 → 主体为空 → 不生成定向查询（泛词单独检索必然跑题）
+    assert cands == []
+
+
+def test_official_search_replaces_when_level_improves(monkeypatch):
+    calls = {"n": 0}
+
+    async def _weak(q, limit):
+        calls["n"] += 1
+        if "site:" in q:
+            return "www.baidu.com", [{"url": "https://www.gov.cn/a.htm",
+                                      "title": "2026年就业政策通知", "snippet": "就业政策"}], ""
+        return "www.baidu.com", [{"url": "https://baijiahao.baidu.com/s?id=1",
+                                  "title": "2026年就业政策", "snippet": "就业政策"}], ""
+
+    async def _empty(q, limit):
+        return "www.bing.com", [], ""
+
+    monkeypatch.setattr(ws, "_engine_baidu", _weak)
+    monkeypatch.setattr(ws, "_engine_bing", _empty)
+    monkeypatch.setattr(ws, "_engine_360", _empty)
+    monkeypatch.setattr(ws, "_engine_sogou", _empty)
+
+    data = asyncio.run(ws.run_search("2026年就业政策补贴", 6))
+    assert data["relevance"]["bestLevel"] == 1, "定向检索找到政府原文后必须替换"
+    assert data.get("officialSearch", {}).get("improved") is True
+
+
+def test_official_search_marks_failure_when_no_better_source(monkeypatch):
+    async def _only_self_media(q, limit):
+        return "www.baidu.com", [{"url": "https://baijiahao.baidu.com/s?id=1",
+                                  "title": "2026年就业政策", "snippet": "就业政策"}], ""
+
+    async def _empty(q, limit):
+        return "www.bing.com", [], ""
+
+    for fn in ("_engine_baidu", "_engine_bing", "_engine_360", "_engine_sogou"):
+        monkeypatch.setattr(ws, fn, _only_self_media if fn == "_engine_baidu" else _empty)
+
+    data = asyncio.run(ws.run_search("2026年就业政策补贴", 6))
+    os_ = data.get("officialSearch") or {}
+    assert os_.get("improved") is False, "定向检索没找到权威原文时必须留下标记"
+    assert "未找到" in (os_.get("note") or "")
+
+
+# ------------------------------------------------------------------ 来源等级参与排序
+# 真机实测（2026-12-05）：只按相关性分数排序时「L6 自媒体 0.76」会排在
+# 「L1 政府原文 0.67」前面，模型从上往下读就先吃到二手稿。
+def test_rank_key_puts_authoritative_source_above_higher_scoring_self_media():
+    gov = {"score": 0.67, "sourceLevel": 1}
+    self_media = {"score": 0.76, "sourceLevel": 6}
+    assert ws._rank_key(gov) > ws._rank_key(self_media), \
+        "来源等级必须参与排序：L1 政府原文要压过分数更高的 L6 自媒体"
+
+
+def test_rank_key_does_not_lift_off_topic_results():
+    """跑题结果（score=0）不得因为来源权威而被抬起来。"""
+    assert ws._rank_key({"score": 0.0, "sourceLevel": 1}) == 0.0
+
+
+def test_rank_key_does_not_change_score_field():
+    """等级加权只影响排序键，绝不能改 score —— score 参与 good/weak/irrelevant 判定，
+    压低它会让 borderline 查询掉到 irrelevant ⇒ 触发缩短重查 ⇒ 把够用的结果整个换掉。"""
+    r = {"url": "https://baijiahao.baidu.com/s?id=1", "title": "就业政策", "snippet": "就业政策"}
+    scored = ws._score_result(r, ws._query_terms("就业政策"), "")
+    before = scored["score"]
+    ws._rank_key(scored)
+    assert scored["score"] == before
+
+
+def test_run_search_orders_by_level_aware_rank(monkeypatch):
+    async def _mixed(q, limit):
+        return "www.baidu.com", [
+            {"url": "https://baijiahao.baidu.com/s?id=1",
+             "title": "2026年就业政策 就业政策 就业政策", "snippet": "就业政策 就业政策"},
+            {"url": "https://www.gov.cn/a.htm",
+             "title": "2026年就业政策通知", "snippet": "就业政策"},
+        ], ""
+
+    async def _empty(q, limit):
+        return "www.bing.com", [], ""
+
+    for fn in ("_engine_baidu", "_engine_bing", "_engine_360", "_engine_sogou"):
+        monkeypatch.setattr(ws, fn, _mixed if fn == "_engine_baidu" else _empty)
+
+    data = asyncio.run(ws.run_search("2026年就业政策", 6))
+    assert data["results"][0]["sourceLevel"] == 1, "政府原文必须排在自媒体前面"
