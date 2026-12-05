@@ -204,14 +204,14 @@ NEW_JOB_PAGE = """
 
 
 def test_run_search_retries_with_short_query_when_irrelevant(monkeypatch):
-    # 多引擎并行后不能按「调用次数」喂页面，按**查询词**分流更贴近真实行为：
-    # 首查（原查询）一律跑题，缩短重查（去掉「报告」）才切题。
-    async def fake_get(url, timeout, *, follow_redirects=True, headers=None):
-        q = url.split("q=")[-1].split("&")[0] if "q=" in url else url.split("wd=")[-1].split("&")[0]
-        from urllib.parse import unquote_plus
-        return NEW_JOB_PAGE if unquote_plus(q).strip() == "新职业" else OFF_TOPIC_PAGE
+    # 这条测的是 **run_search 的重查编排**，与引擎实现无关，所以桩打在 _search_once 上：
+    # 多引擎 + 零交集丢弃之后，按 URL 喂页面已经无法稳定控制「首查跑题、重查切题」。
+    async def fake_once(q, limit):
+        if q == "新职业":
+            return {"query": q, "results": [], "relevance": {"verdict": "good", "max": 0.85}}
+        return {"query": q, "results": [], "relevance": {"verdict": "irrelevant", "max": 0.02}}
 
-    monkeypatch.setattr(ws, "_get", fake_get)
+    monkeypatch.setattr(ws, "_search_once", fake_once)
     data = asyncio.run(ws.run_search("新职业 报告", 6))
     assert data["rewrittenFrom"] == "新职业 报告"
     assert data["query"] == "新职业"
@@ -240,15 +240,12 @@ def test_run_search_does_not_retry_when_relevant(monkeypatch):
 
 def test_retry_failure_keeps_original_results(monkeypatch):
     # 首查（原查询）跑题，缩短重查（短词）直接抛错 ⇒ 必须保留首轮结果而不是整次失败
-    async def fake_get(url, timeout, *, follow_redirects=True, headers=None):
-        from urllib.parse import unquote_plus
-        q = (unquote_plus(url.split("wd=")[-1].split("&")[0]) if "wd=" in url
-             else unquote_plus(url.split("q=")[-1].split("&")[0]))
-        if q.strip() == "新职业":
+    async def fake_once(q, limit):
+        if q == "新职业":
             raise RuntimeError("HTTP 403")
-        return OFF_TOPIC_PAGE
+        return {"query": q, "results": [], "relevance": {"verdict": "irrelevant", "max": 0.02}}
 
-    monkeypatch.setattr(ws, "_get", fake_get)
+    monkeypatch.setattr(ws, "_search_once", fake_once)
     data = asyncio.run(ws.run_search("新职业 报告", 6))
     # 重查失败不能让整次检索失败：仍返回首轮结果 + irrelevant 判定，让模型继续改写
     assert data["relevance"]["verdict"] == "irrelevant"

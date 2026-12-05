@@ -663,14 +663,64 @@ _STOP_TERMS = frozenset({
     "的", "了", "和", "与", "及", "在", "是", "有", "和", "或", "对", "中", "上", "下",
     "什么", "怎么", "如何", "请问", "一下", "帮我", "请", "能", "会", "吗", "呢",
     "最新", "今年", "目前", "现在", "介绍", "说说", "讲讲", "查", "查一下", "搜索",
+    # 2026-12-05 批量对比补：时间泛词会让 Bing 把查询拆坏（「最近有什么大模型发布」
+    # → 返回「最近（李圣杰的歌）」），计分与零交集判据都必须把它们剔掉。
+    "最近", "近期", "近日", "当下", "近来", "刚刚", "当前", "这段",
     "the", "and", "for", "of", "in", "on", "to", "a", "an", "is", "are", "what", "how",
 })
+# 虚字：中文按双字切片会切出「有什」「么大」「近有」这类**跨词边界**的垃圾片段，
+# 它们和主题无关却会与跑题页面误命中（让「零交集」判据失效）。含虚字的切片一律丢弃。
+# 代价：极少数含虚字的真实词（如「多么」）被丢，方向安全 —— 宁可少算一个词项。
+_FILLER_CHARS = frozenset("的了和与及在是有或对中上下什么怎如何请帮我能会吗呢这那哪几多少个位条款种样")
 # 权威站点后缀（政府 / 教育 / 科研 / 官方组织）。命中只加小额分，不单独定性。
 _AUTHORITY_SUFFIXES = (
     "gov.cn", "edu.cn", "ac.cn", "org.cn", "mil.cn", "gov", "edu",
     "who.int", "oecd.org", "ilo.org", "unesco.org",
 )
 _MAX_TERMS = 12
+
+# —— 2026-12-05 对照测试发现的打分缺陷 ——
+# 用外部检索做基准逐题比对后确认：有些**真正的答案**被本系统判成 irrelevant。
+#   · 「DeepSeek最新发布的模型是什么」→ deepseek.com 首页 / App / GitHub 全是正解
+#     （官网 news 页写着 V4.1 Flash），却只拿 0.106 分，因为标题「DeepSeek | Into the
+#     Unknown」不含「发布/模型」，而这两个词本就不该当主题词。
+#   · 「2025年中国旅游人次是多少」→ 「2025年国民经济和社会发展统计公报」是权威正解，
+#     却拿 0.181 分判 irrelevant —— 标题里没有「旅游」二字，但正文里就有。
+# 纯「标题字面覆盖率」无法识别这两类，所以补两个**低风险**的显式信号：
+#   1. 品牌官网：查询里的品牌词出现在 host 里（问 DeepSeek 就该给 deepseek.com 高分）；
+#   2. 权威文档：标题是统计公报/年度报告/白皮书/更新日志/技术文档这类「答案容器」。
+# 两者都要求「至少沾边」（有命中或域名匹配），不会把完全跑题的页面抬起来。
+_BRAND_MIN_LEN = 4
+# 站内搜索镜像页（2026-12-05 批量对比）：图片/视频站会把用户查询原样当标题
+# （「2026年有哪些主流的ai编程助手-短视频大全-高清在线观看」「…_360图片」），
+# 标题覆盖率满分于是拿到 0.85 排第一，但点进去是站内搜索结果页，没有任何答案。
+_MIRROR_HOSTS = (
+    "image.so.com", "image.baidu.com", "pic.sogou.com", "image.sogou.com",
+    "haokan.baidu.com", "v.baidu.com", "video.baidu.com", "so.tv.so.com",
+    "search.bilibili.com", "image.chinaso.com", "pic.chinaso.com",
+)
+_MIRROR_TITLE_RE = re.compile(r"短视频大全|高清在线观看|在线观看|_?\d*图片$|图片搜索|视频搜索")
+
+
+def _is_mirror_page(result: dict, query: str) -> bool:
+    """结果是不是「站内搜索镜像页 / 把查询原样当标题的 SEO 页」。"""
+    host = _host_of(str(result.get("url") or ""))
+    title = str(result.get("title") or "")
+    if any(host == h or host.endswith("." + h) for h in _MIRROR_HOSTS):
+        return True
+    if _MIRROR_TITLE_RE.search(title):
+        return True
+    # 标题几乎就是查询原文（去掉空格/大小写后互相包含），且来源不是权威/品牌站
+    if query:
+        t = re.sub(r"\s+", "", title).lower()
+        q = re.sub(r"\s+", "", query).lower()
+        if q and len(q) >= 6 and (q in t or t in q) and len(t) <= len(q) + 8:
+            return True
+    return False
+# 标题里的「答案容器」词（数据/发布类问题的正解常长这样）
+_ANSWER_DOC_RE = re.compile(
+    r"统计公报|统计年鉴|年度报告|发展报告|白皮书|蓝皮书|更新日志|发布公告|技术文档|"
+    r"模型卡|规划纲要|实施方案|管理办法|通知|公告|名单|目录|榜单")
 
 
 def _split_site(query: str) -> tuple[str, str]:
@@ -709,16 +759,19 @@ def _query_terms(query: str) -> list[str]:
     for chunk in _CJK_RE.findall(q):
         chunk = chunk.strip()
         if len(chunk) < 3:               # 单字/双字整词保留（如「就业」），单字丢弃
-            if len(chunk) == 2 and chunk not in _STOP_TERMS:
+            if (len(chunk) == 2 and chunk not in _STOP_TERMS
+                    and chunk not in _GENERIC_TERMS
+                    and not (set(chunk) & _FILLER_CHARS)):
                 out.append(chunk)
             continue
         for i in range(len(chunk) - 1):
             term = chunk[i:i + 2]
-            if term not in _STOP_TERMS:
+            if (term not in _STOP_TERMS and term not in _GENERIC_TERMS
+                    and not (set(term) & _FILLER_CHARS)):
                 out.append(term)
     for w in _WORD_RE.findall(q):
         w = w.lower()
-        if len(w) >= 2 and not w.isdigit() and w not in _STOP_TERMS:
+        if len(w) >= 2 and not w.isdigit() and w not in _STOP_TERMS and w not in _GENERIC_TERMS:
             out.append(w)
     dedup: list[str] = []
     for t in out:
@@ -741,8 +794,13 @@ def _is_authority(host: str) -> bool:
     return any(h == s or h.endswith("." + s) for s in _AUTHORITY_SUFFIXES)
 
 
-def _score_result(result: dict, terms: list[str], site: str) -> dict:
-    """给单条结果补 score / authority / matchedTerms / siteMatch（不改动原有字段）。"""
+def _score_result(result: dict, terms: list[str], site: str, query: str = "") -> dict:
+    """给单条结果补 score / authority / matchedTerms / siteMatch（不改动原有字段）。
+
+    ``query``（2026-12-05 新增）：原始检索词，用于识别「品牌官网」——
+    问「DeepSeek 最新模型」时 deepseek.com 就是最该给的来源，但它的标题里
+    往往没有「发布/模型」这些词，纯覆盖率会把它判成跑题。
+    """
     title = str(result.get("title") or "").lower()
     snippet = str(result.get("snippet") or "").lower()
     host = _host_of(str(result.get("url") or ""))
@@ -754,12 +812,32 @@ def _score_result(result: dict, terms: list[str], site: str) -> dict:
     score = coverage * 0.85
     if matched and authority:
         score += 0.15
+    # —— 品牌官网：查询里的英文品牌词出现在 host 里 ——
+    brand = ""
+    if query:
+        host_flat = host.replace("-", "").replace(".", "")
+        for w in _WORD_RE.findall(query):
+            wl = w.lower()
+            if len(wl) >= _BRAND_MIN_LEN and wl in host_flat:
+                brand = wl
+                break
+    if brand:
+        # 官网对「这个品牌怎么了」类问题就是一手来源：直接抬到 good 线以上
+        score = max(score, 0.5) + 0.1
+    # —— 权威文档：标题是「答案容器」且来源权威/是品牌官网 ——
+    if _ANSWER_DOC_RE.search(str(result.get("title") or "")) and (authority or brand):
+        score += 0.2
     if site and not site_match:
         score *= 0.5          # 明确限定了站点却没命中：大幅降权，但不直接丢弃
+    mirror = _is_mirror_page(result, query) and not authority and not brand
+    if mirror:
+        score *= 0.3          # 站内搜索镜像页：标题是查询原文，分数全靠这个假象
     out = dict(result)
     out["score"] = round(min(1.0, score), 3)
     out["authority"] = authority
     out["siteMatch"] = site_match
+    out["brandOfficial"] = bool(brand)
+    out["mirrorPage"] = bool(mirror)
     out["matchedTerms"] = matched[:8]
     return out
 
@@ -843,6 +921,11 @@ _ASK_PREFIX_RE = re.compile(
     r"(?:推荐|介绍|说说|讲讲|查找|查一下|查查|搜索|搜一下|搜搜|找一下|找找|看看|列出|列举|"
     r"告诉我|分析一下|分析|查询|查询一下|查|搜|找)\s*"
     r"(?:一下|一些|几个|一个|一份|一套|几款|一款|几个|些)?\s*的?\s*")
+# 开头的时间泛词：留在查询串里会被搜索引擎当成查询主体（实测「最近有什么大模型发布」
+# → 返回「最近（李圣杰的歌）」）。年份（2026年）不动 —— 那是有效的时间过滤。
+_TIME_PREFIX_RE = re.compile(
+    r"^\s*(?:最近|近期|最新|目前|现在|今年|当下|近日|刚刚|近来|这段时间|最近一段时间)\s*"
+    r"(?:有什么|有哪些|有什么新的|有哪些新的|有哪些新|有什么新)?\s*")
 
 
 def _strip_ask_prefix(query: str) -> str:
@@ -851,6 +934,14 @@ def _strip_ask_prefix(query: str) -> str:
     stripped = plain
     for _ in range(3):                     # 「请帮我推荐一下」这种可能叠多层
         nxt = _ASK_PREFIX_RE.sub("", stripped, count=1)
+        if nxt == stripped:
+            break
+        stripped = nxt
+    # 开头的时间泛词同样要剥：2026-12-05 批量对比实测「最近有什么大模型发布」
+    # 被 Bing 拆成「最近」→ 返回「最近（李圣杰2006年演唱的歌曲）」。
+    # 时间词交给搜索引擎做时间过滤即可，留在查询串里只会把主题带偏。
+    for _ in range(2):
+        nxt = _TIME_PREFIX_RE.sub("", stripped, count=1)
         if nxt == stripped:
             break
         stripped = nxt
@@ -1000,6 +1091,24 @@ def _looks_degraded(results: list[dict]) -> bool:
     return hits >= 2
 
 
+def _looks_off_topic(results: list[dict], terms: list[str]) -> bool:
+    """结果集与检索词**零主题词交集** ⇒ 判退化（比词典站判据更通用）。
+
+    2026-12-05 批量对比发现退化不止「查词典」一种形态：
+      · 「最近有什么大模型发布」→ Bing 返回「最近（李圣杰2006年演唱的歌曲）」——
+        搜索引擎把开头的时间泛词「最近」当成了查询主体。音乐站不是词典站，
+        上一版判据抓不到，结果整轮被判 irrelevant 且模型据此说「网上没有」。
+    只要所有结果的标题+摘要里**一个主题词都没有**，就是查询被拆坏了。
+    """
+    if not terms:
+        return False
+    for r in results:
+        blob = (str(r.get("title") or "") + " " + str(r.get("snippet") or "")).lower()
+        if any(t in blob for t in terms):
+            return False
+    return True
+
+
 async def _engine_bing(q: str, limit: int) -> tuple[str, list[dict], str]:
     """打 Bing（双 host 兜底）。返回 (engine名, 结果, 页面HTML)。全失败抛 RuntimeError。"""
     last = ""
@@ -1012,9 +1121,11 @@ async def _engine_bing(q: str, limit: int) -> tuple[str, list[dict], str]:
             last = f"{type(exc).__name__}: {exc}"
             continue
         results = _parse_bing(page, limit)
-        if results and _looks_degraded(results):
-            # 退化成词典页 ⇒ 当作这个 host 没拿到结果，换下一个 host / 让百度顶上
-            last = "Bing 首字退化（返回词典释义页），结果已丢弃"
+        terms = _query_terms(q)
+        if results and (_looks_degraded(results) or _looks_off_topic(results, terms)):
+            # 退化成词典页 / 与主题零交集 ⇒ 当作这个 host 没拿到结果，换下一个 host
+            # 或让百度、360 顶上（绝不能把这批结果交给模型当证据）
+            last = "Bing 查询被拆坏（返回词典释义页或与主题零交集），结果已丢弃"
             logger.warning("[search-eval] Bing 退化丢弃 host=%s query=%s", host, q)
             continue
         if results:
@@ -1029,9 +1140,13 @@ async def _engine_bing(q: str, limit: int) -> tuple[str, list[dict], str]:
 # 连移动版也一起拦（2026-12-05 真机：单跑 4 次全 OK，agent 连跑 3 轮全被拦）。
 # 所以这里做进程内冷却：被拦后 60s 内不再碰百度，直接让 Bing 顶上来 ——
 # 宁可少一个引擎，也不能把 4 次请求和 4 秒等待浪费在必然失败的验证页上。
-_BAIDU_COOLDOWN_SECONDS = 60.0
+_BAIDU_COOLDOWN_SECONDS = 180.0
 _BAIDU_MIN_INTERVAL = 1.5
-_baidu_state = {"cooldown_until": 0.0, "last_ok": 0.0}
+_baidu_state = {"cooldown_until": 0.0, "last": 0.0}
+# 360 同样按密度反爬（实测连打 3 次只成 1 次），独立节流
+_SO360_COOLDOWN_SECONDS = 90.0
+_SO360_MIN_INTERVAL = 2.0
+_so360_state = {"cooldown_until": 0.0, "last": 0.0}
 
 
 def _baidu_available() -> bool:
@@ -1049,14 +1164,19 @@ async def _engine_baidu(q: str, limit: int) -> tuple[str, list[dict], str]:
     ``rn`` 是百度的每页条数参数；不给它默认只回 10 条，与 limit 对齐即可。
     必须用 ``_BAIDU_HEADERS``（只带 UA 会被回安全验证页）。
 
-    PC 版最多 3 次尝试（实测连续检索时第 2 次起会被回验证页，退避后常能恢复）；
+    PC 版最多 2 次尝试（实测连续检索时第 2 次起会被回验证页，退避后常能恢复）；
     PC 全失败再降级到移动版（结果明显更跑题，但有总比没有强）。
+    **不要为了成功率堆重试**：一次 run_search 里百度最多打 3 次（2 PC + 1 移动），
+    10 个查询就是 30 次请求，批量对比实测必然把 IP 打进冷却。失败就交给 360 / Bing。
     """
     if not _baidu_available():
         raise RuntimeError("百度处于反爬冷却期，本次跳过")
     url = f"{_BAIDU_HOST}?wd={quote_plus(q)}&rn={max(10, limit)}&ie=utf-8"
     last = ""
-    for attempt in range(3):
+    for attempt in range(2):
+        gap = time.monotonic() - _baidu_state["last"]
+        if gap < _BAIDU_MIN_INTERVAL:
+            await asyncio.sleep(_BAIDU_MIN_INTERVAL - gap)
         try:
             page = await _get(url, timeout=8.0, headers=_BAIDU_HEADERS)
         except Exception as exc:                      # noqa: BLE001
@@ -1064,12 +1184,12 @@ async def _engine_baidu(q: str, limit: int) -> tuple[str, list[dict], str]:
         if "百度安全验证" in page:
             # 必须和「真的没有结果」区分开：这是反爬拦截，不是「网上查不到」
             last = "百度返回安全验证页（反爬拦截）"
-            if attempt < 2:
+            if attempt < 1:
                 await asyncio.sleep(1.0 + attempt)
             continue
         results = _parse_baidu(page, limit)
         if results:
-            _baidu_state["last_ok"] = time.monotonic()
+            _baidu_state["last"] = time.monotonic()
             return "www.baidu.com", results, page
         last = "结果页里没有可解析的条目（可能被反爬拦截）"
         break
@@ -1085,23 +1205,127 @@ async def _engine_baidu(q: str, limit: int) -> tuple[str, list[dict], str]:
         raise RuntimeError(f"{last}；移动版同样返回安全验证页")
     mresults = _parse_baidu_mobile(mpage, limit)
     if mresults:
-        _baidu_state["last_ok"] = time.monotonic()
+        _baidu_state["last"] = time.monotonic()
         return "m.baidu.com", mresults, mpage
     _baidu_cooldown(last)
     raise RuntimeError(f"{last}；移动版也没有可解析的条目")
 
 
-async def _engine_360(q: str, limit: int) -> tuple[str, list[dict], str]:
-    """打 360 搜索。返回 (engine名, 结果, 页面HTML)。失败抛 RuntimeError。"""
-    url = f"{_SO360_HOST}?q={quote_plus(q)}"
+# --------------------------------------------------------------------------- 搜狗（2026-12-05）
+# 第四引擎。百度/360 都按密度反爬，本机或高频场景下会整轮失效；搜狗实测 420KB、
+# 11 个 vrwrap 块，且 h3 里的 ``data-url`` 直接给出真实落地页。
+#   · 块：``<div class="vrwrap">``
+#   · 真实 URL：``data-url="https://…"``（href 是 /link?url= 跳转）
+#   · 标题：``<h3 class="vr-title"><a>…</a></h3>``
+#   · 摘要：``class="space-txt"`` 一带，兜底走标题之后的纯文本
+_SOGOU_HOST = "https://www.sogou.com/web"
+_SOGOU_BLOCK_SPLIT = re.compile(r"(?=<div[^>]+class=\"[^\"]*\bvrwrap\b)", re.S)
+_SOGOU_DATA_URL = re.compile(r"\bdata-url=\"(https?://[^\"]+)\"")
+_SOGOU_H3A = re.compile(r"<h3[^>]*>\s*(?:<[^>]+>\s*)*<a[^>]*>(.*?)</a>", re.S)
+_SOGOU_DESC = re.compile(r"class=\"[^\"]*(?:space-txt|ft|text-layout)[^\"]*\"[^>]*>(.*?)</(?:div|p|span)>", re.S)
+_SOGOU_HEADERS = {
+    "User-Agent": _UA,
+    "Accept": ("text/html,application/xhtml+xml,application/xml;q=0.9,"
+               "image/avif,image/webp,*/*;q=0.8"),
+    "Accept-Language": "zh-CN,zh;q=0.9",
+    "Referer": "https://www.sogou.com/",
+}
+_SOGOU_COOLDOWN_SECONDS = 90.0
+_SOGOU_MIN_INTERVAL = 2.0
+_sogou_state = {"cooldown_until": 0.0, "last": 0.0}
+
+
+def _parse_sogou(page: str, limit: int) -> list[dict]:
+    """从搜狗结果页抽 [{title,url,snippet,image}]；抽不到返回 []。"""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for chunk in _SOGOU_BLOCK_SPLIT.split(page or "")[1:]:
+        mu = _SOGOU_DATA_URL.search(chunk)
+        if not mu:
+            continue
+        url = _html.unescape(mu.group(1)).strip()
+        if not url.startswith("http") or url in seen:
+            continue
+        hm = _SOGOU_H3A.search(chunk)
+        if not hm:
+            continue
+        title = _clean(hm.group(1))
+        if not title:
+            continue
+        seen.add(url)
+        snippet = ""
+        dm = _SOGOU_DESC.search(chunk)
+        if dm:
+            snippet = _clean(dm.group(1))
+        if len(snippet.strip()) < 25:
+            body = _SCRIPT_STYLE.sub(" ", chunk[hm.end():])
+            body = _TAG.sub(" ", body)
+            for _ in range(2):
+                body = _html.unescape(body)
+                body = _TAG.sub(" ", body)
+            body = re.sub(r"\s+", " ", body)
+            body = body.strip(" ，。、-—|")
+            if len(body) > len(snippet):
+                snippet = body[:500]
+        out.append({
+            "title": title[:200],
+            "url": url[:600],
+            "snippet": snippet[:500],
+            "image": _pick_image(chunk, "https://www.sogou.com"),
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+async def _engine_sogou(q: str, limit: int) -> tuple[str, list[dict], str]:
+    """打搜狗。返回 (engine名, 结果, 页面HTML)。失败抛 RuntimeError。"""
+    if time.monotonic() < _sogou_state["cooldown_until"]:
+        raise RuntimeError("搜狗处于反爬冷却期，本次跳过")
+    url = f"{_SOGOU_HOST}?query={quote_plus(q)}"
+    gap = time.monotonic() - _sogou_state["last"]
+    if gap < _SOGOU_MIN_INTERVAL:
+        await asyncio.sleep(_SOGOU_MIN_INTERVAL - gap)
     try:
-        page = await _get(url, timeout=8.0)
+        page = await _get(url, timeout=8.0, headers=_SOGOU_HEADERS)
     except Exception as exc:                          # noqa: BLE001
         raise RuntimeError(f"{type(exc).__name__}: {exc}") from exc
-    results = _parse_360(page, limit)
+    _sogou_state["last"] = time.monotonic()
+    results = _parse_sogou(page, limit)
     if not results:
+        _sogou_state["cooldown_until"] = time.monotonic() + _SOGOU_COOLDOWN_SECONDS
         raise RuntimeError("结果页里没有可解析的条目（可能被反爬拦截）")
-    return "www.so.com", results, page
+    return "www.sogou.com", results, page
+
+
+async def _engine_360(q: str, limit: int) -> tuple[str, list[dict], str]:
+    """打 360 搜索。返回 (engine名, 结果, 页面HTML)。失败抛 RuntimeError。
+
+    360 同样按密度反爬（实测连打 3 次只成 1 次），所以：失败退避重试 1 次，
+    仍失败则冷却 90s，别让每次检索都在必败的请求上耗时间。
+    """
+    if time.monotonic() < _so360_state["cooldown_until"]:
+        raise RuntimeError("360 处于反爬冷却期，本次跳过")
+    url = f"{_SO360_HOST}?q={quote_plus(q)}"
+    last = ""
+    for attempt in range(2):
+        gap = time.monotonic() - _so360_state["last"]
+        if gap < _SO360_MIN_INTERVAL:
+            await asyncio.sleep(_SO360_MIN_INTERVAL - gap)
+        try:
+            page = await _get(url, timeout=8.0)
+        except Exception as exc:                      # noqa: BLE001
+            raise RuntimeError(f"{type(exc).__name__}: {exc}") from exc
+        _so360_state["last"] = time.monotonic()
+        results = _parse_360(page, limit)
+        if results:
+            return "www.so.com", results, page
+        last = "结果页里没有可解析的条目（可能被反爬拦截）"
+        if attempt == 0:
+            await asyncio.sleep(1.5)
+    _so360_state["cooldown_until"] = time.monotonic() + _SO360_COOLDOWN_SECONDS
+    logger.warning("360 进入冷却 %.0fs：%s", _SO360_COOLDOWN_SECONDS, last)
+    raise RuntimeError(last or "360 搜索失败")
 
 
 async def _search_once(q: str, limit: int) -> dict:
@@ -1121,7 +1345,7 @@ async def _search_once(q: str, limit: int) -> dict:
     """
     _plain, site = _split_site(q)
     terms = _query_terms(q)
-    engines = (_engine_baidu, _engine_bing, _engine_360)
+    engines = (_engine_baidu, _engine_bing, _engine_360, _engine_sogou)
     pages = await asyncio.gather(*(fn(q, limit) for fn in engines), return_exceptions=True)
 
     merged: list[dict] = []
@@ -1160,7 +1384,7 @@ async def _search_once(q: str, limit: int) -> dict:
             imgs = list(pic.get("images") or [])
         except Exception as exc:                  # noqa: BLE001
             logger.warning("web_search 附带图片搜索失败 query=%s：%s", q, exc)
-    scored = [_score_result(r, terms, site) for r in merged]
+    scored = [_score_result(r, terms, site, q) for r in merged]
     # 高分在前：模型从上往下读，弱模型尤其需要「第一条就是最该用的」。
     scored.sort(key=lambda r: float(r.get("score") or 0.0), reverse=True)
     scored = scored[:limit]

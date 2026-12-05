@@ -70,11 +70,13 @@ VERIFY_PAGE = "<html><head><title>百度安全验证</title></head><body></body>
 @pytest.fixture(autouse=True)
 def _reset_baidu_throttle():
     """冷却状态是模块级全局量，测试之间必须复位，否则会互相污染。"""
-    ws._baidu_state["cooldown_until"] = 0.0
-    ws._baidu_state["last_ok"] = 0.0
+    for st in (ws._baidu_state, ws._so360_state, ws._sogou_state):
+        st["cooldown_until"] = 0.0
+        st["last"] = 0.0
     yield
-    ws._baidu_state["cooldown_until"] = 0.0
-    ws._baidu_state["last_ok"] = 0.0
+    for st in (ws._baidu_state, ws._so360_state, ws._sogou_state):
+        st["cooldown_until"] = 0.0
+        st["last"] = 0.0
 
 
 # --------------------------------------------------------------------------- PC 解析
@@ -131,7 +133,7 @@ def test_parse_baidu_mobile_filters_self_hosts():
 
 
 # --------------------------------------------------------------------------- 多引擎
-def _patch_engines(monkeypatch, *, baidu=None, bing=None, so360=None):
+def _patch_engines(monkeypatch, *, baidu=None, bing=None, so360=None, sogou=None):
     async def fake_baidu(q, limit):
         if baidu is None:
             raise RuntimeError("百度失败")
@@ -149,7 +151,13 @@ def _patch_engines(monkeypatch, *, baidu=None, bing=None, so360=None):
 
     monkeypatch.setattr(ws, "_engine_baidu", fake_baidu)
     monkeypatch.setattr(ws, "_engine_bing", fake_bing)
+    async def fake_sogou(q, limit):
+        if sogou is None:
+            raise RuntimeError("搜狗失败")
+        return "www.sogou.com", list(sogou), ""
+
     monkeypatch.setattr(ws, "_engine_360", fake_360)
+    monkeypatch.setattr(ws, "_engine_sogou", fake_sogou)
 
 
 def _r(title, url):
@@ -286,7 +294,43 @@ def test_bing_all_hosts_degraded_raises(monkeypatch):
     monkeypatch.setattr(ws, "_parse_bing", lambda page, limit: DICT_RESULTS)
     with pytest.raises(RuntimeError) as exc:
         asyncio.run(ws._engine_bing("文旅智能体", 6))
-    assert "退化" in str(exc.value)
+    assert "拆坏" in str(exc.value)
+
+
+def test_bing_drops_zero_overlap_results(monkeypatch):
+    """「最近有什么大模型发布」→ 返回李圣杰的歌：不是词典站，但与主题零交集。"""
+    songs = [
+        {"title": "最近（李圣杰2006年演唱的歌曲）", "url": "https://music.example.com/a",
+         "snippet": "收录于专辑《关于你的歌》", "image": ""},
+        {"title": "最近 - 李圣杰 - 单曲", "url": "https://music.example.com/b",
+         "snippet": "网易云音乐", "image": ""},
+    ]
+
+    async def fake_get(url, timeout, *, follow_redirects=True, headers=None):
+        return "<html>songs</html>"
+
+    monkeypatch.setattr(ws, "_get", fake_get)
+    monkeypatch.setattr(ws, "_parse_bing", lambda page, limit: songs)
+    with pytest.raises(RuntimeError) as exc:
+        asyncio.run(ws._engine_bing("最近有什么大模型发布", 6))
+    assert "拆坏" in str(exc.value)
+
+
+def test_looks_off_topic_only_when_zero_overlap():
+    terms = ws._query_terms("最近有什么大模型发布")
+    off = [{"title": "最近（李圣杰的歌）", "url": "https://a.com", "snippet": "专辑", "image": ""}]
+    on = [{"title": "2026年大模型发布盘点", "url": "https://b.com", "snippet": "", "image": ""}]
+    assert ws._looks_off_topic(off, terms)
+    assert not ws._looks_off_topic(on, terms)
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("最近有什么大模型发布", "大模型发布"),
+    ("最新有哪些AI编程助手", "AI编程助手"),
+    ("2026年四川省非遗保护政策有哪些", "2026年四川省非遗保护政策有哪些"),   # 年份不动
+])
+def test_strip_time_prefix(raw, expected):
+    assert ws._strip_ask_prefix(raw) == expected
 
 
 # --------------------------------------------------------------------------- 百度冷却
@@ -347,3 +391,136 @@ def test_retry_result_is_accepted_with_verdict_upgrade(monkeypatch):
     data = asyncio.run(ws.run_search("文旅智能体", 6))
     assert data["query"] == "智慧旅游"
     assert data["rewrittenFrom"] == "文旅智能体"
+
+
+# --------------------------------------------------------------------------- 打分缺陷修复
+# 2026-12-05 用外部检索做基准逐题比对后发现：真正的答案被本系统判成 irrelevant。
+#   「DeepSeek最新发布的模型是什么」→ deepseek.com 首页/App/GitHub 是正解，却拿 0.106 分；
+#   「2025年中国旅游人次是多少」→ 「2025年国民经济和社会发展统计公报」是正解，却拿 0.181 分。
+
+def test_brand_official_site_gets_floor_score():
+    r = {"title": "DeepSeek | Into the Unknown", "url": "https://www.deepseek.com/",
+         "snippet": "", "image": ""}
+    out = ws._score_result(r, ["deepseek"], "", "DeepSeek最新发布的模型是什么")
+    assert out["brandOfficial"] is True
+    assert out["score"] >= 0.45, out["score"]      # 官网必须过 good 线
+
+
+def test_non_brand_host_gets_no_brand_bonus():
+    r = {"title": "某第三方评测", "url": "https://example.com/a", "snippet": "", "image": ""}
+    out = ws._score_result(r, ["deepseek"], "", "DeepSeek最新发布的模型是什么")
+    assert out["brandOfficial"] is False
+    assert out["score"] < 0.45
+
+
+def test_authority_answer_document_gets_bonus():
+    """统计公报这类「答案容器」标题不含主题词，但正文有答案。"""
+    r = {"title": "中华人民共和国2025年国民经济和社会发展统计公报",
+         "url": "https://www.stats.gov.cn/a.htm", "snippet": "全年国内旅游人次 56 亿。",
+         "image": ""}
+    out = ws._score_result(r, ws._query_terms("2025年中国旅游人次是多少"), "",
+                           "2025年中国旅游人次是多少")
+    assert out["authority"] is True
+    assert out["score"] >= 0.2, out["score"]       # 至少不再判 irrelevant
+
+
+def test_generic_terms_do_not_dilute_scoring():
+    """泛词（发布/平台/方案…）出现在任何结果里，不该占分母稀释覆盖率。"""
+    terms = ws._query_terms("DeepSeek最新发布的模型是什么")
+    assert "发布" not in terms
+    assert "deepseek" in terms
+
+
+def test_score_never_exceeds_one():
+    r = {"title": "统计公报 DeepSeek 更新日志", "url": "https://www.deepseek.com/news",
+         "snippet": "统计公报 更新日志", "image": ""}
+    out = ws._score_result(r, ["deepseek"], "", "DeepSeek 统计公报 更新日志")
+    assert out["score"] <= 1.0
+
+
+# --------------------------------------------------------------------------- 站内搜索镜像页
+# 2026-12-05 批量对比：「2026年有哪些主流的AI编程助手」首条是
+# 「2026年有哪些主流的ai编程助手-短视频大全-高清在线观看」与「…_360图片」——
+# 标题就是查询原文，覆盖率满分拿 0.85，点进去却是站内搜索结果页。
+
+def test_mirror_pages_are_demoted():
+    q = "2026年有哪些主流的AI编程助手"
+    for r in [
+        {"title": "2026年有哪些主流的ai编程助手-短视频大全-高清在线观看",
+         "url": "https://haokan.baidu.com/v?pd=x", "snippet": "", "image": ""},
+        {"title": "2026年有哪些主流的ai编程助手_360图片",
+         "url": "https://image.so.com/i?q=x", "snippet": "", "image": ""},
+        {"title": "2026年有哪些主流的AI编程助手",          # SEO 页：标题=查询原文
+         "url": "https://www.example-farm.com/a", "snippet": "", "image": ""},
+    ]:
+        out = ws._score_result(r, ws._query_terms(q), "", q)
+        assert out["mirrorPage"] is True, r["url"]
+        assert out["score"] < 0.45, (r["url"], out["score"])
+
+
+def test_real_result_is_not_treated_as_mirror():
+    q = "2026年有哪些主流的AI编程助手"
+    r = {"title": "2026年AI编程助手横评：Cursor、CodeBuddy、Copilot 对比",
+         "url": "https://www.example.com/a", "snippet": "八款工具实测", "image": ""}
+    out = ws._score_result(r, ws._query_terms(q), "", q)
+    assert out["mirrorPage"] is False
+
+
+def test_authority_page_titled_like_query_is_not_demoted():
+    """权威站/品牌官网标题恰好含查询原文时不能降权（那是真答案）。"""
+    q = "DeepSeek最新发布的模型是什么"
+    r = {"title": "DeepSeek最新发布的模型是什么", "url": "https://www.deepseek.com/news",
+         "snippet": "", "image": ""}
+    out = ws._score_result(r, ws._query_terms(q), "", q)
+    assert out["mirrorPage"] is False
+    assert out["score"] >= 0.45
+
+
+# --------------------------------------------------------------------------- 搜狗（第四引擎）
+SOGOU_PAGE = """
+<html><body>
+<div class="vrwrap">
+  <h3 class="vr-title"><a href="/link?url=ABC" data-url="https://cnews.chinadaily.com.cn/a.htm">
+    讯飞文旅亮相数字文化分论坛：AI智能体+运营</a></h3>
+  <div class="space-txt">在提升文旅服务信用方面，智能体依托信用保障模式降低消费门槛。</div>
+</div>
+<div class="vrwrap">
+  <h3 class="vr-title"><a href="/link?url=DEF">搭建城市级文旅智能体 推动全域智慧旅游</a></h3>
+  <div class="space-txt">城市级文旅智能体匹配新一代文旅消费核心诉求。</div>
+</div>
+</body></html>
+"""
+
+
+def test_parse_sogou_prefers_data_url():
+    rs = ws._parse_sogou(SOGOU_PAGE, 10)
+    assert rs, "应解析出条目"
+    assert rs[0]["url"] == "https://cnews.chinadaily.com.cn/a.htm"
+    assert "/link?url=" not in rs[0]["url"]
+    assert "信用保障" in rs[0]["snippet"]
+
+
+def test_parse_sogou_skips_blocks_without_real_url():
+    rs = ws._parse_sogou(SOGOU_PAGE, 10)
+    assert all(r["url"].startswith("http") for r in rs)
+    assert len(rs) == 1          # 第二块没有 data-url，不能给模型跳转链接
+
+
+def test_four_engines_merged(monkeypatch):
+    _patch_engines(monkeypatch,
+                   baidu=[_r("A", "https://a.com/1")],
+                   bing=[_r("B", "https://b.com/2")],
+                   so360=[_r("C", "https://c.com/3")],
+                   sogou=[_r("D", "https://d.com/4")])
+    data = asyncio.run(ws._search_once("文旅智能体", 8))
+    assert set(data["engines"]) == {"www.baidu.com", "www.bing.com",
+                                    "www.so.com", "www.sogou.com"}
+    assert len(data["results"]) == 4
+
+
+def test_sogou_alone_can_answer(monkeypatch):
+    _patch_engines(monkeypatch, baidu=None, bing=None, so360=None,
+                   sogou=[_r("讯飞文旅智能体", "https://d.com/4")])
+    data = asyncio.run(ws._search_once("文旅智能体", 8))
+    assert data["engine"] == "www.sogou.com"
+    assert data["results"][0]["title"] == "讯飞文旅智能体"
