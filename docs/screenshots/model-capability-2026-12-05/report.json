@@ -1,0 +1,220 @@
+{
+  "generatedAt": "2026-12-05 23:55:22",
+  "checks": {
+    "U1": {
+      "headers": [
+        "标识",
+        "名称",
+        "模型",
+        "模型类型",
+        "本系统",
+        "接入地址",
+        "默认",
+        "状态",
+        "最近校验",
+        "热更新",
+        "密钥",
+        "操作"
+      ],
+      "hasTypeColumn": true,
+      "hasFitColumn": true,
+      "rows": [
+        [
+          "dashscope",
+          "阿里云百炼",
+          "qwen-plus",
+          "文本对话",
+          "适用",
+          "https://dashscope.aliyuncs.com/compatible-mode/v1",
+          "默认",
+          "已启用",
+          "通过\n2026-11-27 19:05:10 · 774ms",
+          "已生效",
+          "sk-0****99d8\n环境变量",
+          "停用\n校验\n编辑\n删除"
+        ],
+        [
+          "deepseek",
+          "DeepSeek",
+          "deepseek-v4-pro",
+          "文本对话",
+          "适用",
+          "https://api.deepseek.com",
+          "设默认",
+          "已启用",
+          "通过\n2026-12-05 19:29:42 · 1227ms",
+          "已生效",
+          "sk-5****9ea0\n管理端填写",
+          "停用\n校验\n编辑\n删除"
+        ],
+        [
+          "deepseek-reasoner",
+          "DeepSeek 推理（思维链）",
+          "deepseek-v4-pro",
+          "深度思考",
+          "适用",
+          "https://api.deepseek.com",
+          "设默认",
+          "已启用",
+          "通过\n2026-12-05 23:34:07 · 1115ms",
+          "已生效",
+          "sk-c****0d96\n环境变量",
+          "停用\n校验\n编辑\n删除"
+        ],
+        [
+          "vllm",
+          "vLLM 私有部署",
+          "Qwen2.5-7B-Instruct",
+          "文本对话",
+          "适用",
+          "http://127.0.0.1:8001/v1",
+          "设默认",
+          "已停用",
+          "未校验",
+          "已生效",
+          "未配置\n未配置",
+          "启动\n校验\n编辑\n删除"
+        ],
+        [
+          "ollama",
+          "Ollama 本地",
+          "qwen2.5:7b",
+          "文本对话",
+          "适用",
+          "http://127.0.0.1:11434/v1",
+          "设默认",
+          "已停用",
+          "未校验",
+          "已生效",
+          "未配置\n未配置",
+          "启动\n校验\n编辑\n删除"
+        ]
+      ]
+    },
+    "U2": {
+      "checkboxes": [
+        {
+          "label": "多模态（图片/文档输入）",
+          "checked": false
+        },
+        {
+          "label": "深度思考（有思维链）",
+          "checked": true
+        },
+        {
+          "label": "图片生成",
+          "checked": false
+        },
+        {
+          "label": "工具调用（本系统联网检索/连接器依赖）",
+          "checked": true
+        }
+      ],
+      "dialogShot": "02-edit-dialog.png",
+      "fitItemFound": true
+    },
+    "U3": {
+      "fetchDisabled": false,
+      "fetchHint": "已拉取 2 个模型（已标注类型与适用性），可点候选直接选用",
+      "dropdownOptions": [
+        "deepseek-chat",
+        "deepseek-reasoner",
+        "deepseek-coder",
+        "deepseek-v3",
+        "deepseek-flash\n适用于本系统",
+        "deepseek-v4-pro\n适用于本系统"
+      ],
+      "annotatedOptions": [
+        "deepseek-flash\n适用于本系统",
+        "deepseek-v4-pro\n适用于本系统"
+      ]
+    },
+    "U3b": {
+      "fetchHint": "惩罚 frequency_penalty（-2~2，抑制复读）\n0\n最大上下文长度（token）\n131072\n请求超时（秒）\n120 秒\n重试次数（含首次，仅对可重试错误生效）\n1 次\n2 次\n3 次\n4 次\n5 次\n流式输出\n流式（推荐，首字更快）\n非流式（兼容不支持 SSE 的网关）\n启用\n启用\n停用\n取消\n保存",
+      "optionCount": 202,
+      "filteredWithTags": {
+        "omni": {
+          "visiblePoppers": 1,
+          "taggedItems": [
+            "qwen3.8-omni-flash-realtime\n多模态\n适用于本系统",
+            "qwen3.8-omni-flash\n多模态\n适用于本系统",
+            "qwen3.7-text-embedding-flash无工具调用不适用于本系统",
+            "qwen3.7-text-rerank无工具调用不适用于本系统",
+            "qwen-audio-3.0-asr-flash无工具调用不适用于本系统",
+            "qwen3.7-text-embedding无工具调用不适用于本系统",
+            "fun-asr-flash-2026-06-15无工具调用不适用于本系统",
+            "vanchin/deepseek-r1深度思考适用于本系统",
+            "qwen3.5-omni-plus-realtime-2026-03-15\n多模态\n适用于本系统",
+            "qwen3.5-omni-plus-realtime\n多模态\n适用于本系统"
+          ],
+          "sample": [
+            "omni",
+            "qwen-plus适用于本系统",
+            "qwen-max适用于本系统",
+            "qwen-turbo",
+            "qwen-long适用于本系统",
+            "qwen3-max",
+            "qwen-plus-latest适用于本系统",
+            "qwen-max-latest"
+          ]
+        },
+        "embedding": {
+          "visiblePoppers": 1,
+          "taggedItems": [
+            "qwen3.8-omni-flash-realtime多模态适用于本系统",
+            "qwen3.8-omni-flash多模态适用于本系统",
+            "qwen3.7-text-embedding-flash\n无工具调用\n不适用于本系统",
+            "qwen3.7-text-rerank无工具调用不适用于本系统",
+            "qwen-audio-3.0-asr-flash无工具调用不适用于本系统",
+            "qwen3.7-text-embedding\n无工具调用\n不适用于本系统",
+            "fun-asr-flash-2026-06-15无工具调用不适用于本系统",
+            "vanchin/deepseek-r1深度思考适用于本系统",
+            "qwen3.5-omni-plus-realtime-2026-03-15多模态适用于本系统",
+            "qwen3.5-omni-plus-realtime多模态适用于本系统"
+          ],
+          "sample": [
+            "embedding",
+            "qwen-plus适用于本系统",
+            "qwen-max适用于本系统",
+            "qwen-turbo",
+            "qwen-long适用于本系统",
+            "qwen3-max",
+            "qwen-plus-latest适用于本系统",
+            "qwen-max-latest"
+          ]
+        },
+        "deepseek-r1": {
+          "visiblePoppers": 1,
+          "taggedItems": [
+            "qwen3.8-omni-flash-realtime多模态适用于本系统",
+            "qwen3.8-omni-flash多模态适用于本系统",
+            "qwen3.7-text-embedding-flash无工具调用不适用于本系统",
+            "qwen3.7-text-rerank无工具调用不适用于本系统",
+            "qwen-audio-3.0-asr-flash无工具调用不适用于本系统",
+            "qwen3.7-text-embedding无工具调用不适用于本系统",
+            "fun-asr-flash-2026-06-15无工具调用不适用于本系统",
+            "vanchin/deepseek-r1\n深度思考\n适用于本系统",
+            "qwen3.5-omni-plus-realtime-2026-03-15多模态适用于本系统",
+            "qwen3.5-omni-plus-realtime多模态适用于本系统"
+          ],
+          "sample": [
+            "deepseek-r1",
+            "qwen-plus适用于本系统",
+            "qwen-max适用于本系统",
+            "qwen-turbo",
+            "qwen-long适用于本系统",
+            "qwen3-max",
+            "qwen-plus-latest适用于本系统",
+            "qwen-max-latest"
+          ]
+        }
+      }
+    },
+    "U4": {
+      "http4xx5xx": [],
+      "consoleErrors": []
+    }
+  },
+  "http": [],
+  "console": []
+}

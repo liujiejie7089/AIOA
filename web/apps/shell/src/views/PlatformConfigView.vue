@@ -132,10 +132,10 @@
         style="margin-bottom: 10px"
       />
       <el-table v-loading="loading" :data="models" stripe>
-        <el-table-column prop="providerKey" label="标识" width="110" />
-        <el-table-column prop="name" label="名称" min-width="120" />
-        <el-table-column prop="modelName" label="模型" min-width="150" />
-        <el-table-column label="模型类型" min-width="190">
+        <el-table-column prop="providerKey" label="标识" width="100" />
+        <el-table-column prop="name" label="名称" min-width="110" />
+        <el-table-column prop="modelName" label="模型" min-width="130" />
+        <el-table-column label="模型类型" min-width="150">
           <template #default="{ row }">
             <div class="cap-tags">
               <el-tag v-for="t in capabilityTags(row)" :key="t.label" size="small" effect="plain"
@@ -144,7 +144,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="本系统" width="120">
+        <el-table-column label="本系统" width="100">
           <template #default="{ row }">
             <el-tooltip v-if="row.fitNote" :content="row.fitNote" placement="top">
               <el-tag :type="fitTagType(row.systemFit)" effect="plain" size="small">
@@ -156,21 +156,21 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="baseUrl" label="接入地址" min-width="220" show-overflow-tooltip />
-        <el-table-column label="默认" width="80">
+        <el-table-column prop="baseUrl" label="接入地址" min-width="150" show-overflow-tooltip />
+        <el-table-column label="默认" width="70">
           <template #default="{ row }">
             <el-tag v-if="row.isDefault" type="success" effect="plain" size="small">默认</el-tag>
             <el-button v-else text type="primary" size="small" @click="makeDefault(row)">设默认</el-button>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="90">
+        <el-table-column label="状态" width="80">
           <template #default="{ row }">
             <el-tag :type="row.enabled ? 'success' : 'info'" effect="plain" size="small">
               {{ row.enabled ? '已启用' : '已停用' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="最近校验" width="160">
+        <el-table-column label="最近校验" width="135">
           <template #default="{ row }">
             <el-tag v-if="row.lastCheckOk === true" type="success" effect="plain" size="small">通过</el-tag>
             <el-tag v-else-if="row.lastCheckOk === false" type="danger" effect="plain" size="small">未通过</el-tag>
@@ -184,14 +184,14 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="热更新" width="90">
+        <el-table-column label="热更新" width="80">
           <template #default="{ row }">
             <el-tag :type="row.syncState === 'PENDING' ? 'warning' : 'success'" effect="plain" size="small">
               {{ row.syncState === 'PENDING' ? '待同步' : '已生效' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="密钥" width="150" show-overflow-tooltip>
+        <el-table-column label="密钥" width="130" show-overflow-tooltip>
           <template #default="{ row }">
             <span>{{
               row.apiKeyMasked || (row.apiKeySource === 'ENV' ? '已配置（环境变量）' : '未配置')
@@ -208,6 +208,9 @@
         </el-table-column>
         <el-table-column label="操作" width="230" fixed="right">
           <template #default="{ row }">
+            <!-- 四个操作按钮必须排成一行：新增「模型类型 / 本系统」两列后列宽被压缩，
+                 按钮默认的 margin-left + 换行会把行高撑到两行（实测 rowH=66）。 -->
+            <div class="row-ops">
             <el-button
               text
               size="small"
@@ -228,6 +231,7 @@
             </el-button>
             <el-button text type="primary" size="small" @click="openModelDialog(row)">编辑</el-button>
             <el-button text type="danger" size="small" @click="removeModel(row)">删除</el-button>
+            </div>
           </template>
         </el-table-column>
         <template #empty>
@@ -1274,5 +1278,19 @@ onMounted(loadSection)
   display: inline-flex;
   gap: 4px;
   margin-left: 12px;
+}
+
+/* 操作列四个按钮强制单行：el-button 默认带 margin-left，列宽不够时会折成两行 */
+.row-ops {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+}
+.row-ops .el-button {
+  margin-left: 0;
+  margin-right: 0;
+  padding-left: 4px;
+  padding-right: 4px;
 }
 </style>
