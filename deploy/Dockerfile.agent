@@ -16,6 +16,11 @@ COPY app ./app
 #     docker compose build --build-arg PIP_EXTRA_ARGS="-i https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host pypi.tuna.tsinghua.edu.cn" agent
 #   或在 deploy/.env 里设 PIP_EXTRA_ARGS（compose 的 build.args 已透传，见 docker-compose.yml）。
 #   留空 = 走上游默认源，行为与改造前完全一致。
+#   ★ 2026-12-06 实测：国内服务器直连 pypi.org 时，langsmith 新版依赖的 httpx2
+#     metadata 拉取不稳 ⇒ pip 不报错而是逐个版本降级到 langsmith 0.4.x
+#     （日志表现：Downloading langsmith-0.4.60 … 0.4.38 … metadata 刷屏十几分钟）。
+#     生产构建务必设 PIP_EXTRA_ARGS 走国内源；pyproject 同时钉了 langsmith 下界
+#     让它快速失败而不是静默降级。
 ARG PIP_EXTRA_ARGS=
 RUN pip install ${PIP_EXTRA_ARGS} --no-cache-dir --upgrade pip && pip install ${PIP_EXTRA_ARGS} --no-cache-dir .
 EXPOSE 8000

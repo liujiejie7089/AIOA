@@ -50,6 +50,15 @@ dependencies = [
     #   运行到那条路径才 ModuleNotFoundError —— 与 langgraph 漏声明同一类事故，故显式声明。
     "langchain-core>=1.0,<2",
     "starlette>=0.37",
+    # ★ 2026-12-06 构建卡十几分钟的直接原因：langsmith 新版（>=0.14）改用 httpx2，
+    #   老版（<=0.4.x）还是 httpx。国内服务器直连 pypi.org 拿不到 httpx2 / metadata
+    #   超时时，pip 不报错而是把该候选判为不可用、逐个版本降级重试，于是出现
+    #   「Downloading langsmith-0.4.60 → 0.4.38 … metadata」刷屏十几分钟，
+    #   最后还会装上与 langchain-core 1.x 不匹配的老 langsmith（运行期才炸）。
+    #   显式钉住下界 + 把触发回溯的 httpx2 声明出来：源有问题就**快速失败**，
+    #   不再无声降级；配合 .env 的 PIP_EXTRA_ARGS 国内源即可正常构建。
+    "langsmith>=0.14,<0.17",
+    "httpx2>=2,<3",
 ]
 
 [tool.setuptools.packages.find]
