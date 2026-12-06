@@ -200,3 +200,6 @@ web/apps/shell/dist_v*/
 
 # 截图 harness 的临时产物（可重跑 scripts/_shot_*.py 生成）
 .tmp_shots/
+
+# 截图脚本生成的临时探针页（每次运行自动重建，不入库）
+docs/screenshots/**/_probe*.html
