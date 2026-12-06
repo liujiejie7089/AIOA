@@ -10,6 +10,8 @@
   U2 3 个类目柱状图：仍走水平分支（不能为了修长名把短列表也竖排）
   U3 折线图 21 点：同款竖排，不重叠
   U4 饼图不受影响（无坐标轴标签）
+  U5 折线图纵轴：max=7 时刻度必须是 0/2/4/6/8（旧实现给 8.05/6.04/4.03/2.01）
+  U6 折线图纵轴：max=9.26 时刻度为 0/2.5/5/7.5/10（步长 2.5 不能显示成 0/3/5/8/10）
 """
 
 from __future__ import annotations
@@ -47,8 +49,10 @@ def extract(js: str) -> str:
     assert m, "找不到 fmtTick"
     parts.append(m.group(0))
 
-    # chartTextWidth / chartBarSvg / chartPieSvg / chartLineSvg（按出现顺序整段截取）
-    for name in ("chartTextWidth", "chartBarSvg", "chartPieSvg", "chartLineSvg"):
+    # chartTextWidth / niceStep / niceAxis / axisTickText / chartBarSvg / chartPieSvg /
+    # chartLineSvg（按出现顺序整段截取 —— 顺序即依赖顺序，niceAxis 必须在 chartLineSvg 之前）
+    for name in ("chartTextWidth", "niceStep", "niceAxis", "axisTickText",
+                 "chartBarSvg", "chartPieSvg", "chartLineSvg"):
         start = js.find(f"function {name}(")
         assert start >= 0, f"找不到 {name}"
         # 从函数起点做花括号配平，截到函数真正结束
@@ -98,6 +102,12 @@ async def main() -> int:
               "title": "折线图 21 点（应自动竖排）"}
     pie = {"cats": ["传统技艺", "传统音乐", "民俗", "传统美术"],
            "vals": [12, 7, 3, 2], "catHead": "门类", "valHead": "数量", "title": "饼图（不受影响）"}
+    # 纵轴刻度专项：max=7 时旧实现 top=7+7*0.15=8.05，四等分就是 8.05/6.04/4.03/2.01
+    line_int = {"cats": ["2019", "2020", "2021", "2022", "2023"], "vals": [7, 6, 5, 4, 3],
+                "catHead": "年份", "valHead": "项目数", "title": "纵轴整数刻度（max=7）"}
+    # 步长 2.5 的小数场景：必须显示 2.5，不能四舍五入成 3
+    line_dec = {"cats": ["A", "B", "C"], "vals": [9.26, 3.4, 8.7],
+                "catHead": "类别", "valHead": "均值", "title": "纵轴小数刻度（max=9.26）"}
 
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(executable_path=str(EDGE), headless=True,
@@ -127,7 +137,9 @@ window.__render = function(spec, kind){
         await page.evaluate(script, [{"spec": bar21, "kind": "bar"},
                                      {"spec": short, "kind": "bar"},
                                      {"spec": line21, "kind": "line"},
-                                     {"spec": pie, "kind": "pie"}])
+                                     {"spec": pie, "kind": "pie"},
+                                     {"spec": line_int, "kind": "line"},
+                                     {"spec": line_dec, "kind": "line"}])
 
         # 量测：每个 svg 的类目标签包围盒是否相交
         metrics = await page.evaluate("""() => {
@@ -152,7 +164,10 @@ window.__render = function(spec, kind){
                 if (a.x1 < c.x2 && c.x1 < a.x2 && a.y1 < c.y2 && c.y1 < a.y2) overlaps++;
               }
             out.push({idx, catCount: cats.length, verticalCount: vertical,
-                      overlaps, svgH: svg.getBoundingClientRect().height});
+                      overlaps, svgH: svg.getBoundingClientRect().height,
+                      // 纵轴刻度 = text-anchor=end 的 text（这是唯一右对齐的一类文字）
+                      ticks: texts.filter(t => t.getAttribute('text-anchor') === 'end')
+                                  .map(t => t.textContent.trim())});
           });
           return out;
         }""")
@@ -181,10 +196,13 @@ window.__render = function(spec, kind){
     checks["U3 折线图21点：无重叠且已竖排"] = (
         m[2]["catCount"] == 21 and m[2]["overlaps"] == 0 and m[2]["verticalCount"] >= 20)
     checks["U4 饼图不受影响"] = m[3]["catCount"] >= 0
+    checks["U5 纵轴整数刻度 0/2/4/6/8"] = m[4]["ticks"] == ["0", "2", "4", "6", "8"]
+    checks["U6 纵轴小数刻度含 2.5"] = m[5]["ticks"] == ["0", "2.5", "5", "7.5", "10"]
 
     print("\n--- 判据 ---")
     for k, v in checks.items():
         print(("✓ " if v else "✗ ") + k)
+    print(f"  纵轴刻度实测：max=7 -> {m[4]['ticks']}；max=9.26 -> {m[5]['ticks']}")
     (OUT / "report.json").write_text(json.dumps(
         {"metrics": metrics, "checks": checks}, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\n截图 -> {OUT}")

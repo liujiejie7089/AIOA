@@ -355,12 +355,19 @@ def _coerce(value: Any, ptype: str) -> Any:
 #      先裁到 200 字符，一个 37 行的列表就从 20 万降到 3 万，且**不影响回答问题**。
 #   2. **再按字符预算裁列表**：超预算就按「能放下多少条」截断，并显式标记 truncated。
 #
+# 2026-12-06 用户反馈「库内 98 条只返回 31 条」—— 第 1 层只裁到 200 字就收手，剩下的
+# 仍然放不下时直接按行截断，等于用**行数**换**字段长度**，用户最关心的「一共多少条、
+# 都叫什么」被砍掉了。改成**阶梯收紧**：先保行数，把长字段一级级收短（200→80→40→24），
+# 收到最紧还放不下，才允许砍行。行是业务实体，长字段只是描述，优先级明确。
+#
 # 必须显式告知被截断（truncated / totalItems / omittedFields）：否则模型会把
 # 「被截断」当成「数据就这些」—— 与本仓「空集不等于没有」是同一个纪律。
 # SCFY_MAX_RESULT_CHARS=0 可整体关闭（回滚开关，无需改代码）。
 # ---------------------------------------------------------------------------
-_MAX_RESULT_CHARS = int(os.environ.get("SCFY_MAX_RESULT_CHARS", "12000") or 0)
+_MAX_RESULT_CHARS = int(os.environ.get("SCFY_MAX_RESULT_CHARS", "24000") or 0)
 _MAX_STR_CHARS = int(os.environ.get("SCFY_MAX_STR_CHARS", "200") or 0)
+# 阶梯：第一级用配置值（默认 200），不够再逐级收紧。顺序即优先级 —— 先牺牲描述文字。
+_CLIP_LADDER = tuple(x for x in (_MAX_STR_CHARS, 80, 40, 24) if x and x > 0)
 
 
 def _json_len(obj: Any) -> int:
@@ -370,20 +377,20 @@ def _json_len(obj: Any) -> int:
         return len(str(obj))
 
 
-def _clip_long_strings(obj: Any, limit: int, counter: "list[int]") -> Any:
-    """递归把超长字符串裁到 limit 字符，并在末尾标注被裁长度。
+def _clip_long_strings(obj: Any, limit: int, counter: "list[int]", note: str = "") -> Any:
+    """递归把超长字符串裁到 limit 字符，并在末尾追加 note（可为空）。
 
     只裁「值」，不裁键；列表与字典递归。返回新对象，不改原对象（缓存/审计要拿原值）。
     """
     if limit <= 0:
         return obj
     if isinstance(obj, dict):
-        return {k: _clip_long_strings(v, limit, counter) for k, v in obj.items()}
+        return {k: _clip_long_strings(v, limit, counter, note) for k, v in obj.items()}
     if isinstance(obj, list):
-        return [_clip_long_strings(x, limit, counter) for x in obj]
+        return [_clip_long_strings(x, limit, counter, note) for x in obj]
     if isinstance(obj, str) and len(obj) > limit:
         counter[0] += 1
-        return obj[:limit] + f"…（原文 {len(obj)} 字，已截断）"
+        return obj[:limit] + note
     return obj
 
 
@@ -419,8 +426,93 @@ def _set_by_path(obj: Any, path: str, value: Any) -> Any:
     return obj
 
 
+# 列级瘦身的关键字段白名单：这些列再长也要留着（否则用户问「谁/哪个项目/哪级」就没答案了）
+_KEEP_KEY_RE = re.compile(
+    r"(?:^id$|_id$|^name$|name$|_name$|^code$|_code$|code_$|level|batch|"
+    r"city|area|^sbs$|^sbx$|type|gender|sex|birthday|year|date|num$|count|total|"
+    r"age|position|unit|profession|title|status|province|town|village|addr)",
+    re.I)
+
+# 预算模式的**核心列**：只有这些也放不下才允许砍行。
+# 「省级 98 人/项目名单」这类问题要的就是「谁 / 哪个项目 / 哪一级 / 哪个市州」，
+# 其余（单位、职业、生日、内部字典 id）属于详情字段，交给详情接口。
+_CORE_KEY_RE = re.compile(
+    r"(?:^sbs$|^sbx$|^city$|^area$|^name$|_name$|^project_code$|^project_level$|"
+    r"^project_batch$|^project_type$|^type$|^level$|^num$|^count$|^total$)", re.I)
+
+# 整列平均长度超过这个值 ⇒ 判定为「描述性长文列」（description/features/survival…）
+_VERBOSE_COL_CHARS = 120
+
+
+def _slim_rows(rows: list, dropped: "list[str]", mode: str = "normal") -> list:
+    """把一个「每行几十个字段」的列表按**列**瘦身：整列为空 → 丢，整列长文 → 丢。
+
+    为什么必须按列而不是按长度裁：实测 `inheritor_type_circular` 每行 **71 个字段**，
+    即使把所有字符串都裁到 24 字，一行仍要约 1,800 字符（键名 + 标点就占大半）——
+    37 行怎么都塞不进预算，于是旧实现只能返回 13 行。而其中
+    description/pedigree/history/features/important_value/survival/object_place/…
+    十几个是**项目简介长文**，另外十几个字段整列都是空值。去掉它们以后，剩下的
+    「姓名 / 项目名 / 门类 / 级别 / 批次 / 市州 / 区县」才是列表查询真正要回答的东西。
+
+    mode 三档，逐步向「行数」让步：
+      normal → 只丢「全空列 / 长文列」
+      keep   → 再丢非白名单列（保留 id/name/code/level/date 等）
+      core   → 只留核心列（市州/区县/姓名/项目名/项目编号/级别/批次/门类/计数）
+    后两档还会顺手去掉每行里的空值键：空字段的键名本身就要占十几个字符。
+    """
+    keys: list[str] = []
+    for r in rows:
+        for k in r:
+            if k not in keys:
+                keys.append(k)
+    keep: list[str] = []
+    for k in keys:
+        vals = [r.get(k) for r in rows]
+        strs = [v for v in vals if isinstance(v, str) and v.strip()]
+        if not strs:
+            dropped.append(k)       # 整列没有有效值（全空 / 全 None）
+            continue
+        if mode == "core":
+            (keep if _CORE_KEY_RE.search(k) else dropped).append(k)
+            continue
+        if _KEEP_KEY_RE.search(k):
+            keep.append(k)
+            continue
+        if mode == "keep":
+            dropped.append(k)       # 预算模式：非关键列一律让位给行数
+            continue
+        if sum(len(s) for s in strs) / len(strs) > _VERBOSE_COL_CHARS:
+            dropped.append(k)       # 整列是描述性长文
+            continue
+        keep.append(k)
+    out: list[dict] = []
+    for r in rows:
+        nr = {k: r[k] for k in keep if k in r}
+        if mode != "normal":
+            nr = {k: v for k, v in nr.items() if v not in ("", None)}
+        out.append(nr)
+    return out
+
+
+def _slim_columns(obj: Any, dropped: "list[str]", depth: int = 0,
+                  mode: str = "normal") -> Any:
+    """递归对「行列表」做列级瘦身；只下钻两层，与 `_iter_lists` 同口径。
+
+    显式传 `dropped` 而不是用模块级变量：本模块是 async 服务，并发调用不能共用状态。
+    """
+    if depth > 2:
+        return obj
+    if isinstance(obj, list):
+        if len(obj) >= 3 and all(isinstance(x, dict) for x in obj):
+            return _slim_rows(obj, dropped, mode)
+        return [_slim_columns(x, dropped, depth + 1, mode) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _slim_columns(v, dropped, depth + 1, mode) for k, v in obj.items()}
+    return obj
+
+
 def _guard_payload(data: Any) -> tuple[Any, dict]:
-    """回包体积守卫：先裁超长字符串，再按字符预算裁列表。返回 (新数据, 元信息)。"""
+    """回包体积守卫：先阶梯收紧长字段（保行数），实在放不下才按预算裁列表。"""
     meta: dict[str, Any] = {}
     if _MAX_RESULT_CHARS <= 0:
         return data, meta
@@ -429,14 +521,60 @@ def _guard_payload(data: Any) -> tuple[Any, dict]:
     if before <= _MAX_RESULT_CHARS:
         return data, meta
 
-    # 第一层：裁超长字符串（项目简介类字段）
-    clipped = [0]
-    data = _clip_long_strings(data, _MAX_STR_CHARS, clipped)
-    if clipped[0]:
-        meta["clippedFields"] = clipped[0]
+    # 第 0 层：列级瘦身（最划算）。列表查询常常是「37 行 × 71 列」，其中十几个是
+    # 项目简介长文、十几个整列全空；先去掉这些列，行数与关键字段都能完整保留。
+    dropped: list[str] = []
+    slimmed = _slim_columns(data, dropped)
+    if dropped:
+        data = slimmed
+        meta["omittedFieldNames"] = sorted(set(dropped))
+        if _json_len(data) <= _MAX_RESULT_CHARS:
+            meta["truncated"] = False
+            meta["compressed"] = True
+            meta["originalChars"] = before
+            meta["resultChars"] = _json_len(data)
+            return data, meta
 
-    # 第二层：按预算裁列表
-    if _json_len(data) > _MAX_RESULT_CHARS:
+    # 第一层：阶梯收紧长字符串。每一级都从**原始数据**重新裁（不是在上一次结果上
+    # 反复裁），这样「被裁掉多少字段」的口径只算一次，也不会把注释叠加成一串。
+    clipped_total = 0
+    fitted = False
+    used_limit = 0
+    for limit in _CLIP_LADDER:
+        cnt = [0]
+        note = "" if limit >= 40 else "…"
+        cand = _clip_long_strings(data, limit, cnt, note)
+        if cnt[0] > clipped_total:
+            clipped_total = cnt[0]
+        if _json_len(cand) <= _MAX_RESULT_CHARS:
+            data, fitted, used_limit = cand, True, limit
+            break
+        data = cand          # 记下最紧的那一版，供下面砍行时用
+        used_limit = limit
+    if clipped_total:
+        meta["clippedFields"] = clipped_total
+        meta["strLimit"] = used_limit
+
+    # 第二层（预算模式）：行数优先。逐档丢列 —— 先丢「非关键列」，还不够就只留核心列，
+    # 用列数换行数。用户问「一共多少条、都叫什么」时行才是主体，描述列是附件。
+    # 只有核心列也放不下，才允许砍行。
+    if not fitted and _json_len(data) > _MAX_RESULT_CHARS:
+        for mode in ("keep", "core"):
+            dropped2: list[str] = []
+            compact = _slim_columns(data, dropped2, mode=mode)
+            if not dropped2:
+                continue
+            if _json_len(compact) <= _MAX_RESULT_CHARS:
+                data, fitted = compact, True
+                meta["omittedFieldNames"] = sorted(
+                    set((meta.get("omittedFieldNames") or []) + dropped2))
+                meta["compactColumns"] = mode
+                logger.info("scfy 回包进预算模式（%s）：丢弃 %d 列以保全行数",
+                            mode, len(set(dropped2)))
+                break
+
+    # 第三层：行数实在保不住时，才按预算裁列表（并显式标记 truncated）
+    if not fitted and _json_len(data) > _MAX_RESULT_CHARS:
         candidates = sorted(_iter_lists(data), key=lambda kv: _json_len(kv[1]), reverse=True)
         omitted: list[str] = []
         for path, items in candidates:
@@ -455,8 +593,10 @@ def _guard_payload(data: Any) -> tuple[Any, dict]:
             meta["truncated"] = True
             meta["omittedFields"] = omitted
 
-    if "truncated" not in meta and (clipped[0] or _json_len(data) < before):
-        # 只裁了长文本、没砍行：也要让模型知道内容被压缩过
+    if "truncated" not in meta and (clipped_total or _json_len(data) < before):
+        # 只裁了长文本、没砍行：也要让模型知道内容被压缩过。
+        # 注意 truncated=False 的含义是「**行一条没少**，只是描述文字被压短了」——
+        # 模型据此可以放心把「一共 N 条」当全量讲，不必说「只拿到一部分」。
         meta["truncated"] = False
         meta["compressed"] = True
     meta["originalChars"] = before

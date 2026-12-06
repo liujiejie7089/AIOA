@@ -39,8 +39,91 @@ _PROC_SENTENCE_RE = re.compile(
     r"[^。；\n]*[。；]?"
 )
 
+# ---------------------------------------------------------------------------
+# 接口类「过程话术」（2026-12-06 用户第三次截图）
+# ---------------------------------------------------------------------------
+# 现象：回答里出现「本轮接口仅返回了31条完整的传承人记录，不是不回答您需要的省级
+# 98条全量数据」「接口查询信息」「并非我推算，而是真实的接口返回」。
+#
+# 为什么旧实现一条都没拦住：`strip_internal_jargon` 的**入口守卫**只认
+#   ①工具名（mcp__*）②参数字面量（level="country"）③两个固定短语「接口直接返回」
+#   「数据皆为接口」。
+# 上面这些是**普通中文表述**，三个条件一个都不命中 ⇒ 原样放行（=漏网的真因）。
+#
+# 判据改为「出现接口类词汇就进入清洗」，并按**分句**删除：含接口类词汇的那个分句
+# 整段丢掉，同句其它分句里的业务内容（数字、项目名、传承人姓名）不受影响。
+#
+# 刻意**不含**「上游」「后端」「链路」这类通用词：它们会出现在正常业务正文里
+# （岷江上游、请假链路改造、后端表单提交），一旦按分句删就会把答案切碎
+# —— `test_delivery_completion` 实测被误伤，故只收「只在讲取数口径时才出现」的词。
+_API_WORD_RE = re.compile(
+    r"接口|数据源|上游服务|MCP|mcp__|API(?![A-Za-z])|"
+    r"工具调用|调用工具|工具返回|schema|Schema",
+    re.I)
+
+# 「只拿到一部分 / 不是推算」的自我辩解句：**不含「接口」也要删**。
+# 这类句子对用户没有任何信息量，只在暴露内部取数口径。
+# 刻意**不收「无法」**：「凉山州暂无数据，无法获取该市州的传承人信息」是**如实回答**，
+# 删了等于把「空集」抹成「没提」，与本仓「空集不等于没有」纪律直接冲突。
+_PARTIAL_TALK_RE = re.compile(
+    r"(?:仅|只|才|只能|最多)[^，。；\n]{0,8}?(?:返回|给到|拿到|列出|查到|覆盖|展示|呈现)"
+    r"|(?:并非|不是|而非|没有|未经)[^，。；\n]{0,8}?(?:推算|估算|猜测|编造|虚构|联想|杜撰)"
+    r"|(?:推算|估算|猜测|编造|虚构)[^，。；\n]{0,6}?(?:而非|不是实际|得来)")
+
+# 「我需要先查一下 / 让我先查询 / 我将分页获取」—— 过程独白。
+# 真机（2026-12-06 非遗租户）回答正文里整段都是这种话，用户要的是答案不是操作日志。
+# 只在**分句开头**匹配（^），避免把「需要查询记录的项目」这类正常句子误删。
+_MONOLOGUE_RE = re.compile(
+    r"^\s*(?:现在|接下来|然后|那么|好的?|嗯)?[，,、]?\s*"
+    r"(?:我(?:需要|先|将|会|来|去)|让我|下面我)"
+    r"[^。；\n]{0,60}?(?:查询|查一下|查查|获取|检索|调取|拉取|调用|看看|列出|确认|分页|核对)"
+    r"|^\s*(?:我(?:将|会)|接下来我)[^。；\n]{0,40}?(?:分页|分批|逐个|逐市州)")
+
+_CLAUSE_SPLIT_RE = re.compile(r"(?<=[，,。；;！？!?\n])")
+
+
 def _has_internal_term(seg: str) -> bool:
     return bool(_TOOL_NAME_RE.search(seg) or _PARAM_LITERAL_RE.search(seg))
+
+
+# 过程话术被删掉后常留下孤零零的连接词（「首先。」「然后，」），留着比删掉更像 bug
+_ORPHAN_CONNECTIVE_RE = re.compile(
+    r"^\s*(?:首先|其次|然后|接下来|另外|此外|最后|总之|好的|嗯|那么|所以|现在)"
+    r"[，,、。；;]?\s*$")
+
+# 「包括姓名和所属项目」这类**从句跟随主句**的补充说明：主句是过程话术时，
+# 它也只是在描述「我要查什么」，一并丢掉才不会留半句。
+_CONTINUATION_RE = re.compile(r"^\s*(?:包括|包含|即|其中|也就是|比如|例如|主要|以及)")
+
+
+def _drop_jargon_clauses(text: str) -> str:
+    """按分句删除含「接口类词汇」或「只返回了一部分」辩解的分句。
+
+    按 `，。；！？换行` 切分（保留分隔符），命中者整分句丢弃。
+    这样「四川省国家级项目153项，本轮接口仅返回31条」只丢后半句，前半句的
+    业务事实完整保留 —— 比整句删除更不容易误伤数字。
+
+    另外两条**跟随规则**（2026-12-06 真机残留）：
+      · 孤零零的连接词（「首先。」）—— 过程话术删完剩下的骨架；
+      · 紧跟被删句之后的补充说明（「我需要查询…，包括姓名和所属项目。」）。
+    """
+    if not text:
+        return text
+    out: list[str] = []
+    prev_dropped = False
+    for seg in _CLAUSE_SPLIT_RE.split(text):
+        if not seg:
+            continue
+        drop = bool(_API_WORD_RE.search(seg) or _PARTIAL_TALK_RE.search(seg)
+                    or _MONOLOGUE_RE.search(seg) or _ORPHAN_CONNECTIVE_RE.match(seg))
+        if not drop and prev_dropped and _CONTINUATION_RE.match(seg):
+            drop = True
+        if drop:
+            prev_dropped = True
+            continue
+        prev_dropped = False
+        out.append(seg)
+    return "".join(out)
 
 
 # 内部规则/机制名（2026-12-05 真机）：模型把**系统提示词里的规则名**直接写给用户 ——
@@ -52,9 +135,13 @@ _INTERNAL_RULE_RE = re.compile(
     r"[^】]{0,24}】"
     r"|分支\s*[ABCD]\s*(?:[（(][^）)]{0,24}[）)])?"
     r"|联网检索已达到上限（?\s*\d+\s*轮?\s*）?"
-    r"|根据规则[，,]?"
+    r"|根据(?:系统)?规则[，,]?"
     r"|\bMAX_SEARCH_ROUNDS\b|\bMAX_TOOL_ROUNDS\b|\bsearch\.eval\b|\brelevance\.verdict\b"
     r"|\bsite:[A-Za-z0-9._-]+"
+    # 证据分级标签（2026-12-06 真机）：「（来源：L1 政府官网正式发文）」「，L6 自媒体/转载文章」。
+    # L1~L6 是提示词里的内部证据等级，用户看不懂也不需要看；**来源本身保留**。
+    r"|L[1-6]\s*(?:政府官网正式发文|政府官网|官方发文|官网|自媒体[/／]?转载文章|"
+    r"转载文章|行业媒体|学术文献|权威媒体|自媒体)"
 )
 
 # 检索过程复述段落（2026-12-05 真机）：正文开头是「虽然第三次检索命中了…但返回结果仍以
@@ -100,7 +187,12 @@ def strip_internal_rules(text: str) -> str:
     """去掉系统提示词的规则名与内部机制标识（词级，不动业务内容）。"""
     if not text:
         return text
-    return _INTERNAL_RULE_RE.sub("", text)
+    out = _INTERNAL_RULE_RE.sub("", text)
+    # 删掉分级标签后常留下「（来源：）」「，）」这类空壳，顺手合掉
+    out = re.sub(r"[（(]\s*来源[：:]\s*[）)]", "", out)
+    out = re.sub(r"[，,、；;]\s*([）)])", r"\1", out)
+    out = re.sub(r"(?m)^[：:]\s*", "", out)     # 整块删掉后留下的行首冒号
+    return out
 
 
 def _word_level_clean(text: str) -> str:
@@ -131,8 +223,12 @@ def strip_internal_jargon(text: str) -> str:
     """删除用户不可见的内部术语，保留业务内容。"""
     if not text:
         return text
+    # 入口守卫（2026-12-06 修）：原来只认工具名/参数字面量，导致「本轮接口仅返回了
+    # 31条」这类普通中文表述整段放行。现在**出现接口类词汇或「只返回一部分」的
+    # 辩解句也进入清洗**——用户不能看见这类口径说明。
     if not (_TOOL_NAME_RE.search(text) or _PARAM_LITERAL_RE.search(text)
-            or "接口直接返回" in text or "数据皆为接口" in text):
+            or _API_WORD_RE.search(text) or _PARTIAL_TALK_RE.search(text)
+            or _MONOLOGUE_RE.search(text)):
         return text
 
     # 按换行/句号/分句切成段；含内部工具名的过程句整段删，其余词级清洗
@@ -147,10 +243,96 @@ def strip_internal_jargon(text: str) -> str:
             continue
         if "接口直接返回" in seg or "数据皆为接口" in seg or "均为接口返回" in seg:
             continue
-        cleaned = _word_level_clean(part)
+        # 先按**分句**丢接口话术，再做词级清洗：顺序不能反 —— 词级清洗会先把
+        # 「数据源」等词删掉，导致分句判据失效、只剩半句过程话术留在正文里。
+        cleaned = _drop_jargon_clauses(part)
+        if not cleaned.strip():
+            continue
+        cleaned = _word_level_clean(cleaned)
         if cleaned.strip():
             kept.append(cleaned)
     out = "".join(kept)
+    if not out.strip():
+        # 整段都是过程话术 ⇒ **交空正文**。空正文会走「补齐 / 未完成标注」链路
+        # （nodes.finalize 里有 dropped_mid_text 与 fallback_only 两道兜底），
+        # 而带过程话术的正文会被当成答案落库，用户拿到的还是一屏内部口径。
+        #
+        # 这里**不做「词级硬删」兜底**：实测那样只会产出「本轮1条。」这种碎片
+        # （2026-12-06 C7b 验收实测），比空更难看得懂，而且它长得像正文，会被当成交付。
+        return ""
     # 兜底再扫一遍裸术语（跨段残留）
     out = _word_level_clean(out)
+    # 删完分句常留下「…98条，」这类结尾悬空逗号
+    out = re.sub(r"[，,、；;]+\s*$", "。", out)
     return out.strip()
+
+
+def scrub_think_text(text: str) -> str:
+    """思考通道同口径清洗（2026-12-06 用户明确：思考过程也不许出现接口信息）。
+
+    与正文共用同一套判据，只是**不剥离开头的检索复述段落** —— 思考模式本来就是
+    给用户看「模型在做什么」，剥掉反而空着。接口类词汇一律剔除。
+    """
+    if not text:
+        return text
+    return strip_internal_jargon(strip_internal_rules(text))
+
+
+class ThinkJargonSieve:
+    """思考通道流式清洗：先按句读收口，再整句清洗。
+
+    为什么不能直接对每个 delta 片调 `strip_internal_jargon`：上游分片很碎，
+    「接口」两个字常被切到两片里（`…本轮接` + `口仅返回…`），逐片清洗必然漏。
+    这里攒到句读（。；！？换行）再吐；模型若长时间不打句号，则攒够 `_HOLD_MAX`
+    字后在最近的逗号/顿号处收口，保证「思考过程」不会长时间不动。
+    """
+
+    _BOUNDARY = "。；;！？!?\n"
+    _SOFT = "，,、：:"
+    _HOLD_MAX = 600
+
+    def __init__(self) -> None:
+        self._buf = ""
+
+    def feed(self, piece: str) -> str:
+        if not piece:
+            return ""
+        self._buf += piece
+        cut = 0
+        for i in range(len(self._buf) - 1, -1, -1):
+            if self._buf[i] in self._BOUNDARY:
+                cut = i + 1
+                break
+        if cut == 0 and len(self._buf) >= self._HOLD_MAX:
+            for i in range(len(self._buf) - 1, -1, -1):
+                if self._buf[i] in self._SOFT:
+                    cut = i + 1
+                    break
+            if cut == 0:
+                cut = len(self._buf)   # 兜底：长时间无标点也不能一直压着不发
+        if cut <= 0:
+            return ""
+        seg, self._buf = self._buf[:cut], self._buf[cut:]
+        return scrub_think_text(seg)
+
+    def finish(self) -> str:
+        seg, self._buf = self._buf, ""
+        return scrub_think_text(seg) if seg else ""
+
+
+class LiveTextSieve(ThinkJargonSieve):
+    """**正文**流式清洗（2026-12-06 用户第三次截图的关键修复）。
+
+    现场：回答正文最终落库的那份是被清洗过的（nodes.py 收口处的 strip_internal_jargon），
+    但 `message.delta` 是**边生成边推**的原始文本 —— 用户盯着屏幕时看到的是没洗的那份：
+    「我需要查询…让我先查询全省传承人名录的分页列表…接口目前没有返回有效数据」。
+    出口只洗最终正文，等于洗了个寂寞。
+
+    与思考通道同一套判据，区别只在**切分粒度**：正文按逗号/顿号也切，
+    这样「当前分句」最多压一个短句，用户几乎察觉不到延迟，而
+    「接口 / 数据源 / 只返回了 N 条 / 让我先查询」在流式阶段就不会出现。
+    """
+
+    _BOUNDARY = "，,、；;。！？!?\n：:"
+    _SOFT = "。！？!?\n"
+    _HOLD_MAX = 400

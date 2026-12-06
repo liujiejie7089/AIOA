@@ -27,6 +27,7 @@ from aios_ai.config import settings
 from aios_ai.contracts import RunRequest
 from aios_ai.graph import delivery
 from aios_ai.graph.answer_sanitize import (
+    LiveTextSieve, ThinkJargonSieve, scrub_think_text,
     strip_internal_jargon, strip_internal_rules, strip_process_recap)
 from aios_ai.graph.dsml_sieve import DsmlThinkSieve, strip_dsml
 from aios_ai.guard import WallClock, check_text_len
@@ -1060,6 +1061,13 @@ async def agent(state: dict) -> dict:
             suppress = False    # 命中「调用文本」特征后，本轮正文不再外发
             planning_checked = False  # 开头独白判定只做一次（窗口内没命中就不再判）
             think_sieve = DsmlThinkSieve()  # 流式筛掉 DSML 工具调用标记，只留真推理文字
+            # 思考通道同样不许出现「接口/数据源/只返回了N条」这类内部口径
+            # （2026-12-06 用户截图：「思考过程」里也在讲接口）。DSML 筛之后再过一道
+            # 句读级清洗：上游分片太碎，逐片清洗会把「接口」拆到两片里漏掉。
+            think_clean = ThinkJargonSieve()
+            # 正文流式清洗：`message.delta` 是边生成边推的，收口处再洗已经来不及
+            # —— 用户盯屏时看到的「我需要查询…接口没返回数据」就是这条通道漏的。
+            live_clean = LiveTextSieve()
             think_chunks = 0     # 上游给了多少片思维链（排障用：区分「上游没给」与「链路丢了」）
             think_visible = 0    # 过筛后真正外发多少字
             async for item in _post_stream(http, provider, api_key, messages, use_tools, temperature):
@@ -1071,6 +1079,8 @@ async def agent(state: dict) -> dict:
                     clock.check()
                     visible = think_sieve.feed(item[1])
                     think_chunks += 1
+                    if visible:
+                        visible = think_clean.feed(visible)
                     if visible:
                         think_visible += len(visible)
                         _emit("think.delta", {"text": visible})
@@ -1120,14 +1130,21 @@ async def agent(state: dict) -> dict:
                     if cut >= 0 and ">" not in pending[cut:]:
                         pending = pending[:cut]
                     if pending:
-                        chunk = strip_dsml(pending)
+                        chunk = strip_dsml(live_clean.feed(pending))
                         if chunk:
                             _emit("message.delta", {"text": chunk})
                         emitted += len(pending)
                 else:  # ("done", message, usage)
                     message, u = item[1], item[2]
             # 流结束：把筛里残余（未闭合 DSML 块会被丢弃）放出，避免末尾丢字
+            _live_tail = live_clean.finish()
+            if _live_tail and not suppress:
+                _emit("message.delta", {"text": strip_dsml(_live_tail)})
             _tail = think_sieve.finish()
+            if _tail:
+                _tail = think_clean.feed(_tail)
+            if not _tail:
+                _tail = think_clean.finish()
             if _tail:
                 think_visible += len(_tail)
                 _emit("think.delta", {"text": _tail})
@@ -1145,7 +1162,8 @@ async def agent(state: dict) -> dict:
             # 非流式路径同样把思维链透出（否则「关掉流式就没有思考过程」，两形态不一致）
             _reason = message.get("reasoning_content") or message.get("reasoning")
             if _reason:
-                _clean_reason = strip_dsml(_reason)
+                # 非流式整段到手，直接过 DSML 筛 + 接口话术清洗（与流式同口径）
+                _clean_reason = scrub_think_text(strip_dsml(_reason))
                 if _clean_reason:
                     _emit("think.delta", {"text": _clean_reason})
 

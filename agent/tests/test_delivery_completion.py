@@ -320,6 +320,8 @@ def test_graph_query_completes_without_delivery_template(monkeypatch):
     monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
     calls = {"n": 0, "messages": []}
     query_lead = "我先把四川非遗的整体数据调出来。"
+    # 模型输出的原文里带「数据来自 … 接口」这种取数口径（2026-12-06 用户第三次截图），
+    # 出口清洗必须把这半句删掉，但前面的业务数字一个都不能丢。
     answer = "四川非遗省级项目 6 个、国家级 2 个，数据来自 scfy 县域汇总接口。"
 
     async def fake_stream(http, provider, api_key, messages, tools, temperature=0.3):
@@ -341,7 +343,10 @@ def test_graph_query_completes_without_delivery_template(monkeypatch):
 
     assert calls["n"] == 2, "查询类中间态也应补齐一轮"
     completed = next(d for _, t, d in events if t == "message.completed")
-    assert answer in completed["content"]
+    # 业务数字保留；「数据来自 … 接口」这类用户不可见的取数口径必须被清掉
+    assert "四川非遗省级项目 6 个、国家级 2 个" in completed["content"]
+    assert "接口" not in completed["content"], (
+        f"取数口径不得出现在用户可见正文：{completed['content']!r}")
     assert "本轮未完成" not in completed["content"]
     run_done = next(d for _, t, d in events if t == "run.completed")
     assert run_done.get("delivery_complete") is True

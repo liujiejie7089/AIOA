@@ -5,34 +5,90 @@
       "catCount": 21,
       "verticalCount": 21,
       "overlaps": 0,
-      "svgH": 333.4375
+      "svgH": 333.4375,
+      "ticks": [
+        "0",
+        "2",
+        "4",
+        "6",
+        "8"
+      ]
     },
     {
       "idx": 1,
       "catCount": 3,
       "verticalCount": 0,
       "overlaps": 0,
-      "svgH": 313.390625
+      "svgH": 313.390625,
+      "ticks": [
+        "0",
+        "5",
+        "10",
+        "15"
+      ]
     },
     {
       "idx": 2,
       "catCount": 21,
       "verticalCount": 21,
       "overlaps": 0,
-      "svgH": 333.4375
+      "svgH": 333.4375,
+      "ticks": [
+        "0",
+        "2",
+        "4",
+        "6",
+        "8"
+      ]
     },
     {
       "idx": 3,
       "catCount": 0,
       "verticalCount": 0,
       "overlaps": 0,
-      "svgH": 313.390625
+      "svgH": 313.390625,
+      "ticks": [
+        "50.0%",
+        "29.2%",
+        "12.5%",
+        "8.3%"
+      ]
+    },
+    {
+      "idx": 4,
+      "catCount": 5,
+      "verticalCount": 0,
+      "overlaps": 0,
+      "svgH": 313.390625,
+      "ticks": [
+        "0",
+        "2",
+        "4",
+        "6",
+        "8"
+      ]
+    },
+    {
+      "idx": 5,
+      "catCount": 3,
+      "verticalCount": 0,
+      "overlaps": 0,
+      "svgH": 313.390625,
+      "ticks": [
+        "0",
+        "2.5",
+        "5",
+        "7.5",
+        "10"
+      ]
     }
   ],
   "checks": {
     "U1 柱状图21类目：无重叠且已竖排": true,
     "U2 短列表仍水平（未误伤）": true,
     "U3 折线图21点：无重叠且已竖排": true,
-    "U4 饼图不受影响": true
+    "U4 饼图不受影响": true,
+    "U5 纵轴整数刻度 0/2/4/6/8": true,
+    "U6 纵轴小数刻度含 2.5": true
   }
 }

@@ -8626,6 +8626,49 @@ function chartTextWidth(s, fs){
   return w;
 }
 
+/* 纵轴刻度取整（2026-12-06 用户反馈「刻度出现 8.05 / 6.04 / 4.03 / 2.01」）。
+   旧做法是 top = max + span*0.15 —— 这是「留 15% 余量」，不是「取整」，
+   于是 9.26 / 4 = 2.315 这种非整数步长直接画上去，用户看到一堆小数尾巴。
+   现在按 1 / 2 / 2.5 / 5 × 10^k 选步长，再向下取整到步长倍数：刻度只可能是
+   0,5,10,15 或 0,0.5,1,1.5 这类「好看的数」，且首末刻度一定罩住真实最大/最小值。 */
+function niceStep(span, lines){
+  var raw = (span || 1) / Math.max(1, lines || 4);
+  var mag = Math.pow(10, Math.floor(Math.log10(raw) || 0));
+  var norm = raw / mag;
+  var mult = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
+  return mult * mag;
+}
+function niceAxis(max, min, lines){
+  lines = lines || 4;
+  var t = Math.max(Number(max) || 0, 0);
+  var b = Math.min(Number(min) || 0, 0);
+  var span = (t - b) || Math.abs(t) || 1;
+  var step = niceStep(span, lines);
+  var top = Math.ceil(t / step) * step;
+  var bot = Math.floor(b / step) * step;
+  if(top === bot){ top = bot + step * lines; }
+  var n = Math.round((top - bot) / step);
+  if(!(n > 0) || n > 8){ n = lines; top = bot + step * n; }
+  // 小数位数由**步长**决定：2.5 必须留 1 位（否则 2.5 会被四舍五入成 3），0.25 留 2 位。
+  var dp = 0;
+  if(Math.abs(step - Math.round(step)) > 1e-9){
+    dp = Math.abs(step * 10 - Math.round(step * 10)) < 1e-9 ? 1 : 2;
+  }
+  return {
+    top: Math.round(top * 1e6) / 1e6,
+    bot: Math.round(bot * 1e6) / 1e6,
+    step: step,
+    lines: n,
+    dp: dp
+  };
+}
+function axisTickText(ax, i){
+  var v = ax.bot + ax.step * i;
+  var p = Math.pow(10, ax.dp);
+  v = Math.round(v * p) / p;
+  return fmtTick(v);
+}
+
 /* SVG 柱状图：横向排布。类目标签**放得下就水平居中，放不下就竖排**（2026-12-06）。
    此前是「标签长度 >5 才旋转 -32°，否则水平」—— 21 个市州时每槽仅 ~24px，
    而「甘孜州」3 个字要 31px，走的是「水平」分支，于是 21 个标签糊成一片。
@@ -8637,9 +8680,8 @@ function chartBarSvg(spec){
   var max = Math.max.apply(null, vals.concat([0]));
   var min = Math.min.apply(null, vals.concat([0]));
   if(min < 0) min = Math.min(min, 0);
-  var span = (max - min) || 1;
-  var nice = Math.ceil(span / 4 / Math.pow(10, Math.floor(Math.log10(span/4||1)))) * Math.pow(10, Math.floor(Math.log10(span/4||1))) || 1;
-  var top = Math.ceil(max / nice) * nice, bot = min < 0 ? Math.floor(min / nice) * nice : 0;
+  var ax = niceAxis(max, min, 4);      // 好看刻度：整数步长优先（见 niceAxis 注释）
+  var top = ax.top, bot = ax.bot;
   var scale = (top - bot) || 1;
 
   // ---- 先排版决策：每一个类目标签放不放得下 ----
@@ -8660,11 +8702,11 @@ function chartBarSvg(spec){
 
   var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="' + esc(spec.title) + ' 柱状图">';
   // 网格线与刻度
-  for(var g = 0; g <= 4; g++){
-    var gv = bot + scale * g / 4;
+  for(var g = 0; g <= ax.lines; g++){
+    var gv = ax.bot + ax.step * g;
     var gy = (T + ph - ph * (gv - bot) / scale).toFixed(1);
     svg += '<line x1="' + L + '" y1="' + gy + '" x2="' + (W - R) + '" y2="' + gy + '" stroke="var(--border)" stroke-width="1"/>';
-    svg += '<text x="' + (L - 6) + '" y="' + (parseFloat(gy) + 3.5).toFixed(1) + '" text-anchor="end" font-size="10" fill="var(--text-3)">' + esc(fmtTick(gv)) + '</text>';
+    svg += '<text x="' + (L - 6) + '" y="' + (parseFloat(gy) + 3.5).toFixed(1) + '" text-anchor="end" font-size="10" fill="var(--text-3)">' + esc(axisTickText(ax, g)) + '</text>';
   }
   var bw = Math.max(3, Math.min(38, slot * 0.58));
   for(var i = 0; i < n; i++){
@@ -8753,8 +8795,8 @@ function chartLineSvg(spec){
   var pw = W - L - R;
   var max = Math.max.apply(null, vals.concat([0]));
   var min = Math.min.apply(null, vals.concat([0]));
-  var span = (max - min) || 1;
-  var top = max + span * 0.15, bot = min < 0 ? min - span * 0.15 : 0;
+  var ax = niceAxis(max, min, 4);      // 好看刻度（2026-12-06：原先 max+span*0.15 会出 8.05/6.04）
+  var top = ax.top, bot = ax.bot;
   var scale = (top - bot) || 1;
 
   var CAT_FS = 10, NUM_FS = 10, MAX_V = 10;
@@ -8770,11 +8812,11 @@ function chartLineSvg(spec){
   var H = T + ph + B;
 
   var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="' + esc(spec.title) + ' 折线图">';
-  for(var g = 0; g <= 4; g++){
-    var gv = bot + scale * g / 4;
+  for(var g = 0; g <= ax.lines; g++){
+    var gv = ax.bot + ax.step * g;
     var gy = (T + ph - ph * (gv - bot) / scale).toFixed(1);
     svg += '<line x1="' + L + '" y1="' + gy + '" x2="' + (W - R) + '" y2="' + gy + '" stroke="var(--border)" stroke-width="1"/>';
-    svg += '<text x="' + (L - 6) + '" y="' + (parseFloat(gy) + 3.5).toFixed(1) + '" text-anchor="end" font-size="10" fill="var(--text-3)">' + esc(fmtTick(gv)) + '</text>';
+    svg += '<text x="' + (L - 6) + '" y="' + (parseFloat(gy) + 3.5).toFixed(1) + '" text-anchor="end" font-size="10" fill="var(--text-3)">' + esc(axisTickText(ax, g)) + '</text>';
   }
   var pts = [];
   for(var i = 0; i < n; i++){

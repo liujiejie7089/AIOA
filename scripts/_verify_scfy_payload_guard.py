@@ -2,7 +2,11 @@
 """full-audit-2026-12-06 的四项修复验收（H1 体积守卫 / H2 住址脱敏 / M1 雪花 id 误伤 / L1 契约描述）。
 
 每条判据都对应 assessment.md 里的一条实测证据，且**必须打成「不修就会红」**：
-  C1 H1：inheritor_type_circular(area=四川省) 结果 ≤ 预算，且带 truncated/totalItems/omittedFields
+  C1 H1：inheritor_type_circular(area=四川省) 结果 ≤ 预算，且**行数完整**
+         （2026-12-06 用户反馈「库内 98 条只返回 31 条」后策略改为行数优先：
+          不再靠砍行达标，而是靠丢描述列 + 收紧字段达标）
+  C1b H1 告知纪律不回退：**万一**真砍了行，必须同时给 truncated/totalItems/omittedFields
+  C1c H1 98 行全量：把真实的 37 行复制成 98 行模拟省级完整数据，必须一行不少
   C2 H1：最后仍保留可回答问题的关键字段（姓名/项目名），不是「截成空」
   C3 H2：address / postcode 必须被打码
   C4 H2：addr / addr_id（商户与基地地址，公开业务数据）**必须原样保留**（防误伤，最易回退）
@@ -68,10 +72,38 @@ async def main() -> int:
         return summarize()
 
     size = server._json_len(res["data"])
-    has_flag = bool(res.get("truncated")) and res.get("totalItems") and res.get("omittedFields")
-    check("C1 结果不超预算且标记截断",
-          size <= server._MAX_RESULT_CHARS and has_flag,
-          f"{res.get('originalChars')} -> {size} 字符, omitted={res.get('omittedFields')}")
+    rows = res["data"].get("data") if isinstance(res["data"], dict) else res["data"]
+    rows = rows if isinstance(rows, list) else []
+    total = (res["data"].get("total") if isinstance(res["data"], dict) else None) or len(rows)
+    # 行数优先：达标（≤预算）且没砍行
+    full_rows = (not res.get("truncated")) and len(rows) >= min(int(total), 1)
+    check("C1 结果不超预算且行数完整",
+          size <= server._MAX_RESULT_CHARS and full_rows,
+          f"{res.get('originalChars')} -> {size} 字符, 行 {len(rows)}/{total}, "
+          f"compact={res.get('compactColumns')} truncated={res.get('truncated')}")
+
+    # 告知纪律：只有真砍了行才必须带三件套（不砍行时不算违规）
+    ok1b = (not res.get("truncated")) or bool(res.get("totalItems") and res.get("omittedFields"))
+    check("C1b 真砍行时必须标记截断", ok1b, f"truncated={res.get('truncated')}")
+
+    # 98 行全量（模拟省级完整口径）
+    import copy
+    big = copy.deepcopy(res["data"])
+    base_rows = big.get("data") if isinstance(big, dict) else big
+    if isinstance(base_rows, list) and base_rows:
+        rep = (base_rows * 3)[:98]
+        if isinstance(big, dict):
+            big["data"], big["total"] = rep, 98
+            sim = {"ok": True, "data": big}
+        else:
+            sim = {"ok": True, "data": rep}
+        g, gmeta = server._guard_payload(sim["data"])
+        grows = g.get("data") if isinstance(g, dict) else g
+        grows = grows if isinstance(grows, list) else []
+        gsize = server._json_len(g)
+        check("C1c 98 行全量保留",
+              len(grows) == 98 and gsize <= server._MAX_RESULT_CHARS,
+              f"保留 {len(grows)}/98, {gsize} 字符, compact={gmeta.get('compactColumns')}")
 
     vals = find_values(res["data"], {"name", "project_name"})
     sample_names = [v for v in vals.get("name", []) if v][:3]

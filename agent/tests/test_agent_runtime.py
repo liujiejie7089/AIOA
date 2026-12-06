@@ -156,7 +156,12 @@ def test_agent_runtime_streams_and_meters():
     assert "message.completed" in types
 
     deltas = [e for e in events if e.type == "message.delta"]
-    assert [d.data["text"] for d in deltas] == ["你好", "世界"], deltas
+    # 2026-12-06 起正文外发要过「接口话术」流式清洗：清洗按**分句**判定，
+    # 因此不再保证「一片上游分片 = 一个 message.delta」。契约改成
+    # 「拼起来不丢字」，另外硬约束「界面 delta 累计 == 落库 content」由
+    # test_delivery_completion 守着。
+    assert "".join(d.data["text"] for d in deltas) == "你好世界", deltas
+    assert all(d.data["text"] for d in deltas), deltas
     assert "".join(d.data["text"] for d in deltas) == "你好世界"
 
     completed = next(e for e in events if e.type == "message.completed")
