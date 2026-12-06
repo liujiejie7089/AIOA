@@ -79,13 +79,35 @@ class AiosPathPrefixFilterTest {
     @Test
     @DisplayName("非 /api 路径（静态入口、actuator）一律不碰")
     void leavesNonApiPathsUntouched() throws Exception {
-        String[] paths = {"/aios/h5/index.html", "/aios/web", "/aios/web/assets/a.js",
+        // 注意：裸 `/aios/web` 已改由 staticEntryRedirect 处理（302 补斜杠，见下方用例），
+        // 不再属于「原样放行」集合。
+        String[] paths = {"/aios/h5/index.html", "/aios/web/", "/aios/web/assets/a.js",
                 "/actuator/health", "/v3/api-docs", "/aios", "/aiosx/api/v1/x"};
         for (String p : paths) {
             Capture captured = run(p, "/aios");
             assertEquals(p, captured.seen.get().getRequestURI(), p);
             assertNull(captured.seen.get().getAttribute(AiosPathPrefixSupport.ATTR_ORIGINAL_URI), p);
         }
+    }
+
+    @Test
+    @DisplayName("静态入口裸路径 302 补斜杠（素材相对路径依赖它），且不放行、不写原值属性")
+    void redirectsBareStaticEntry() throws Exception {
+        for (String bare : new String[]{"/aios/h5", "/aios/web"}) {
+            MockHttpServletRequest request = new MockHttpServletRequest("GET", bare);
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            Capture capture = new Capture();
+            new AiosPathPrefixFilter("/aios").doFilter(request, response, capture);
+
+            assertEquals(bare + "/", response.getRedirectedUrl(), bare);
+            assertEquals(0, capture.calls.get(), "重定向后绝不能继续放行到下游资源处理器");
+        }
+        // 带查询串的裸路径：query 必须保留，否则深链参数丢失
+        MockHttpServletRequest req = new MockHttpServletRequest("GET", "/aios/h5");
+        req.setQueryString("from=bookmark");
+        MockHttpServletResponse resp = new MockHttpServletResponse();
+        new AiosPathPrefixFilter("/aios").doFilter(req, resp, new Capture());
+        assertEquals("/aios/h5/?from=bookmark", resp.getRedirectedUrl());
     }
 
     @Test

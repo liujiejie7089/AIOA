@@ -121,4 +121,26 @@ class AiosPathPrefixSupportTest {
             assertFalse(AiosPathPrefixSupport.shouldFallbackToIndex(p), p);
         }
     }
+
+    @Test
+    @DisplayName("静态入口裸路径必须 302 补斜杠（否则相对路径素材全断）")
+    void staticEntryRedirect() {
+        // 该重定向的两种形态
+        assertEquals("/aios/h5/", AiosPathPrefixSupport.staticEntryRedirect("/aios/h5", "/aios"));
+        assertEquals("/aios/web/", AiosPathPrefixSupport.staticEntryRedirect("/aios/web", "/aios"));
+        // 前缀写法放宽（无前导斜杠 / 带尾斜杠）
+        assertEquals("/aios/h5/", AiosPathPrefixSupport.staticEntryRedirect("/aios/h5", "aios/"));
+        // 已带斜杠、深链、真实文件、同前缀的其它路径：一律不动
+        String[] untouched = {
+                "/aios/h5/", "/aios/h5/index.html", "/aios/h5/assets/feiyi-panda.webp",
+                "/aios/web/", "/aios/web/org-structure", "/aios/h5x", "/aios/api/v1/x",
+                "/api/v1/x", "/"
+        };
+        for (String u : untouched) {
+            assertNull(AiosPathPrefixSupport.staticEntryRedirect(u, "/aios"), u);
+        }
+        // 前缀未启用（空）时不做任何重定向
+        assertNull(AiosPathPrefixSupport.staticEntryRedirect("/aios/h5", "/"));
+        assertNull(AiosPathPrefixSupport.staticEntryRedirect("/aios/h5", null));
+    }
 }

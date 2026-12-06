@@ -43,6 +43,18 @@ public class AiosPathPrefixFilter extends OncePerRequestFilter {
                                     HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
         String originalUri = request.getRequestURI();
+
+        // 静态入口裸路径（/aios/h5、/aios/web）先补尾斜杠再谈别的。
+        // 页面用相对路径引用素材（assets/xxx），停在无斜杠形态会让浏览器把基准目录
+        // 降一级 ⇒ /aios/assets/xxx ⇒ 401，表现为「页面在、图片全不显示」。
+        // 必须在剥离/放行**之前**处理，且用 302（301 会被浏览器永久缓存）。
+        String redirectTo = AiosPathPrefixSupport.staticEntryRedirect(originalUri, rawPrefix);
+        if (redirectTo != null) {
+            String qs = request.getQueryString();
+            response.sendRedirect(qs == null || qs.isEmpty() ? redirectTo : redirectTo + "?" + qs);
+            return;
+        }
+
         String stripped = AiosPathPrefixSupport.stripApiPrefix(originalUri, rawPrefix);
         if (stripped == null) {
             // 不在「前缀 + /api」下：原样放行（/api/** 与 /actuator/** 等既有形态不受影响）

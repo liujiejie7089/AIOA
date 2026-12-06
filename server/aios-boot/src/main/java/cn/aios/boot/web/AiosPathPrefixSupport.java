@@ -102,6 +102,48 @@ public final class AiosPathPrefixSupport {
     }
 
     /**
+     * 静态入口的**裸路径**（无尾斜杠）返回应 302 到的地址；不需要重定向时返回 {@code null}。
+     *
+     * <pre>
+     * prefix=/aios
+     *   /aios/h5   → /aios/h5/
+     *   /aios/web  → /aios/web/
+     *   /aios/h5/  → null   （已经带斜杠）
+     *   /aios/h5/index.html → null
+     *   /aios/h5x  → null   （必须整段相等，防前缀误吞）
+     * </pre>
+     *
+     * <h3>★ 为什么裸路径必须重定向，不能直接回退 index.html</h3>
+     * H5 与部分子应用页面用的是**相对路径**引用素材（{@code assets/feiyi-panda.webp}
+     * 这类写法散落在内联 CSS 与脚本里）。浏览器解析相对路径的基准是**当前 URL 的目录**：
+     * <ul>
+     *   <li>停在 {@code /aios/h5/} → {@code /aios/h5/assets/…} ✅</li>
+     *   <li>停在 {@code /aios/h5}  → {@code /aios/assets/…} ❌ 落到接口鉴权上，返回 401</li>
+     * </ul>
+     * 2026-12-06 部署现场就是这个表现：页面结构、内联样式全部正常（HTML 拿到了），
+     * 但**熊猫和背景图一个都不显示**（{@code <img>} 只显示 alt 文案），看着像「素材没打进镜像」。
+     * {@link AiosStaticConfig} 为了让「地址栏手敲裸路径」可用，刻意注册了裸路径模式，
+     * 于是浏览器停在无斜杠形态 —— 素材必然全断。
+     *
+     * <p>用 302 而不是 301：301 会被浏览器**永久缓存**，一旦将来改回规则就无法回收。</p>
+     */
+    public static String staticEntryRedirect(String uri, String rawPrefix) {
+        String prefix = normalizePrefix(rawPrefix);
+        if (prefix.isEmpty() || uri == null || uri.isEmpty()) {
+            return null;
+        }
+        // ★ 已带尾斜杠一律不动。**不能**先削掉再判断 —— 那会让 `/aios/h5/` 也命中，
+        //   返回 `/aios/h5/`，形成「重定向到自身」的死循环。
+        if (uri.endsWith("/")) {
+            return null;
+        }
+        if (uri.equals(prefix + "/h5") || uri.equals(prefix + "/web")) {
+            return uri + "/";
+        }
+        return null;
+    }
+
+    /**
      * 取扩展名（小写，不含点）；无扩展名返回空串。
      * 以**最后一个路径段的最后一个点**为准：{@code subapps/demo.v2/detail} → 空串（末段是 detail）。
      */
