@@ -79,7 +79,9 @@ class RunServiceFormFrameTest {
                 mock(PmAiScopePort.class), mock(SysFileMapper.class), mock(KbFileParser.class),
                 // 模型账号（2026-11-03，docs/71）：本测试不触达账号逻辑，给 mock 即可
                 mock(ModelCredentialService.class),
-                mock(ConversationService.class));
+                mock(ConversationService.class),
+                // 模型门控（2026-12-06）：RunService 新增 modelGateJdbc；本测试不触达其逻辑，给 mock 即可
+                mock(org.springframework.jdbc.core.JdbcTemplate.class));
     }
 
     private String build(String rawFrame, Long tenantId) throws Exception {

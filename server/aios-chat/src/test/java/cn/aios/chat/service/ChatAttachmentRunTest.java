@@ -71,7 +71,9 @@ class ChatAttachmentRunTest {
                 mock(cn.aios.resource.service.KbFileParser.class),
                 // 模型账号（2026-11-03，docs/71）：本测试不触达账号逻辑，给 mock 即可
                 mock(cn.aios.resource.service.ModelCredentialService.class),
-                mock(cn.aios.chat.service.ConversationService.class));
+                mock(cn.aios.chat.service.ConversationService.class),
+                // 模型门控（2026-12-06）：RunService 新增 modelGateJdbc；本测试不触达其逻辑，给 mock 即可
+                mock(org.springframework.jdbc.core.JdbcTemplate.class));
     }
 
     private static RunService buildResolvingService(Path uploadDir,
@@ -103,7 +105,9 @@ class ChatAttachmentRunTest {
                 parser,
                 // 模型账号（2026-11-03，docs/71）：本测试不触达账号逻辑，给 mock 即可
                 mock(cn.aios.resource.service.ModelCredentialService.class),
-                mock(cn.aios.chat.service.ConversationService.class));
+                mock(cn.aios.chat.service.ConversationService.class),
+                // 模型门控（2026-12-06）：RunService 新增 modelGateJdbc；本测试不触达其逻辑，给 mock 即可
+                mock(org.springframework.jdbc.core.JdbcTemplate.class));
         Field f = RunService.class.getDeclaredField("uploadDir");
         f.setAccessible(true);
         f.set(svc, uploadDir.toString());
