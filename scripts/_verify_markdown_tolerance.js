@@ -54,7 +54,8 @@ const chart = src.slice(src.indexOf('var CHART_PALETTE ='), src.indexOf('/* 逐�
 const deps = [esc, img1, img2,
   'function ansImgTag(a,b){return ""}', 'function strip_dsml(s){return s}',
   'function chartDetect(){return null}', chart,
-  extractFn('function ansInline(s){'), extractFn('function normalizeAnswerMarkdown(raw){'),
+  extractFn('function ansPlainText(s){'), extractFn('function ansInline(s){'),
+  extractFn('function normalizeAnswerMarkdown(raw){'),
   extractFn('function formatAnswer(raw){')].join('\n');
 
 const fmt = new Function(deps + '\nreturn formatAnswer;')();
@@ -102,6 +103,32 @@ check('T7 标准表格仍渲染', out2.includes('<table '));
 check('T7 表头未被插入空行', !/<thead><tr><th[^>]*><\/th>/.test(out2));
 check('T7 数据行数正确（2）', (out2.match(/<tr>/g) || []).length === 3,  // 1 表头 + 2 数据
   '实际 ' + (out2.match(/<tr>/g) || []).length);
+
+console.log('\n=== T8 手机端宽表免横滑 ===');
+const wideSource = [
+  '| **维度层级** | [数量](https://example.com/a) | 数据来源 | 备注 |',
+  '| --- | ---: | --- | --- |',
+  '| 国家级 | 2 | 官方名录 | 已官宣 |',
+  '| 省级 | 63 | 省文旅厅 | 纳统 |',
+].join('\n');
+const outWide = fmt(wideSource);
+check('T8 4 列宽表标记 ans-table-wide', outWide.includes('class="ans-table ans-table-wide"'),
+  (outWide.match(/<table[^>]*>/g) || []).join(' '));
+check('T8 每个数据单元格都带 data-label', (outWide.match(/data-label="/g) || []).length === 8,
+  '实际 ' + (outWide.match(/data-label="/g) || []).length);
+check('T8 列名剥掉 Markdown 标记',
+  outWide.includes('data-label="维度层级"') && outWide.includes('data-label="数量"'),
+  outWide.slice(0, 500));
+check('T8 单元格内容包在 ans-td', (outWide.match(/class="ans-td"/g) || []).length === 8);
+check('T8 3 列窄表不误判为宽表', !out2.includes('ans-table-wide'));
+check('T8 行首 ## 不产生裸 #', !outWide.includes('<div>#</div>'));
+check('T8 Markdown 链接渲染成 a 标签',
+  outWide.includes('class="ans-link"') && outWide.includes('>数量</a>'),
+  outWide.slice(0, 400));
+check('T8 CSS 窄屏容器不横滑', /\.ans \.ans-table-wrap\{overflow-x:visible\}/.test(src));
+check('T8 CSS 卡片式用 data-label 显示列名',
+  /\.ans \.ans-table-wide tbody td::before\{[\s\S]*?content:attr\(data-label\)/.test(src));
+check('T8 CSS 宽表视觉隐藏表头', /\.ans \.ans-table-wide thead\{[\s\S]*?clip:rect\(0 0 0 0\)/.test(src));
 
 console.log('\n=== T6 流式实时排版 ===');
 const oaDelta = extractFn('onDelta: function(t){');

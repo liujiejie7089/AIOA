@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from aios_ai.config import settings
 from aios_ai.contracts import RunRequest
 from aios_ai.intent import intake as worker_intake
+from aios_ai.prompt.answer import format_rules as answer_format_rules
 from aios_ai.prompt.answer import rules as answer_rules
 
 logger = logging.getLogger("aios.ai.prompt")
@@ -346,6 +347,10 @@ def build_messages(req: RunRequest, max_context: int = 0) -> list[dict]:
     # 回答风格：只划「不能答什么」不够，还要管「答多长、答什么」。
     # 规则唯一出处见 prompt/answer.rules。
     sys_parts.extend(answer_rules(scope))
+    # 通用输出与排版规范（2026-12-06 用户给定）：rules 管「答什么」，这里管「怎么呈现」。
+    # 放在联网检索等具体内容规则之前，作为后面所有来源标注/表格/口径措辞的统一总纲；
+    # 与该模块【来源权重规则】段的 L1–L4 口径必须保持一致（两处一起改）。
+    sys_parts.extend(answer_format_rules())
 
     uc = req.user_context
     if uc.username or uc.roles:
@@ -592,12 +597,15 @@ def build_messages(req: RunRequest, max_context: int = 0) -> list[dict]:
             if getattr(settings, "search_allow_consensus", True) else ""
         ) +
         # —— 2026-12-05 用户明确要求的三段：来源权重 / 原文核验 / 口径声明 ——
-        "【来源权重规则】来源优先级从高到低："
-        "L1 政府官网正式发文 > L2 权威行业协会、官方白皮书 > L3 权威主流媒体原创报道 > "
-        "L4 企业官网产品页 > L5 百科词条 > L6 自媒体、财富号、转载文章。\n"
-        "· 工具给每条结果打了 sourceLevel / sourceLevelName / reprint，"
-        "**回答中每一条事实都要标出对应的来源等级**（如「来源：XX（L1 政府官网）」）。\n"
-        "· **百科词条（L5）与企业宣传稿（L4）不能作为唯一权威证据**："
+        "【来源权重规则】来源分级统一为四级（与【通用输出与排版规范】完全一致）："
+        "L1 政府官网、部委、省级官方平台 > L2 官方通讯社、权威行业协会、官方白皮书 > "
+        "L3 正规主流媒体 > L4 券商报告、行业分析、自媒体、市场预期、商业宣传内容。\n"
+        "· 工具给每条结果打了 sourceLevel / sourceLevelName / reprint：1–3 对应 L1–L3；"
+        "4（企业官网产品页）、5（百科词条）、6（自媒体/转载文章）一律按 L4 非权威对待，"
+        "不要把工具的 5/6 数字照搬成回答里的等级。\n"
+        "· **回答中每一条事实都要标出对应的来源等级**（如「来源：XX（L1 政府官网）」）；"
+        "工具没返回来源机构名时写「资料未提供来源」，不得编造机构名或等级。\n"
+        "· **百科词条与企业宣传稿（均属 L4 非权威）不能作为唯一权威证据**："
         "只有这类来源时，必须明说「仅有百科/企业公开材料，未见官方发文」，并给出核验路径。\n"
         "· 同一事实有多个来源时，采用等级最高的那个；不同等级来源冲突时，**以高等级为准并说明分歧**。\n"
         "【重要事实校验规则】涉及**政策批次、官方名单、报告数据、标准定义**时：\n"
@@ -611,8 +619,10 @@ def build_messages(req: RunRequest, max_context: int = 0) -> list[dict]:
         "结论只能写「公开渠道未找到官方原文」，并**给出核验路径**"
         "（如「建议查 XX 部官网政策文件库 / XX 行业协会标准公示页」），不得硬编一个结论充数。\n"
         "【口径声明规范】\n"
-        "· 引用行业预测、媒体统计时，必须写明「该结论非官方统计口径，仅供参考」；\n"
-        "· 必须区分三种状态并写清楚：**已正式发布** / **公示草案（尚未生效）** / **企业商业概念（无官方定义）**；\n"
+        "· 引用行业预测、媒体统计时，按【通用输出与排版规范】写 📌「非官方统计，仅行业参考，存在不确定性」；\n"
+        "· 必须区分三种状态并写清楚：**✅ 已正式发布** / "
+        "**⚠️ 公示草案（尚未生效，最终以发文为准）** / **📌 企业商业概念（无官方定义）**，"
+        "三个符号必须保留；\n"
         "· **禁止把企业发布会名称、营销宣传描述当成行业标准定义** —— "
         "「XX 2.0 发布会」「XX 生态大会」只是企业市场活动，不是标准或行业共识；\n"
         "· 政策文件要写清文号与发布主体（若检索到）；没有文号就说「未检索到文号」。\n"

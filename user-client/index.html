@@ -410,6 +410,12 @@
   /* ★ 加粗是「重点」的主要承载手段：字重 800 + 略深色，
      与普通正文（400）拉开足够差距，扫读时能一眼定位结论。 */
   .ans b{font-weight:800;color:var(--text)}
+  /* 标准 Markdown 链接 [文字](url)：来源出处必须可点，且与正文有稳定区分 */
+  .ans .ans-link{
+    color:var(--blue);text-decoration:none;border-bottom:1px solid var(--blue-soft);
+    overflow-wrap:anywhere
+  }
+  .ans .ans-link:hover{text-decoration:underline}
   .ans .ans-key{
     font-size:15px;font-weight:800;color:var(--blue);font-variant-numeric:tabular-nums;
     padding:0 1px;
@@ -485,8 +491,35 @@
     .ans .ans-quote{margin:12px 0;padding:10px 12px}
     .ans .ans-table th,
     .ans .ans-table td{padding:8px 10px}
-    /* 窄屏表格容易挤：允许单元格换行，避免横向滚动条把整屏撑破 */
-    .ans .ans-table{font-size:13px}
+    /* 手机端表格一律不横滑：容器不滚动，表格定宽并强制折行 */
+    .ans .ans-table-wrap{overflow-x:visible}
+    .ans .ans-table{font-size:13px;width:100%;table-layout:fixed;word-break:break-word}
+    .ans .ans-table th,
+    .ans .ans-table td{overflow-wrap:anywhere}
+    /* 宽表（≥4 列）转卡片式：每行一张卡，单元格前显示列名，彻底免横滑。
+       thead 只做视觉隐藏（保留 DOM），列名由 JS 写进每个 td 的 data-label。 */
+    .ans .ans-table-wide,
+    .ans .ans-table-wide tbody,
+    .ans .ans-table-wide tr,
+    .ans .ans-table-wide td{display:block;width:100%;box-sizing:border-box}
+    .ans .ans-table-wide thead{
+      position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap
+    }
+    .ans .ans-table-wide tbody tr{
+      margin:9px 0;padding:5px 11px;border:1px solid var(--border);border-radius:9px;
+      background:var(--surface-2)
+    }
+    .ans .ans-table-wide tbody td{
+      display:flex;gap:8px;align-items:flex-start;border:0;border-bottom:1px dashed var(--border);
+      padding:7px 0;text-align:left!important;min-width:0
+    }
+    .ans .ans-table-wide tbody td:last-child{border-bottom:0}
+    .ans .ans-table-wide tbody td::before{
+      content:attr(data-label);flex:0 0 32%;min-width:0;color:var(--text-3);
+      font-weight:700;font-size:12px;line-height:1.6;overflow-wrap:anywhere
+    }
+    .ans .ans-table-wide tbody td .ans-td{flex:1;min-width:0;overflow-wrap:anywhere}
+    .ans .ans-table-wide tbody tr:nth-child(even) td{background:transparent}
   }
 
   /* ---------- 8. 会话 ---------- */
@@ -8545,6 +8578,13 @@ function ansImgTag(alt, src){
          '" alt="' + (alt || '图片') + '" loading="lazy" decoding="async" ' +
          'referrerpolicy="no-referrer"></a>' + cap + '</span>';
 }
+/* 把 Markdown 单元格剥成纯文本：供图表标题/坐标轴与手机端卡片列名使用。
+   与 ansInline（输出 HTML）互补 —— 这里要的是 SVG 文本和 CSS attr() 用的干净文字。 */
+function ansPlainText(s){
+  return String(s == null ? '' : s)
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/[*_`~]/g, '').trim();
+}
 function ansInline(s){
   var imgs = [];
   var raw = String(s);
@@ -8560,6 +8600,15 @@ function ansInline(s){
   out = out
     .replace(/\*\*([^*\n]{1,200})\*\*/g, '<b>$1</b>')
     .replace(/`([^`]{1,40})`/g, '<b>$1</b>')
+    /* 标准 Markdown 链接 `[文字名称](url)`：生成侧规范（2026-12-06）要求长链接一律这样写，
+       展示侧必须渲染成真链接，否则用户看到的是带方括号的源码。
+       入参已由 formatAnswer 先 esc()，href 里的引号是 &quot;，不会破坏属性；
+       再用回调挡掉 javascript:/data:/vbscript: 协议，避免可控文本变成可执行链接。
+       放在数字高亮之前，防止 url 里的数字被套 ans-key。 */
+    .replace(/\[([^\]\n]{1,80})\]\(([^)\s]+)\)/g, function(_, label, href){
+      if (/^\s*(?:javascript|data|vbscript):/i.test(href.replace(/&quot;|&#39;/g, ''))) return label;
+      return '<a class="ans-link" href="' + href + '" target="_blank" rel="noopener noreferrer">' + label + '</a>';
+    })
     .replace(/([0-9]+(?:\.[0-9]+)?\s*(?:个工作日|工作日|小时|天|日|%|％|元|次|人|份))/g,
              '<span class="ans-key">$1</span>');
   return out.replace(/\u0000IMG(\d+)\u0000/g, function(_, i){ return imgs[+i]; });
@@ -8609,7 +8658,7 @@ function chartNum(s){
    rows = 该表格所有 pipe 行；sep = 分隔行下标；ctxBefore = 表格上方的文本（取标题）。 */
 function chartDetect(rows, sep, splitRow, ctxBefore, fullText){
   if(sep < 1 || rows.length - sep - 1 < 2) return null; // 至少 2 行数据
-  var head = splitRow(rows[0]).map(function(x){ return String(x).replace(/\*\*/g,'').trim(); });
+  var head = splitRow(rows[0]).map(ansPlainText); // 剥掉 ** / [文字](url)，否则图表副标题漏出 markdown 源码
   var dataRows = [];
   for(var r = sep + 1; r < rows.length; r++){
     var cells = splitRow(rows[r]);
@@ -8632,7 +8681,7 @@ function chartDetect(rows, sep, splitRow, ctxBefore, fullText){
 
   var cats = [], vals = [];
   for(var k = 0; k < dataRows.length; k++){
-    var label = String(dataRows[k][0] || '').replace(/\*\*/g,'').trim();
+    var label = ansPlainText(dataRows[k][0]);
     if(!label) continue;
     if(/^(合计|总计|小计|总和|total)$/i.test(label)) continue; // 合计行不入图
     cats.push(label.length > 12 ? label.slice(0,12) + '…' : label);
@@ -9091,7 +9140,10 @@ function normalizeAnswerMarkdown(raw){
 
   /* ① 标题换行：任何 `##` / `###` / `#` 标题，只要不在行首，就补一个换行把它顶到行首。
      限制：前面必须有实质正文（避免把 `a##b` 这种普通文本拆开），标题后跟中文序号或文字。 */
-  s = s.replace(/([^\n])(#{1,4}\s+(?:[一二三四五六七八九十]+[、.]|[^\s#]))/g, '$1\n$2');
+  /* ★ 第一组排除 `#`：否则行首 `## 标题` 会被自己拆成裸 `#` + `# 标题`
+     （`#` 同时匹配前导字符和标题符号），用户看到多一行孤立井号。
+     粘句尾的「。## 二、」仍由 `。` 命中前导位，容错能力不变。 */
+  s = s.replace(/([^\n#])(#{1,4}\s+(?:[一二三四五六七八九十]+[、.]|[^\s#]))/g, '$1\n$2');
 
   /* 超长加粗：把 `**...**` 里的换行拆掉（跨行的加粗本来就不合法），
      并让 ansInline 能处理长文本 —— 后者在 ansInline 内部单独放宽。 */
@@ -9196,7 +9248,13 @@ function formatAnswer(raw){
         };
         const aligns = splitRow(rows[sep]).map(alignOf);
         const cellAttr = idx => aligns[idx] ? ' style="text-align:' + aligns[idx] + '"' : '';
-        let html = '<div class="ans-table-wrap"><table class="ans-table"><thead>';
+        /* 手机端宽表免横滑：4 列及以上改卡片式，列名由表头写进 data-label 供 CSS ::before 显示。
+           列名先剥 Markdown 行内标记，否则「**维度**」会原样当标签显示；esc 会转义引号，属性安全。
+           窄表（≤3 列）保留表格形态，只做等宽折行，避免破坏列间对照关系。 */
+        const headCells = splitRow(rows[0]);
+        const labels = headCells.map(ansPlainText);
+        const wideCls = headCells.length >= 4 ? ' ans-table-wide' : '';
+        let html = '<div class="ans-table-wrap"><table class="ans-table' + wideCls + '"><thead>';
         for (let r = 0; r < sep; r++) {
           html += '<tr>';
           splitRow(rows[r]).forEach((c, idx) => { html += '<th' + cellAttr(idx) + '>' + ansInline(esc(c)) + '</th>'; });
@@ -9205,7 +9263,10 @@ function formatAnswer(raw){
         html += '</thead><tbody>';
         for (let r = sep + 1; r < rows.length; r++) {
           html += '<tr>';
-          splitRow(rows[r]).forEach((c, idx) => { html += '<td' + cellAttr(idx) + '>' + ansInline(esc(c)) + '</td>'; });
+          splitRow(rows[r]).forEach((c, idx) => {
+            const label = esc(labels[idx] || ('列' + (idx + 1)));
+            html += '<td' + cellAttr(idx) + ' data-label="' + label + '"><span class="ans-td">' + ansInline(esc(c)) + '</span></td>';
+          });
           html += '</tr>';
         }
         html += '</tbody></table></div>';
