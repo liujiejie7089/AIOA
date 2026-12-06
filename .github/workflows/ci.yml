@@ -76,3 +76,19 @@ jobs:
       - name: 构建
         working-directory: web
         run: pnpm -r build
+
+  dockerfile:
+    name: Dockerfile 与 compose 装配一致性
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      # 这类缺陷**不会**让编译或单测变红，只在 build 镜像时才炸 —— 2026-12-06 事故：
+      # Dockerfile.server 漏 COPY `aios-project/pom.xml`，聚合 pom 解析失败，而该行带
+      # `|| true` 把错误吞掉，于是 `dependency:go-offline` 整层失效：每次构建都全量
+      # 下载依赖，在受限网络下从「20 秒」退化成「81 秒后超时失败」。
+      # 该脚本仅用标准库，秒级完成（13 项，含 Dockerfile/compose/静态目录）。
+      - name: 校验（含 Dockerfile 模块 pom 清单 c13）
+        run: python scripts/_check_single_port.py

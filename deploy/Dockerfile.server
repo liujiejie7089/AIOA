@@ -71,6 +71,7 @@ COPY server/aios-admin/pom.xml aios-admin/
 COPY server/aios-resource/pom.xml aios-resource/
 COPY server/aios-org/pom.xml aios-org/
 COPY server/aios-gitee/pom.xml aios-gitee/
+COPY server/aios-project/pom.xml aios-project/
 COPY server/aios-integration-scfy/pom.xml aios-integration-scfy/
 COPY server/aios-boot/pom.xml aios-boot/
 # Maven 设置：只把默认的 **central** 重定向到阿里云公共仓库，供「到 repo.maven.apache.org
