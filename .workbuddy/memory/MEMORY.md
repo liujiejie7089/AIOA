@@ -41,6 +41,8 @@
 | **模型异常分层/多Key/熔断/降级** | `docs/102` · `llm/resilience.py` · `_check_model_resilience(29)` · `2026-11-29` |
 | **回答富文本（图片/图表/思考）** | `docs/103` · `ansInline` 图片语法 · `pickThinkModelRef` 假 key · H5 打进 server 镜像须 `--build` · `_check_answer_rich_render(17)` · `2026-11-29` |
 | **门控/菜单/思考三问题/正文 DSML** | `docs/96`–`100` · V119 RESTRICTED · 菜单 60/60 · `_verify_think_scroll_and_clar.py`(11) · `dsml_sieve.py` 函数式判据 · `_drop_dsml_blocks` · `_verify_dsml_body_clean.py`(9) · `_verify_dsml_body_screenshot.py`(5) · pytest 443 · `2026-11-28` |
+| **泸州 254vs68 口径/MCP 参数描述丢失** | `docs/109` · `_param_annotation`(Annotated+Field) · `_hint_city_total`+`cityTotal`/`notice` · `_dedupe_city_rows`(23→21) · `levelInert()` · 「权威」正则去`?` · `_verify_scfy_city_count_caliber.py`(9) · `2026-12-06` |
+| **纵轴刻度/接口话术三漏点/回包行数优先** | `docs/108` · `niceAxis`·`LiveTextSieve`·`ThinkJargonSieve` · scfy `_slim_columns`+预算模式(keep/core)·预算24000 · `_verify_answer_no_api_jargon.py`(10)·`_verify_scfy_payload_guard.py`(11，98/98行) · pytest 655 · `2026-12-06` |
 | **全项目功能清单/逐页截图（256 张）** | `docs/107` · `_shot_full_feature_audit.py`(42×3 身份) · `_shot_tab_audit.py`(35) · `_shot_h5_feature_audit.py`(32×2) · `_extract_page_outline.py` · 三角色 0 报错 · `2026-11-30` |
 | **test 租户非遗查询修复** | `heritage_query.py` 市州正式名+计数必填 area · `WorkerIntakeService` 非遗不派 OA_PROJECT · `user-client/index.html` 来源组件收口 · `_verify_scfy_test_tenant_ui.py` · pitfalls 129/130 · `2026-12-02` |
 | **跨租户非遗闸门绕过修复** | `intent_filter.py` scfy 不可用时撤 web 三工具 · `nodes.py` 未开通提示 · `_verify_scfy_cross_tenant.py` · 截图 `scfy-cross-tenant-2026-12-02/` · pitfalls 131 · `2026-12-02` |
@@ -68,4 +70,5 @@
 - **33–41**：对话级开关同 `kb_on` · `.cbtn` 写全 `flex:0 0 auto` · `--hd` 渐隐在 scroll 监听器（容器 `#oaDockList`）· 遮罩让位只移 `.dock` 视口 · 中文提交信息禁用 `-m "中文"`（argv 编码坏）⇒ heredoc/`-F`。
 - **80–87**：软删复活只能裸 SQL（wrapper 也够不到）· MCP 适配器默认吞 isError · `sitecustomize` 不自动加载 · `503` 落 502 · `java -jar` 必带 `--aios.web.h5-dir` · hub 缺密钥 `/health` 503 · `nohup &` 被 SIGTERM 带走 · 守卫计扫描行。
 - **125 / 126**：`el-select` 内部 input 无 `readonly` 属性（判「自由输入」看来源+行为）· e2e 大片失败先看 `tenant_quota`（额度耗尽 ⇒ 403 ⇒ 级联）。
+- **145 / 146**：清洗正则别写可选后缀（`权威(?:统计|数据)?` ⇒ 裸词被删，「最权威」变「最」）· MCP inputSchema 由 `__signature__` 生成，只给 `str` 会丢 description/enum/example（`Annotated[..., Field(...)]` 才带得出去）。
 - 散项：哨兵快照复位 · trust V104 · mock 掩盖真机差异 · H5 生效 `user-client/index.html` · 禁编禁外发。

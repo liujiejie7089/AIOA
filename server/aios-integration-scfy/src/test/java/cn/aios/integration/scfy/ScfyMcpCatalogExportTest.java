@@ -60,13 +60,13 @@ class ScfyMcpCatalogExportTest {
                 prop.put("type", "string".equals(p.type()) || "areaCode".equals(p.type()) ? "string" : p.type());
                 String desc = p.description();
                 if (p.example() != null && !p.example().isBlank()) {
-                    desc = desc + "（示例：" + p.example() + "）";
+                    desc = joinClause(desc, "（示例：" + p.example() + "）");
                 }
                 if (p.docNote() != null && !p.docNote().isBlank()) {
-                    desc = desc + "。注意：" + p.docNote();
+                    desc = joinClause(desc, "注意：" + p.docNote());
                 }
                 if ("areaCode".equals(p.type())) {
-                    desc = desc + "。必须是 12 位数字行政区划编码";
+                    desc = joinClause(desc, "必须是 12 位数字行政区划编码");
                 }
                 prop.put("description", desc);
                 if (p.hasEnums()) {
@@ -93,6 +93,14 @@ class ScfyMcpCatalogExportTest {
         Files.writeString(out, new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT)
                 .writeValueAsString(root), StandardCharsets.UTF_8);
         System.out.println("[scfy-mcp-export] " + tools.size() + " tools -> " + out.toAbsolutePath());
+    }
+
+    /** 拼接参数描述的补充说明：前一段已以句号结尾时不再补句号（否则出现「。。」）。 */
+    private static String joinClause(String head, String clause) {
+        if (head == null || head.isBlank()) {
+            return clause;
+        }
+        return head.endsWith("。") ? head + clause : head + "。" + clause;
     }
 
     private static Path defaultHubCatalog() {

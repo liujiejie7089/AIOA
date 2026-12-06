@@ -68,6 +68,21 @@ public final class ScfyCatalog {
                 "实测只有 country 生效；un/province/city/county 返回未过滤结果");
     }
 
+    /**
+     * 等级参数（**本接口实测完全忽略它**）。
+     *
+     * 不能沿用 {@link #level(boolean)} 的通用文案 —— 那句说「只有 country 生效」，
+     * 而本接口连 country 都不生效（2026-12-06 实测：泸州 level=country / level=province /
+     * 不传，totalCount 均为 98）。两段矛盾的说明同时给到模型，比不给更糟。
+     */
+    private static ScfyParam levelInert() {
+        return new ScfyParam("level", false, "string",
+                "等级筛选。**本接口完全忽略本参数**：传 country/province/city/county 与不传返回完全相同的结果，"
+                        + "不要用它按级别筛选；要按级别统计请改用 scfy_inheritor_count_by_area",
+                ScfyEnums.LEVELS, null,
+                "泸州市实测：level=country / level=province / 不传，totalCount 均为 98");
+    }
+
     private static ScfyParam pageNum() {
         return new ScfyParam("pageNum", false, "integer",
                 "页码，缺省 1", null, "1", null);
@@ -229,9 +244,17 @@ public final class ScfyCatalog {
 
             // ---------- 传承人（/show/inheritor）----------
             ScfyEndpoint.available("inheritor_list_by_area", "传承人", "/show/inheritor", "/getInheritorListByArea",
-                    "按市州查非遗传承人列表，回答「某地有哪些传承人」。",
-                    // area 实测可省：不传返回全省 1821 条（文档标为必填，实测非必填）
-                    List.of(area("传承人所属市州；不传返回全省", false), level(false), pageNum(), pageSize())),
+                    "按市州/区县查非遗传承人明细列表，回答「某地有哪些传承人」。"
+                            + "返回的 totalCount 是**明细条数**（泸州市 98），与统计接口 getAreaInheritorData（94）"
+                            + "可能差几条，问总数请优先用 scfy_inheritor_count_by_area。",
+                    // area 实测可省：不传返回全省 1821 条（文档标为必填，实测非必填）；
+                    // 另实测 area 传**区县名**也能过滤（合江县 16 条 / 江阳区 10 条），故不要写成「只能传市州」。
+                    List.of(area("传承人所属市州或区县名；不传返回全省", false).withDocNote(
+                                    "实测也可传区县名（合江县 16 条、江阳区 10 条），"
+                                            + "但要某市州总数不要用本接口的 totalCount 硬说，"
+                                            + "统计口径请用 scfy_inheritor_count_by_area"),
+                            levelInert(),
+                            pageNum(), pageSize())),
             ScfyEndpoint.available("inheritor_detail", "传承人", "/show/inheritor", "/getInheritorDetail",
                     "查单个传承人的详情（简介、级别、出生、视频等）。需先由列表接口拿到 id。",
                     List.of(new ScfyParam("id", true, "string",
@@ -251,9 +274,20 @@ public final class ScfyCatalog {
                     "查传承人学历（文化程度）分布，按国家级/省级两组返回。",
                     List.of(level(true))),
             ScfyEndpoint.available("inheritor_count_by_area", "传承人", "/show/inheritor", "/getAreaInheritorData",
-                    "查全省各市州传承人数量对比，回答「哪个市州传承人最多」。返回 21 个市州 × 五档级别计数。",
+                    "查传承人分档数量（国家级/省级/市级/县级/合计）。"
+                            + "**不传 name 时返回 21 个市州的行**，某市州的传承人总数就是该行 all 字段；"
+                            + "传 name=市州名时返回的是该市**下辖区县**的行，加总会比全市少"
+                            + "（泸州：7 个区县加总 68，全市 94 —— 有 26 条记录没有区县归属）。"
+                            + "这是回答「某市/全省有多少传承人」的唯一权威口径。",
                     List.of(new ScfyParam("name", false, "string",
-                            "固定传「四川省」表示全省汇总；通常无需传", null, "四川省", null))),
+                            "**要某市州的传承人总数时不要传本参数**：传 name=泸州市 得到的是其下辖 7 个区县的行，"
+                                    + "加总只有 68，而该市全市为 94（26 条记录未分配区县，区县行统计不到）。"
+                                    + "正确做法：不传 name，从返回的 21 行里取 short_name=泸州市 那一行的 all 字段。"
+                                    + "只有明确要「区县颗粒度分布」时才传市州名。"
+                                    + "**尤其不要传 name=四川省**：实测返回 23 行且 all 全为 0。",
+                            null, null,
+                            "传市州名 → 返该市下辖区县行（泸州 7 行加总 68 ≠ 全市 94）；"
+                                    + "传四川省 → 23 行 all=0；不传 → 21 市州行（正确）"))),
             ScfyEndpoint.available("inheritor_yhwd_data", "传承人", "/show/inheritor", "/getYhwdInheritorData",
                     "查「云上非遗」/非遗工坊相关的传承人分布（按市州，含联合国级到县级五档）。",
                     List.of()),
@@ -482,11 +516,15 @@ public final class ScfyCatalog {
             // 公网上无数据的影像明细/抢救性记录一律不接（理由见 docs/90）。
             ScfyEndpoint.mcpOnly("project_inheritor_count_by_area", "项目", "/show/project",
                     "/getProjectInhreirotCountByArea",
-                    "按市州查非遗项目与传承人的分等级数量（国家级/省级/市级/县级）。",
+                    "按市州查非遗项目与传承人的分等级数量（国家级/省级/市级/县级）。"
+                            + "注意：本接口的**传承人**口径与 scfy_inheritor_count_by_area 不一致"
+                            + "（泸州：本接口 国8/省79/市29，另一接口 国2/省63/市29），"
+                            + "「有多少传承人」请用 scfy_inheritor_count_by_area，本接口只在要**项目数**时用。",
                     List.of(new ScfyParam("name", false, "string",
                             "市州名（如 泸州市）；不传返回全省汇总", null, "泸州市",
                             "公网实测传区县名（古蔺县）返回 code=3 业务错误；"
-                                    + "查县域名额请用 travel_tourist_county_data / eco_tourist_county_data")),
+                                    + "查县域名额请用 travel_tourist_county_data / eco_tourist_county_data。"
+                                    + "传承人数与 getAreaInheritorData 口径不同，不要混用或相加")),
                     "2026-11-20 公网抽样：name=泸州市 返回 9 档真实计数；不传返回全省计数。"),
 
             // 影像展（/show/image）—— 统计类接口公网有真实数据

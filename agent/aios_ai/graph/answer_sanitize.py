@@ -61,6 +61,31 @@ _API_WORD_RE = re.compile(
     r"工具调用|调用工具|工具返回|schema|Schema",
     re.I)
 
+# 「数据来源：」这种口径前缀（**只删前缀，不删句子**）。
+# 2026-12-06 现场：`| **合计** | **94 个** | 数据来源：该数据覆盖泸州市全域…`，
+# 它和业务数字同处一个表格单元格/分句，若按 `_API_WORD_RE` 走「整分句删除」，
+# 94 会跟着消失。所以单独用这条前缀正则处理，且必须在入口守卫**之前**跑
+# （否则文本去掉前缀后不再含任何术语，守卫会直接原样返回）。
+_DATA_SRC_PREFIX_RE = re.compile(r"数据来源\s*[:：]\s*")
+
+
+def _drop_bare_source_sentences(text: str) -> str:
+    """整句删掉「数据来源：…」引导、且**不含任何数字**的纯口径说明。
+
+    2026-12-06 现场：模型在表格后补一句「数据来源：四川省非遗传承人分市州统计。」，
+    只删前缀会剩一个「四川省非遗传承人分市州统计。」—— 是个残缺表头，读着像排版坏了。
+    判据用「有没有数字」：带数字的来源说明往往含结论（「…共 94 人」「2026 年最新」），
+    只删前缀即可；一个数字都没有的，纯属口径话术，整句删掉。
+    """
+    if "数据来源" not in text:
+        return text
+    out: list[str] = []
+    for part in re.split(r"(?<=[。；\n])", text):
+        if "数据来源" in part and not re.search(r"\d", part):
+            continue
+        out.append(part)
+    return "".join(out)
+
 # 「只拿到一部分 / 不是推算」的自我辩解句：**不含「接口」也要删**。
 # 这类句子对用户没有任何信息量，只在暴露内部取数口径。
 # 刻意**不收「无法」**：「凉山州暂无数据，无法获取该市州的传承人信息」是**如实回答**，
@@ -80,6 +105,31 @@ _MONOLOGUE_RE = re.compile(
     r"|^\s*(?:我(?:将|会)|接下来我)[^。；\n]{0,40}?(?:分页|分批|逐个|逐市州)")
 
 _CLAUSE_SPLIT_RE = re.compile(r"(?<=[，,。；;！？!?\n])")
+
+# 单层括号（不嵌套）：括号里的注记要么整体保留，要么整体删除
+_PAREN_RE = re.compile(r"[（(][^（()）]{0,240}[)）]")
+
+
+def _strip_jargon_parens(text: str) -> str:
+    """括号内含接口话术时**整个括号**删掉。
+
+    为什么必须在分句之前做：分句是按 `，。；` 切的，括号常常横跨两个分句 ——
+    「泸州市共有 94 名传承人（数据来源：四川非遗管理平台接口，2026年最新纳统数据）。」
+    按逗号切开后，前半句「…（数据来源：…接口，」含「接口」被整句删掉，
+    **连业务结论「泸州市共有 94 名传承人」也一起没了**（2026-12-06 实测）。
+    先把括号整体处理掉，再分句，业务句就能完整留下。
+    """
+    if not text or ("（" not in text and "(" not in text):
+        return text
+
+    def _repl(m: re.Match) -> str:
+        inner = m.group(0)
+        if (_API_WORD_RE.search(inner) or _PARTIAL_TALK_RE.search(inner)
+                or _MONOLOGUE_RE.search(inner)):
+            return ""
+        return inner
+
+    return _PAREN_RE.sub(_repl, text)
 
 
 def _has_internal_term(seg: str) -> bool:
@@ -209,8 +259,12 @@ def _word_level_clean(text: str) -> str:
     # 裸工具名
     out = _TOOL_NAME_RE.sub("", out)
     # 「数据源」「权威统计」等过程修饰词（用户明确禁止展示接口/数据来源口径类词汇）
+    # 2026-12-06 修：`权威(?:统计|数据)?` 的后缀是可选的，于是裸「权威」也被删掉 ——
+    # 现场「是当前最权威的官方统计口径」被吃成「是当前最的官方统计口径」，成了用户
+    # 可见的错别字。修饰词只认「权威统计」「权威数据」这两个完整词组，裸词放行。
+    out = re.sub(r"数据来源\s*[:：]\s*", "", out)
     out = re.sub(r"数据源(?:的)?", "", out)
-    out = re.sub(r"权威(?:统计|数据)?", "", out)
+    out = re.sub(r"权威(?:统计|数据)", "", out)
     out = re.sub(r"的{2,}", "的", out)
     # 清理删除后产生的多余空格/标点组合
     out = re.sub(r"[ \t]{2,}", " ", out)
@@ -219,10 +273,58 @@ def _word_level_clean(text: str) -> str:
     return out
 
 
+def _drop_orphan_parens(text: str) -> str:
+    """删掉不成对的括号。
+
+    现场（2026-12-06 泸州人数）：原句「（数据来源：四川非遗管理平台接口，2026年最新纳统数据）」
+    里含「接口」的那半句被整分句删掉，**连同左括号一起消失**，正文里就剩下
+    「数据来源：2026年最新纳统数据）。」—— 一个孤零零的右括号，看着像排版坏了。
+    正常成对的括号一律原样保留。
+    """
+    if not text:
+        return text
+    # 第一遍：从左到右，丢掉没有对应左括号的右括号
+    out: list[str] = []
+    depth = 0
+    for ch in text:
+        if ch in "（(":
+            depth += 1
+            out.append(ch)
+        elif ch in "）)":
+            if depth > 0:
+                depth -= 1
+                out.append(ch)
+        else:
+            out.append(ch)
+    s = "".join(out)
+    if depth == 0:
+        return s
+    # 第二遍：还有未闭合的左括号，从右往左丢掉它们
+    out = []
+    depth = 0
+    for ch in reversed(s):
+        if ch in "）)":
+            depth += 1
+            out.append(ch)
+        elif ch in "（(":
+            if depth > 0:
+                depth -= 1
+                out.append(ch)
+        else:
+            out.append(ch)
+    return "".join(reversed(out))
+
+
 def strip_internal_jargon(text: str) -> str:
     """删除用户不可见的内部术语，保留业务内容。"""
     if not text:
         return text
+    # 「数据来源：」前缀必须在守卫前清掉，且**只删前缀**——它与业务数字同处一分句，
+    # 交给下面的分句删除会把 94 这类结论一起带走（2026-12-06 泸州实测）。
+    # 先整句丢掉「无数字的来源说明」（剩下一个残缺表头更难看），再删前缀。
+    if "数据来源" in text:
+        text = _drop_bare_source_sentences(text)
+        text = _DATA_SRC_PREFIX_RE.sub("", text)
     # 入口守卫（2026-12-06 修）：原来只认工具名/参数字面量，导致「本轮接口仅返回了
     # 31条」这类普通中文表述整段放行。现在**出现接口类词汇或「只返回一部分」的
     # 辩解句也进入清洗**——用户不能看见这类口径说明。
@@ -231,6 +333,8 @@ def strip_internal_jargon(text: str) -> str:
             or _MONOLOGUE_RE.search(text)):
         return text
 
+    # 先整体处理「含接口话术的括号」，再分句 —— 顺序不能反（见 _strip_jargon_parens）
+    text = _strip_jargon_parens(text)
     # 按换行/句号/分句切成段；含内部工具名的过程句整段删，其余词级清洗
     parts = re.split(r"(?<=[。；\n])", text)
     kept = []
@@ -262,8 +366,9 @@ def strip_internal_jargon(text: str) -> str:
         return ""
     # 兜底再扫一遍裸术语（跨段残留）
     out = _word_level_clean(out)
-    # 删完分句常留下「…98条，」这类结尾悬空逗号
+    # 删完分句常留下「…98条，」这类结尾悬空逗号，以及删掉半句后落单的括号
     out = re.sub(r"[，,、；;]+\s*$", "。", out)
+    out = _drop_orphan_parens(out)
     return out.strip()
 
 

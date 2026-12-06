@@ -6,27 +6,27 @@
     "id" : "inheritor_list_by_area",
     "group" : "传承人",
     "path" : "/show/inheritor/getInheritorListByArea",
-    "summary" : "按市州查非遗传承人列表，回答「某地有哪些传承人」。",
+    "summary" : "按市州/区县查非遗传承人明细列表，回答「某地有哪些传承人」。返回的 totalCount 是**明细条数**（泸州市 98），与统计接口 getAreaInheritorData（94）可能差几条，问总数请优先用 scfy_inheritor_count_by_area。",
     "inputSchema" : {
       "type" : "object",
       "properties" : {
         "area" : {
           "type" : "string",
-          "description" : "传承人所属市州；不传返回全省。市州必须用简称（如 甘孜州 / 阿坝州 / 凉山州），不要用全称（甘孜藏族自治州 会返回 0 条且不报错）。不传该参数表示全省数据。（示例：成都市）。注意：文档示例为全称「甘孜藏族自治州」，实测返回 0 条（不报错）；正确值「甘孜州」返回 291 条",
+          "description" : "传承人所属市州或区县名；不传返回全省。市州必须用简称（如 甘孜州 / 阿坝州 / 凉山州），不要用全称（甘孜藏族自治州 会返回 0 条且不报错）。不传该参数表示全省数据。（示例：成都市）。注意：实测也可传区县名（合江县 16 条、江阳区 10 条），但要某市州总数不要用本接口的 totalCount 硬说，统计口径请用 scfy_inheritor_count_by_area",
           "enum" : [ "成都市", "自贡市", "攀枝花市", "泸州市", "德阳市", "绵阳市", "广元市", "遂宁市", "内江市", "乐山市", "南充市", "眉山市", "宜宾市", "广安市", "达州市", "雅安市", "巴中市", "资阳市", "阿坝州", "甘孜州", "凉山州" ]
         },
         "level" : {
           "type" : "string",
-          "description" : "等级筛选。实测警示：level 参数目前只有 country（国家级）真正生效；un/province/city/county 会被后端静默忽略并返回未过滤结果（不报错）。若用户想精确筛选联合国级，请改用 project_count_by_area 查看各档位数量，不要依赖 level。（示例：country）。注意：实测只有 country 生效；un/province/city/county 返回未过滤结果",
+          "description" : "等级筛选。**本接口完全忽略本参数**：传 country/province/city/county 与不传返回完全相同的结果，不要用它按级别筛选；要按级别统计请改用 scfy_inheritor_count_by_area。注意：泸州市实测：level=country / level=province / 不传，totalCount 均为 98",
           "enum" : [ "un", "country", "province", "city", "county" ]
         },
         "pageNum" : {
           "type" : "integer",
-          "description" : "页码，缺省 1（示例：1）"
+          "description" : "页码，缺省 1。（示例：1）"
         },
         "pageSize" : {
           "type" : "integer",
-          "description" : "每页条数，缺省 10，上限 100（示例：10）"
+          "description" : "每页条数，缺省 10，上限 100。（示例：10）"
         }
       },
       "required" : [ ]
@@ -41,7 +41,7 @@
       "properties" : {
         "id" : {
           "type" : "string",
-          "description" : "传承人 id，取自 inheritor_list_by_area 返回的 dataList[].id。注意该 id 形如 UUID_级别后缀，不是纯数字（示例：6df60302-f201-4fee-8758-e93d0e4c3112_country）"
+          "description" : "传承人 id，取自 inheritor_list_by_area 返回的 dataList[].id。注意该 id 形如 UUID_级别后缀，不是纯数字。（示例：6df60302-f201-4fee-8758-e93d0e4c3112_country）"
         }
       },
       "required" : [ "id" ]
@@ -114,13 +114,13 @@
     "id" : "inheritor_count_by_area",
     "group" : "传承人",
     "path" : "/show/inheritor/getAreaInheritorData",
-    "summary" : "查全省各市州传承人数量对比，回答「哪个市州传承人最多」。返回 21 个市州 × 五档级别计数。",
+    "summary" : "查传承人分档数量（国家级/省级/市级/县级/合计）。**不传 name 时返回 21 个市州的行**，某市州的传承人总数就是该行 all 字段；传 name=市州名时返回的是该市**下辖区县**的行，加总会比全市少（泸州：7 个区县加总 68，全市 94 —— 有 26 条记录没有区县归属）。这是回答「某市/全省有多少传承人」的唯一权威口径。",
     "inputSchema" : {
       "type" : "object",
       "properties" : {
         "name" : {
           "type" : "string",
-          "description" : "固定传「四川省」表示全省汇总；通常无需传（示例：四川省）"
+          "description" : "**要某市州的传承人总数时不要传本参数**：传 name=泸州市 得到的是其下辖 7 个区县的行，加总只有 68，而该市全市为 94（26 条记录未分配区县，区县行统计不到）。正确做法：不传 name，从返回的 21 行里取 short_name=泸州市 那一行的 all 字段。只有明确要「区县颗粒度分布」时才传市州名。**尤其不要传 name=四川省**：实测返回 23 行且 all 全为 0。注意：传市州名 → 返该市下辖区县行（泸州 7 行加总 68 ≠ 全市 94）；传四川省 → 23 行 all=0；不传 → 21 市州行（正确）"
         }
       },
       "required" : [ ]
@@ -145,7 +145,7 @@
       "properties" : {
         "inheritorId" : {
           "type" : "string",
-          "description" : "传承人 id，取自 inheritor_list_by_area（示例：6df60302-..._country）"
+          "description" : "传承人 id，取自 inheritor_list_by_area。（示例：6df60302-..._country）"
         }
       },
       "required" : [ "inheritorId" ]
@@ -170,11 +170,11 @@
         },
         "pageNum" : {
           "type" : "integer",
-          "description" : "页码，缺省 1（示例：1）"
+          "description" : "页码，缺省 1。（示例：1）"
         },
         "pageSize" : {
           "type" : "integer",
-          "description" : "每页条数，缺省 10，上限 100（示例：10）"
+          "description" : "每页条数，缺省 10，上限 100。（示例：10）"
         }
       },
       "required" : [ ]
@@ -189,7 +189,7 @@
       "properties" : {
         "id" : {
           "type" : "string",
-          "description" : "项目 id（project_base_id），取自 project_list_by_area 返回的 dataList[].project_base_id，形如 2-UN-1 / 2-GJ-92（示例：2-UN-1）"
+          "description" : "项目 id（project_base_id），取自 project_list_by_area 返回的 dataList[].project_base_id，形如 2-UN-1 / 2-GJ-92。（示例：2-UN-1）"
         }
       },
       "required" : [ "id" ]
@@ -252,7 +252,7 @@
       "properties" : {
         "name" : {
           "type" : "string",
-          "description" : "固定传「四川省」表示全省汇总；通常无需传（示例：四川省）"
+          "description" : "固定传「四川省」表示全省汇总；通常无需传。（示例：四川省）"
         }
       },
       "required" : [ ]
@@ -277,7 +277,7 @@
       "properties" : {
         "projectBaseId" : {
           "type" : "string",
-          "description" : "项目 id（project_base_id）（示例：2-UN-1）"
+          "description" : "项目 id（project_base_id）。（示例：2-UN-1）"
         }
       },
       "required" : [ "projectBaseId" ]
@@ -361,7 +361,7 @@
         },
         "areaName" : {
           "type" : "string",
-          "description" : "区县名，用于下钻到区县（如 锦江区）（示例：锦江区）"
+          "description" : "区县名，用于下钻到区县（如 锦江区）。（示例：锦江区）"
         }
       },
       "required" : [ "cityName" ]
@@ -397,7 +397,7 @@
         },
         "areaName" : {
           "type" : "string",
-          "description" : "区县名，可选（示例：锦江区）"
+          "description" : "区县名，可选。（示例：锦江区）"
         }
       },
       "required" : [ "cityName" ]
@@ -417,7 +417,7 @@
         },
         "id" : {
           "type" : "string",
-          "description" : "工坊 id，取自 shop_table 返回的 list[].id（示例：140）。注意：文档写参数名为 shopId，实测必填参数名是 id —— 传 shopId 会报 Required String parameter 'id' is not present"
+          "description" : "工坊 id，取自 shop_table 返回的 list[].id。（示例：140）。注意：文档写参数名为 shopId，实测必填参数名是 id —— 传 shopId 会报 Required String parameter 'id' is not present"
         }
       },
       "required" : [ "cityName", "id" ]
@@ -437,7 +437,7 @@
         },
         "id" : {
           "type" : "string",
-          "description" : "工坊 id（示例：140）。注意：文档写 shopId，实测必填 id"
+          "description" : "工坊 id。（示例：140）。注意：文档写 shopId，实测必填 id"
         }
       },
       "required" : [ "cityName", "id" ]
@@ -457,7 +457,7 @@
         },
         "id" : {
           "type" : "string",
-          "description" : "工坊 id（示例：140）。注意：文档写 shopId，实测必填 id"
+          "description" : "工坊 id。（示例：140）。注意：文档写 shopId，实测必填 id"
         }
       },
       "required" : [ "cityName", "id" ]
@@ -477,7 +477,7 @@
         },
         "id" : {
           "type" : "string",
-          "description" : "工坊 id（示例：140）。注意：文档只说必填 cityName，实测还必填 id（漏标）"
+          "description" : "工坊 id。（示例：140）。注意：文档只说必填 cityName，实测还必填 id（漏标）"
         }
       },
       "required" : [ "cityName", "id" ]
@@ -497,7 +497,7 @@
         },
         "id" : {
           "type" : "string",
-          "description" : "工坊 id（示例：140）。注意：文档只说必填 cityName，实测还必填 id（漏标）"
+          "description" : "工坊 id。（示例：140）。注意：文档只说必填 cityName，实测还必填 id（漏标）"
         }
       },
       "required" : [ "cityName", "id" ]
@@ -538,7 +538,7 @@
       "properties" : {
         "topNum" : {
           "type" : "integer",
-          "description" : "返回条数，缺省返回全部（示例：10）"
+          "description" : "返回条数，缺省返回全部。（示例：10）"
         }
       },
       "required" : [ ]
@@ -553,7 +553,7 @@
       "properties" : {
         "ecologicalAreaId" : {
           "type" : "string",
-          "description" : "保护区 id，取自 eco_area_top_list 的 areasTopFewList[].ecologicalarea_id（示例：5f199a336e2e44efab9c5541f4138fe9）"
+          "description" : "保护区 id，取自 eco_area_top_list 的 areasTopFewList[].ecologicalarea_id。（示例：5f199a336e2e44efab9c5541f4138fe9）"
         }
       },
       "required" : [ "ecologicalAreaId" ]
@@ -572,15 +572,15 @@
         },
         "areaId" : {
           "type" : "string",
-          "description" : "区域编码（city_code，形如 510100000000）（示例：510100000000）"
+          "description" : "区域编码（city_code，形如 510100000000）。（示例：510100000000）"
         },
         "pageNum" : {
           "type" : "integer",
-          "description" : "页码，缺省 1（示例：1）"
+          "description" : "页码，缺省 1。（示例：1）"
         },
         "pageSize" : {
           "type" : "integer",
-          "description" : "每页条数，缺省 10，上限 100（示例：10）"
+          "description" : "每页条数，缺省 10，上限 100。（示例：10）"
         }
       },
       "required" : [ "ecologicalAreaId", "areaId" ]
@@ -599,7 +599,7 @@
         },
         "areaId" : {
           "type" : "string",
-          "description" : "区域编码 city_code（示例：510100000000）"
+          "description" : "区域编码 city_code。（示例：510100000000）"
         }
       },
       "required" : [ "ecologicalAreaId", "areaId" ]
@@ -629,11 +629,11 @@
       "properties" : {
         "type" : {
           "type" : "string",
-          "description" : "对象类型编码（示例：1）。注意：实测 type=1 与 5 返回同一条真实数据（青城山--都江堰旅游景区，area_type=5A），type=2/3/4 返回空对象 {} 且 code=0。文档未说明取值含义，故不臆造枚举，只把实测可用值写入说明"
+          "description" : "对象类型编码。（示例：1）。注意：实测 type=1 与 5 返回同一条真实数据（青城山--都江堰旅游景区，area_type=5A），type=2/3/4 返回空对象 {} 且 code=0。文档未说明取值含义，故不臆造枚举，只把实测可用值写入说明"
         },
         "dataId" : {
           "type" : "string",
-          "description" : "对象 id（示例：1）。注意：实测传不存在的 id 同样返回空对象 {} 且 code=0"
+          "description" : "对象 id。（示例：1）。注意：实测传不存在的 id 同样返回空对象 {} 且 code=0"
         }
       },
       "required" : [ "type", "dataId" ]
@@ -658,7 +658,7 @@
       "properties" : {
         "cityCode" : {
           "type" : "string",
-          "description" : "城市编码（city_code，形如 510100000000）（示例：510100000000）"
+          "description" : "城市编码（city_code，形如 510100000000）。（示例：510100000000）"
         }
       },
       "required" : [ "cityCode" ]
@@ -683,7 +683,7 @@
       "properties" : {
         "area" : {
           "type" : "string",
-          "description" : "行政区划编码（12 位，如 510105000000=青羊区、510100000000=成都市）。不是市州简称 —— 传「青羊区」「成都市」这类简称实测返回全零且不报错；编码可由 tourist_county_list 接口取得（返回 id=编码、short_name=名称）（示例：510105000000）。注意：文档只写参数名 area、未说取值形态。实测：简称全零 / 6 位编码（510100）也全零 / 12 位编码返回真实数据；不传返回全省（省级项目 35 项）。必须是 12 位数字行政区划编码"
+          "description" : "行政区划编码（12 位，如 510105000000=青羊区、510100000000=成都市）。不是市州简称 —— 传「青羊区」「成都市」这类简称实测返回全零且不报错；编码可由 tourist_county_list 接口取得（返回 id=编码、short_name=名称）。（示例：510105000000）。注意：文档只写参数名 area、未说取值形态。实测：简称全零 / 6 位编码（510100）也全零 / 12 位编码返回真实数据；不传返回全省（省级项目 35 项）。必须是 12 位数字行政区划编码"
         }
       },
       "required" : [ ]
@@ -698,7 +698,7 @@
       "properties" : {
         "topNum" : {
           "type" : "integer",
-          "description" : "返回条数，缺省返回全部（示例：10）"
+          "description" : "返回条数，缺省返回全部。（示例：10）"
         }
       },
       "required" : [ ]
@@ -713,7 +713,7 @@
       "properties" : {
         "travelId" : {
           "type" : "string",
-          "description" : "线路 id，取自 travel_route_top_list 的 routesTopFewList[].travel_id（示例：43c4f5188de54c46b2b03094ff1e5da0）"
+          "description" : "线路 id，取自 travel_route_top_list 的 routesTopFewList[].travel_id。（示例：43c4f5188de54c46b2b03094ff1e5da0）"
         }
       },
       "required" : [ "travelId" ]
@@ -743,7 +743,7 @@
       "properties" : {
         "type" : {
           "type" : "string",
-          "description" : "资源类型编码（示例：1）"
+          "description" : "资源类型编码。（示例：1）"
         },
         "travelId" : {
           "type" : "string",
@@ -766,15 +766,15 @@
         },
         "areaId" : {
           "type" : "string",
-          "description" : "区域编码，可选（示例：510100000000）"
+          "description" : "区域编码，可选。（示例：510100000000）"
         },
         "pageNum" : {
           "type" : "integer",
-          "description" : "页码，缺省 1（示例：1）"
+          "description" : "页码，缺省 1。（示例：1）"
         },
         "pageSize" : {
           "type" : "integer",
-          "description" : "每页条数，缺省 10，上限 100（示例：10）"
+          "description" : "每页条数，缺省 10，上限 100。（示例：10）"
         }
       },
       "required" : [ "travelId" ]
@@ -789,11 +789,11 @@
       "properties" : {
         "dataId" : {
           "type" : "string",
-          "description" : "资源 id，取自 travel_road_by_type 返回的 dataList[].project_base_id（形如 05760cdf947f4f32968cf79d3c695b2b）（示例：05760cdf947f4f32968cf79d3c695b2b）。注意：实测传不存在的 id（如 1）返回空对象 {} 且 code=0 —— 空结果不等于「资源没有详情」"
+          "description" : "资源 id，取自 travel_road_by_type 返回的 dataList[].project_base_id（形如 05760cdf947f4f32968cf79d3c695b2b）。（示例：05760cdf947f4f32968cf79d3c695b2b）。注意：实测传不存在的 id（如 1）返回空对象 {} 且 code=0 —— 空结果不等于「资源没有详情」"
         },
         "type" : {
           "type" : "string",
-          "description" : "资源类型编码（示例：1）。注意：实测 type 被忽略：1/2/3/4 返回同一份详情"
+          "description" : "资源类型编码。（示例：1）。注意：实测 type 被忽略：1/2/3/4 返回同一份详情"
         }
       },
       "required" : [ "dataId", "type" ]
@@ -827,7 +827,7 @@
         },
         "type" : {
           "type" : "string",
-          "description" : "图片对象类型：2=项目图片、3=体验基地图片（示例：2）。注意：文档未给取值。实测 type 实质必填：不传、或传 1/4/5 都返回空 imageList （不报错）；type=2 返回该线路的项目图片（实测 155 条）、type=3 返回体验基地图片（实测 9 条），且不同 travelId 返回不同结果",
+          "description" : "图片对象类型：2=项目图片、3=体验基地图片。（示例：2）。注意：文档未给取值。实测 type 实质必填：不传、或传 1/4/5 都返回空 imageList （不报错）；type=2 返回该线路的项目图片（实测 155 条）、type=3 返回体验基地图片（实测 9 条），且不同 travelId 返回不同结果",
           "enum" : [ "2", "3" ]
         }
       },
@@ -858,11 +858,11 @@
       "properties" : {
         "type" : {
           "type" : "string",
-          "description" : "对象类型编码（示例：1）。注意：与保护区同名的 getDetailsData 返回结构完全一致；实测 type=1/5 有数据、2/3/4 返回空对象 {} 且 code=0，取值含义文档未说明"
+          "description" : "对象类型编码。（示例：1）。注意：与保护区同名的 getDetailsData 返回结构完全一致；实测 type=1/5 有数据、2/3/4 返回空对象 {} 且 code=0，取值含义文档未说明"
         },
         "dataId" : {
           "type" : "string",
-          "description" : "对象 id（示例：1）"
+          "description" : "对象 id。（示例：1）"
         }
       },
       "required" : [ "type", "dataId" ]
@@ -887,7 +887,7 @@
       "properties" : {
         "cityCode" : {
           "type" : "string",
-          "description" : "城市编码 city_code（示例：510100000000）"
+          "description" : "城市编码 city_code。（示例：510100000000）"
         }
       },
       "required" : [ "cityCode" ]
@@ -912,7 +912,7 @@
       "properties" : {
         "area" : {
           "type" : "string",
-          "description" : "行政区划编码（12 位，如 510105000000=青羊区、510100000000=成都市）。不是市州简称 —— 传「青羊区」「成都市」这类简称实测返回全零且不报错；编码可由 tourist_county_list 接口取得（返回 id=编码、short_name=名称）（示例：510105000000）。注意：文档只写参数名 area、未说取值形态。实测：简称全零 / 6 位编码（510100）也全零 / 12 位编码返回真实数据；不传返回全省（省级项目 35 项）。必须是 12 位数字行政区划编码"
+          "description" : "行政区划编码（12 位，如 510105000000=青羊区、510100000000=成都市）。不是市州简称 —— 传「青羊区」「成都市」这类简称实测返回全零且不报错；编码可由 tourist_county_list 接口取得（返回 id=编码、short_name=名称）。（示例：510105000000）。注意：文档只写参数名 area、未说取值形态。实测：简称全零 / 6 位编码（510100）也全零 / 12 位编码返回真实数据；不传返回全省（省级项目 35 项）。必须是 12 位数字行政区划编码"
         }
       },
       "required" : [ ]
@@ -921,14 +921,14 @@
     "id" : "project_inheritor_count_by_area",
     "group" : "项目",
     "path" : "/show/project/getProjectInhreirotCountByArea",
-    "summary" : "按市州查非遗项目与传承人的分等级数量（国家级/省级/市级/县级）。",
+    "summary" : "按市州查非遗项目与传承人的分等级数量（国家级/省级/市级/县级）。注意：本接口的**传承人**口径与 scfy_inheritor_count_by_area 不一致（泸州：本接口 国8/省79/市29，另一接口 国2/省63/市29），「有多少传承人」请用 scfy_inheritor_count_by_area，本接口只在要**项目数**时用。",
     "note" : "2026-11-20 公网抽样：name=泸州市 返回 9 档真实计数；不传返回全省计数。",
     "inputSchema" : {
       "type" : "object",
       "properties" : {
         "name" : {
           "type" : "string",
-          "description" : "市州名（如 泸州市）；不传返回全省汇总（示例：泸州市）。注意：公网实测传区县名（古蔺县）返回 code=3 业务错误；查县域名额请用 travel_tourist_county_data / eco_tourist_county_data"
+          "description" : "市州名（如 泸州市）；不传返回全省汇总。（示例：泸州市）。注意：公网实测传区县名（古蔺县）返回 code=3 业务错误；查县域名额请用 travel_tourist_county_data / eco_tourist_county_data。传承人数与 getAreaInheritorData 口径不同，不要混用或相加"
         }
       },
       "required" : [ ]
@@ -949,7 +949,7 @@
         },
         "imageType" : {
           "type" : "string",
-          "description" : "影像类型：0=影像征集（默认），1=影像展播。两套统计口径不同，不传按 0 处理（示例：1）",
+          "description" : "影像类型：0=影像征集（默认），1=影像展播。两套统计口径不同，不传按 0 处理。（示例：1）",
           "enum" : [ "0", "1" ]
         }
       },
@@ -966,12 +966,12 @@
       "properties" : {
         "imageType" : {
           "type" : "string",
-          "description" : "影像类型：0=影像征集（默认），1=影像展播。两套统计口径不同，不传按 0 处理（示例：1）",
+          "description" : "影像类型：0=影像征集（默认），1=影像展播。两套统计口径不同，不传按 0 处理。（示例：1）",
           "enum" : [ "0", "1" ]
         },
         "limitNum" : {
           "type" : "string",
-          "description" : "取前多少条数据，不传即不限制（示例：5）"
+          "description" : "取前多少条数据，不传即不限制。（示例：5）"
         }
       },
       "required" : [ ]
@@ -992,7 +992,7 @@
         },
         "imageType" : {
           "type" : "string",
-          "description" : "影像类型：0=影像征集（默认），1=影像展播。两套统计口径不同，不传按 0 处理（示例：1）",
+          "description" : "影像类型：0=影像征集（默认），1=影像展播。两套统计口径不同，不传按 0 处理。（示例：1）",
           "enum" : [ "0", "1" ]
         }
       },
@@ -1014,7 +1014,7 @@
         },
         "imageType" : {
           "type" : "string",
-          "description" : "影像类型：0=影像征集（默认），1=影像展播。两套统计口径不同，不传按 0 处理（示例：1）",
+          "description" : "影像类型：0=影像征集（默认），1=影像展播。两套统计口径不同，不传按 0 处理。（示例：1）",
           "enum" : [ "0", "1" ]
         }
       },
@@ -1036,7 +1036,7 @@
         },
         "imageType" : {
           "type" : "string",
-          "description" : "影像类型：0=影像征集（默认），1=影像展播。两套统计口径不同，不传按 0 处理（示例：1）",
+          "description" : "影像类型：0=影像征集（默认），1=影像展播。两套统计口径不同，不传按 0 处理。（示例：1）",
           "enum" : [ "0", "1" ]
         }
       },
@@ -1058,7 +1058,7 @@
         },
         "imageType" : {
           "type" : "string",
-          "description" : "影像类型：0=影像征集（默认），1=影像展播。两套统计口径不同，不传按 0 处理（示例：1）",
+          "description" : "影像类型：0=影像征集（默认），1=影像展播。两套统计口径不同，不传按 0 处理。（示例：1）",
           "enum" : [ "0", "1" ]
         }
       },
@@ -1075,12 +1075,12 @@
       "properties" : {
         "imageType" : {
           "type" : "string",
-          "description" : "影像类型：0=影像征集（默认），1=影像展播。两套统计口径不同，不传按 0 处理（示例：1）",
+          "description" : "影像类型：0=影像征集（默认），1=影像展播。两套统计口径不同，不传按 0 处理。（示例：1）",
           "enum" : [ "0", "1" ]
         },
         "limitNum" : {
           "type" : "string",
-          "description" : "取前多少条数据，不传即不限制（示例：5）"
+          "description" : "取前多少条数据，不传即不限制。（示例：5）"
         }
       },
       "required" : [ ]
@@ -1101,7 +1101,7 @@
         },
         "imageType" : {
           "type" : "string",
-          "description" : "影像类型：0=影像征集（默认），1=影像展播。两套统计口径不同，不传按 0 处理（示例：1）",
+          "description" : "影像类型：0=影像征集（默认），1=影像展播。两套统计口径不同，不传按 0 处理。（示例：1）",
           "enum" : [ "0", "1" ]
         }
       },
@@ -1118,7 +1118,7 @@
       "properties" : {
         "year" : {
           "type" : "string",
-          "description" : "年份（如 2023）；不传返回当前已发布年度（示例：2023）"
+          "description" : "年份（如 2023）；不传返回当前已发布年度。（示例：2023）"
         }
       },
       "required" : [ ]
@@ -1134,7 +1134,7 @@
       "properties" : {
         "topNum" : {
           "type" : "integer",
-          "description" : "返回条数，不传由服务端决定（示例：5）"
+          "description" : "返回条数，不传由服务端决定。（示例：5）"
         }
       },
       "required" : [ ]
@@ -1150,11 +1150,11 @@
       "properties" : {
         "showUser" : {
           "type" : "boolean",
-          "description" : "是否展示用户维度，缺省 false（示例：false）"
+          "description" : "是否展示用户维度，缺省 false。（示例：false）"
         },
         "topNum" : {
           "type" : "integer",
-          "description" : "返回条数，不传由服务端决定（示例：5）"
+          "description" : "返回条数，不传由服务端决定。（示例：5）"
         }
       },
       "required" : [ ]
@@ -1170,7 +1170,7 @@
       "properties" : {
         "topNum" : {
           "type" : "integer",
-          "description" : "返回条数，不传由服务端决定（示例：5）"
+          "description" : "返回条数，不传由服务端决定。（示例：5）"
         }
       },
       "required" : [ ]
@@ -1186,11 +1186,11 @@
       "properties" : {
         "pageNum" : {
           "type" : "integer",
-          "description" : "页码，缺省 1（示例：1）"
+          "description" : "页码，缺省 1。（示例：1）"
         },
         "pageSize" : {
           "type" : "integer",
-          "description" : "每页条数，缺省 10，上限 100（示例：10）"
+          "description" : "每页条数，缺省 10，上限 100。（示例：10）"
         }
       },
       "required" : [ ]
@@ -1283,7 +1283,7 @@
       "properties" : {
         "videoId" : {
           "type" : "string",
-          "description" : "影像 id，取自 image_stat_list 返回的 dataList[].id。必须先调 image_stat_list 拿到真实 id，不能凭空构造（示例：1000002）。注意：实测参数名必须是 videoId：传 id 或不传都返回 code=500（不是空集），与文档一致但失败形态是 500 而非空数组"
+          "description" : "影像 id，取自 image_stat_list 返回的 dataList[].id。必须先调 image_stat_list 拿到真实 id，不能凭空构造。（示例：1000002）。注意：实测参数名必须是 videoId：传 id 或不传都返回 code=500（不是空集），与文档一致但失败形态是 500 而非空数组"
         }
       },
       "required" : [ "videoId" ]
@@ -1299,7 +1299,7 @@
       "properties" : {
         "videoId" : {
           "type" : "string",
-          "description" : "影像 id，取自 image_stat_list 返回的 dataList[].id。必须先调 image_stat_list 拿到真实 id，不能凭空构造（示例：1000002）。注意：实测参数名必须是 videoId：传 id 或不传都返回 code=500（不是空集），与文档一致但失败形态是 500 而非空数组"
+          "description" : "影像 id，取自 image_stat_list 返回的 dataList[].id。必须先调 image_stat_list 拿到真实 id，不能凭空构造。（示例：1000002）。注意：实测参数名必须是 videoId：传 id 或不传都返回 code=500（不是空集），与文档一致但失败形态是 500 而非空数组"
         }
       },
       "required" : [ "videoId" ]
@@ -1315,7 +1315,7 @@
       "properties" : {
         "videoId" : {
           "type" : "string",
-          "description" : "影像 id，取自 image_stat_list 返回的 dataList[].id。必须先调 image_stat_list 拿到真实 id，不能凭空构造（示例：1000002）。注意：实测参数名必须是 videoId：传 id 或不传都返回 code=500（不是空集），与文档一致但失败形态是 500 而非空数组"
+          "description" : "影像 id，取自 image_stat_list 返回的 dataList[].id。必须先调 image_stat_list 拿到真实 id，不能凭空构造。（示例：1000002）。注意：实测参数名必须是 videoId：传 id 或不传都返回 code=500（不是空集），与文档一致但失败形态是 500 而非空数组"
         }
       },
       "required" : [ "videoId" ]
@@ -1331,7 +1331,7 @@
       "properties" : {
         "ecologicalAreaId" : {
           "type" : "string",
-          "description" : "保护区 id，取自 eco_area_top_list 的 areasTopFewList[].ecologicalarea_id（示例：5f199a336e2e44efab9c5541f4138fe9）。注意：实测必填（文档漏标）：不传返回 code=500 「Required String parameter 'ecologicalAreaId' is not present」"
+          "description" : "保护区 id，取自 eco_area_top_list 的 areasTopFewList[].ecologicalarea_id。（示例：5f199a336e2e44efab9c5541f4138fe9）。注意：实测必填（文档漏标）：不传返回 code=500 「Required String parameter 'ecologicalAreaId' is not present」"
         }
       },
       "required" : [ "ecologicalAreaId" ]
@@ -1347,7 +1347,7 @@
       "properties" : {
         "addrId" : {
           "type" : "string",
-          "description" : "基地 id，取自 health_base_list 返回的 dataList[].addr_id（示例：1）。注意：实测参数名必须是 addrId：传 id 或不传都返回 code=500"
+          "description" : "基地 id，取自 health_base_list 返回的 dataList[].addr_id。（示例：1）。注意：实测参数名必须是 addrId：传 id 或不传都返回 code=500"
         }
       },
       "required" : [ "addrId" ]
@@ -1363,7 +1363,7 @@
       "properties" : {
         "area" : {
           "type" : "string",
-          "description" : "统计范围：市州简称，或「四川省」表示全省汇总。市州必须用简称（如 甘孜州 / 阿坝州 / 凉山州），不要用全称（甘孜藏族自治州 会返回 0 条且不报错）。本组接口 area 必填 —— 不传会静默返回 total=0（不报错），要查全省请显式传「四川省」（示例：成都市）。注意：文档未标注必填；实测不传恒返回 total=0 且不报错（静默空集）。另实测传「四川省」可返回全省汇总，与其它接口「不传即全省」不同，故此处不能沿用通用的「不传表示全省」文案",
+          "description" : "统计范围：市州简称，或「四川省」表示全省汇总。市州必须用简称（如 甘孜州 / 阿坝州 / 凉山州），不要用全称（甘孜藏族自治州 会返回 0 条且不报错）。本组接口 area 必填 —— 不传会静默返回 total=0（不报错），要查全省请显式传「四川省」。（示例：成都市）。注意：文档未标注必填；实测不传恒返回 total=0 且不报错（静默空集）。另实测传「四川省」可返回全省汇总，与其它接口「不传即全省」不同，故此处不能沿用通用的「不传表示全省」文案",
           "enum" : [ "成都市", "自贡市", "攀枝花市", "泸州市", "德阳市", "绵阳市", "广元市", "遂宁市", "内江市", "乐山市", "南充市", "眉山市", "宜宾市", "广安市", "达州市", "雅安市", "巴中市", "资阳市", "阿坝州", "甘孜州", "凉山州", "四川省" ]
         }
       },
@@ -1380,16 +1380,16 @@
       "properties" : {
         "area" : {
           "type" : "string",
-          "description" : "统计范围：市州简称，或「四川省」表示全省汇总。市州必须用简称（如 甘孜州 / 阿坝州 / 凉山州），不要用全称（甘孜藏族自治州 会返回 0 条且不报错）。本组接口 area 必填 —— 不传会静默返回 total=0（不报错），要查全省请显式传「四川省」（示例：成都市）。注意：文档未标注必填；实测不传恒返回 total=0 且不报错（静默空集）。另实测传「四川省」可返回全省汇总，与其它接口「不传即全省」不同，故此处不能沿用通用的「不传表示全省」文案",
+          "description" : "统计范围：市州简称，或「四川省」表示全省汇总。市州必须用简称（如 甘孜州 / 阿坝州 / 凉山州），不要用全称（甘孜藏族自治州 会返回 0 条且不报错）。本组接口 area 必填 —— 不传会静默返回 total=0（不报错），要查全省请显式传「四川省」。（示例：成都市）。注意：文档未标注必填；实测不传恒返回 total=0 且不报错（静默空集）。另实测传「四川省」可返回全省汇总，与其它接口「不传即全省」不同，故此处不能沿用通用的「不传表示全省」文案",
           "enum" : [ "成都市", "自贡市", "攀枝花市", "泸州市", "德阳市", "绵阳市", "广元市", "遂宁市", "内江市", "乐山市", "南充市", "眉山市", "宜宾市", "广安市", "达州市", "雅安市", "巴中市", "资阳市", "阿坝州", "甘孜州", "凉山州", "四川省" ]
         },
         "pageNum" : {
           "type" : "integer",
-          "description" : "页码，缺省 1（示例：1）"
+          "description" : "页码，缺省 1。（示例：1）"
         },
         "pageSize" : {
           "type" : "integer",
-          "description" : "每页条数，缺省 10，上限 100（示例：10）"
+          "description" : "每页条数，缺省 10，上限 100。（示例：10）"
         }
       },
       "required" : [ "area" ]
@@ -1405,16 +1405,16 @@
       "properties" : {
         "area" : {
           "type" : "string",
-          "description" : "统计范围：市州简称，或「四川省」表示全省汇总。市州必须用简称（如 甘孜州 / 阿坝州 / 凉山州），不要用全称（甘孜藏族自治州 会返回 0 条且不报错）。本组接口 area 必填 —— 不传会静默返回 total=0（不报错），要查全省请显式传「四川省」（示例：成都市）。注意：文档未标注必填；实测不传恒返回 total=0 且不报错（静默空集）。另实测传「四川省」可返回全省汇总，与其它接口「不传即全省」不同，故此处不能沿用通用的「不传表示全省」文案",
+          "description" : "统计范围：市州简称，或「四川省」表示全省汇总。市州必须用简称（如 甘孜州 / 阿坝州 / 凉山州），不要用全称（甘孜藏族自治州 会返回 0 条且不报错）。本组接口 area 必填 —— 不传会静默返回 total=0（不报错），要查全省请显式传「四川省」。（示例：成都市）。注意：文档未标注必填；实测不传恒返回 total=0 且不报错（静默空集）。另实测传「四川省」可返回全省汇总，与其它接口「不传即全省」不同，故此处不能沿用通用的「不传表示全省」文案",
           "enum" : [ "成都市", "自贡市", "攀枝花市", "泸州市", "德阳市", "绵阳市", "广元市", "遂宁市", "内江市", "乐山市", "南充市", "眉山市", "宜宾市", "广安市", "达州市", "雅安市", "巴中市", "资阳市", "阿坝州", "甘孜州", "凉山州", "四川省" ]
         },
         "pageNum" : {
           "type" : "integer",
-          "description" : "页码，缺省 1（示例：1）"
+          "description" : "页码，缺省 1。（示例：1）"
         },
         "pageSize" : {
           "type" : "integer",
-          "description" : "每页条数，缺省 10，上限 100（示例：10）"
+          "description" : "每页条数，缺省 10，上限 100。（示例：10）"
         }
       },
       "required" : [ "area" ]

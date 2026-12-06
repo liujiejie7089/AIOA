@@ -219,4 +219,50 @@ class ScfyContractTest {
                     ep.id() + " 不得暴露 reportPeriod —— 实测任何取值都 code=500");
         }
     }
+
+    /**
+     * 2026-12-06 用户反馈「DeepSeek/豆包说泸州 254 人，我们系统说 68 人」。
+     *
+     * 实测把三层数字全部对齐后确认：模型走的是 `getAreaInheritorData?name=泸州市`
+     * —— 该参数返回的是**下辖 7 个区县**的行，加总 68；而泸州全市是 94
+     * （2 国 + 63 省 + 29 市，26 条记录没有区县归属，区县行统计不到）。
+     * 老契约的 example 恰恰写着 `name="四川省"`，等于**主动教模型踩这个坑**
+     * （实测 name=四川省 返回 23 行且 all 全为 0）。
+     *
+     * 本用例把这个纠正钉住：description 必须写明「不要传 name」，且不能再给
+     * 「四川省」这个会致癌的示例。
+     */
+    @Test
+    void areaInheritorCountExplainsNamePitfall() {
+        ScfyEndpoint ep = ScfyCatalog.byId("inheritor_count_by_area");
+        assertNotNull(ep, "inheritor_count_by_area 必须存在");
+        ScfyParam name = ep.param("name");
+        assertNotNull(name, "本接口仍需保留 name（区县颗粒度查询有真实用法）");
+        assertFalse(name.required(), "name 必须可选");
+        assertNull(name.example(),
+                "name 不得再给示例值 —— 老 example=「四川省」实测返回 23 行且 all 全为 0，"
+                        + "模型照抄就会算出 0 人或乱加总");
+        String desc = name.description();
+        assertTrue(desc.contains("不要传"),
+                "name 的 description 必须直说「要市州总数时不要传本参数」，实际：" + desc);
+        assertTrue(desc.contains("区县"),
+                "必须点明传市州名拿到的是下辖区县行（这是 68 的成因）");
+        assertTrue(ep.summary().contains("all"),
+                "summary 必须点明「某市州总数 = 该行 all 字段」");
+
+        // 明细列表：level 在本接口完全无反应（传 country 也是 98 条）
+        ScfyParam listLevel = ScfyCatalog.byId("inheritor_list_by_area").param("level");
+        assertNotNull(listLevel, "level 参数仍保留（上游可能修好），但必须带实测警示");
+        assertNull(listLevel.example(),
+                "level 不得给示例值 —— 本接口连 country 都不生效，给示例会诱导模型以为筛得动");
+        String lvDesc = listLevel.description();
+        assertTrue(lvDesc.contains("完全忽略本参数"),
+                "必须直说本接口完全忽略 level（不能沿用「只有 country 生效」的通用文案，"
+                        + "否则两段说明互相矛盾），实际：" + lvDesc);
+
+        // 项目口径的传承人数与统计口径不一致，必须在描述里点名，避免模型混用/相加
+        ScfyEndpoint proj = ScfyCatalog.byId("project_inheritor_count_by_area");
+        assertTrue(proj.summary().contains("不一致"),
+                "project_inheritor_count_by_area 必须声明传承人口径与 count_by_area 不一致");
+    }
 }

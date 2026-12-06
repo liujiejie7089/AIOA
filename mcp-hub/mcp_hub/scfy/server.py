@@ -24,11 +24,12 @@ import logging
 import os
 import re
 import time
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
+from pydantic import Field
 
 from ..transport import security_settings
 from . import catalog
@@ -604,6 +605,87 @@ def _guard_payload(data: Any) -> tuple[Any, dict]:
     return data, meta
 
 
+def _dedupe_city_rows(rows: list) -> tuple[list, int]:
+    """同一 short_name 出现多行时只留「有数据」的那行，返回 (新列表, 去掉几行)。
+
+    实测（2026-12-06）`getAreaInheritorData` 对达州市返回 **3 行**：
+    511700000000 = 60 人，513000000000 / 513900000000 是历史行政区划码且全 0。
+    不去重的话模型加总会多算 60，还会把「21 个市州」说成 24 个 / 全省合计算成 1592。
+    只按 short_name 归并、保留 all 最大的那行 —— 空壳行没有任何信息量。
+    """
+    best: dict[str, dict] = {}
+    order: list[str] = []
+    for r in rows:
+        if not isinstance(r, dict):
+            return rows, 0
+        k = str(r.get("short_name") or "")
+        if not k:
+            return rows, 0
+        if k not in best:
+            best[k] = r
+            order.append(k)
+        elif int(r.get("all") or 0) > int(best[k].get("all") or 0):
+            best[k] = r
+    if len(best) == len(rows):
+        return rows, 0
+    return [best[k] for k in order], len(rows) - len(best)
+
+
+async def _hint_city_total(data: Any, kwargs: dict, base_override: "str | None") -> dict:
+    """给「传了市州名的 getAreaInheritorData」补上**全市总数**，防止拿区县加总当总数。
+
+    2026-12-06 用户：「DeepSeek/豆包说泸州 254 人，我的系统说 68 人」。
+    根因：`name=泸州市` 返回的是下辖 7 个区县的行，加总 68；而泸州全市是 94
+    （63 省级 + 29 市级 + 2 国家级，26 条记录没有区县归属，区县行统计不到）。
+    模型只看到 7 行区县数据，就理所当然地加总当总数。
+
+    改成确定性纠偏：这里再取一次 21 市州口径（走缓存，不额外压上游），
+    把该市州那一行和一句明确结论一起放进回包。参数描述挡不住的，回包数据能挡住。
+    顺带做市州行去重（见 `_dedupe_city_rows`）。
+    """
+    extra: dict[str, Any] = {}
+    if isinstance(data, list) and data:
+        data, removed = _dedupe_city_rows(data)
+        if removed:
+            extra["dedupedRows"] = removed
+            extra["data"] = data
+            logger.info("scfy 回包去重：getAreaInheritorData 合并 %d 行同名列", removed)
+
+    name = str(kwargs.get("name") or "").strip()
+    if not name or name == "四川省" or not isinstance(data, list) or len(data) < 2:
+        return extra
+    if any(str(x.get("short_name") or "") == name for x in data):
+        return extra            # 直接返回的就是市州行，无需补
+    city_row = None
+    try:
+        base_res = await _call("inheritor_count_by_area", _base_override=base_override)
+    except Exception as exc:        # noqa: BLE001 —— 纠偏失败不能影响主结果
+        logger.warning("scfy 取市州总数失败（%s）：%s", name, exc)
+        return extra
+    rows = base_res.get("data") if isinstance(base_res, dict) else None
+    if isinstance(rows, list):
+        city_row = next((x for x in rows if str(x.get("short_name") or "") == name), None)
+    if not city_row:
+        return extra
+    total = int(city_row.get("all") or 0)
+    sub = sum(int(x.get("all") or 0) for x in data if isinstance(x, dict))
+    extra["cityTotal"] = city_row
+    extra["notice"] = (
+        f"本次返回的是「{name}」下辖 {len(data)} 个区县的行，加总 {sub} 人，"
+        f"**不是全市总数**（有记录没有区县归属，区县行统计不到）。"
+        f"{name}全市传承人共 {total} 人：国家级 {city_row.get('country_inheritor')}、"
+        f"省级 {city_row.get('province_inheritor')}、市级 {city_row.get('city_inheritor')}、"
+        f"县级 {city_row.get('county_inheritor')}。"
+        f"回答「{name}有多少传承人」请用 {total}，不要用区县加总的 {sub}。"
+    )
+    return extra
+
+
+# 出口纠偏挂钩：endpoint_id -> async (data, kwargs, base_override) -> dict
+# 只挂「会导致用户拿到错数」的接口，别把这里变成通用后处理层。
+_POST_HINTS = {"inheritor_count_by_area": _hint_city_total}
+
+
 async def _call(endpoint_id: str, _base_override: "str | None" = None,
                 **kwargs: Any) -> dict:
     tool = catalog.BY_NAME[endpoint_id]
@@ -669,12 +751,52 @@ async def _call(endpoint_id: str, _base_override: "str | None" = None,
                 logger.info("scfy 回包超预算已截断（%s）：%s -> %s 字符，%s",
                             endpoint_id, _guard.get("originalChars"),
                             _guard.get("resultChars"), _guard.get("omittedFields"))
+        # 口径纠偏：必须在 _cache_put 之前 —— 缓存里存的也要带纠偏字段，
+        # 否则同一租户第二次命中缓存时又只剩区县加总。
+        hint = _POST_HINTS.get(endpoint_id)
+        if hint:
+            try:
+                extra = await hint(data, kwargs, _base_override)
+            except Exception as exc:     # noqa: BLE001 —— 纠偏是加强项，失败不影响主结果
+                logger.warning("scfy 口径纠偏失败（%s）：%s", endpoint_id, exc)
+                extra = {}
+            if extra:
+                out.update(extra)
+                logger.info("scfy 口径纠偏（%s）：%s", endpoint_id, extra.get("notice", "")[:80])
         _cache_put(ckey, out)      # 只缓存成功结果；失败不缓存（一次抖动别放大成整分钟故障）
         return out
     except Exception as exc:
         logger.warning("scfy call %s failed: %s", endpoint_id, exc)
         return {"ok": False, "serverCode": SERVER_CODE, "tool": endpoint_id,
                 "endpoint": tool["path"], "errors": "调用非遗服务失败：" + str(exc)[:200]}
+
+
+def _param_annotation(spec: dict) -> Any:
+    """把契约里的参数描述/enum/示例变成 pydantic Annotated，让它们真的进 MCP schema。
+
+    2026-12-06 实测（用户「泸州 68 人 vs 254 人」）：原来的 `_make_tool_fn` 只用
+    `inspect.Parameter(name, KEYWORD_ONLY, annotation=str)`，FastMCP 从签名生成
+    inputSchema 时**把 catalog 里每个参数的 description、enum、example 全部丢掉**，
+    模型只能看到 `{"name": {"type": "string"}}`：
+      · 看不到「市州必须用简称，全称会返回 0 条」→ 传全称拿空集；
+      · 看不到「level 只有 country 生效」→ 按级别筛出全量；
+      · 看不到「不要传 name，传了拿到的是下辖区县」→ 加总出 68（本机真机复现）。
+    契约写得再细，丢掉参数描述就等于没写 —— 这是「答错数」的最深层原因。
+    """
+    base = int if spec.get("type") == "integer" else str
+    desc = (spec.get("description") or "").strip()
+    extra: dict[str, Any] = {}
+    if spec.get("enum"):
+        extra["enum"] = list(spec["enum"])
+    if spec.get("example"):
+        extra["examples"] = [spec["example"]]
+    if desc and extra:
+        return Annotated[base, Field(description=desc, json_schema_extra=extra)]
+    if desc:
+        return Annotated[base, Field(description=desc)]
+    if extra:
+        return Annotated[base, Field(json_schema_extra=extra)]
+    return base
 
 
 def _make_tool_fn(endpoint_id: str):
@@ -691,10 +813,10 @@ def _make_tool_fn(endpoint_id: str):
     # ctx 无默认值 ⇒ 排序后与其它必填参数一起排在前；FastMCP 识别 Context 注解并注入。
     params = [inspect.Parameter("ctx", inspect.Parameter.KEYWORD_ONLY, annotation=Context)]
     for name, spec in props.items():
-        annotation = int if spec.get("type") == "integer" else str
         default = inspect.Parameter.empty if name in required else None
         params.append(inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY,
-                                        default=default, annotation=annotation))
+                                        default=default,
+                                        annotation=_param_annotation(spec)))
         # 必填在前、可选在后，避免 Python「非默认参数跟在默认参数后」语法错误
     params.sort(key=lambda p: p.default is not inspect.Parameter.empty)
 
