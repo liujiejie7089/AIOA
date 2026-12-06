@@ -28,6 +28,27 @@ public class AiosWebPrefixConfig {
     }
 
     /**
+     * 注册 SSE 关缓冲头过滤器（详见 {@link AiosSseHeaderFilter}）。
+     *
+     * <p>解决「部署后思考过程不流式」：前置网关默认 {@code proxy_buffering on} 会把事件流憋住，
+     * 而那层网关不在本仓库管辖范围内。后端返回 {@code X-Accel-Buffering: no} 后，
+     * nginx 会据此对该响应关闭缓冲，无需改网关配置。</p>
+     *
+     * <p>order 紧随前缀剥离过滤器（{@code MIN_VALUE + 1}）：本过滤器只读 URI、不改写请求，
+     * 两者顺序互换也不影响正确性；放在最前面是为了在任何业务处理之前就把头置好
+     * —— 响应头一旦随首个字节提交就不可再改。</p>
+     */
+    @Bean
+    public FilterRegistrationBean<AiosSseHeaderFilter> aiosSseHeaderFilter() {
+        FilterRegistrationBean<AiosSseHeaderFilter> registration =
+                new FilterRegistrationBean<>(new AiosSseHeaderFilter());
+        registration.addUrlPatterns("/*");
+        registration.setOrder(Integer.MIN_VALUE + 1);
+        registration.setName("aiosSseHeaderFilter");
+        return registration;
+    }
+
+    /**
      * 注册 TraceId 过滤器：把 traceId 写入 MDC（X-Trace-Id），保证每个请求都有独立的
      * 日志关联键，避免跨请求串台。
      *

@@ -361,17 +361,32 @@
   .agent-actions{display:flex;justify-content:center;margin:6px 0 18px}
   .agent-actions .btn{min-width:176px;min-height:40px;padding:10px 24px;font-size:13.5px;font-weight:600}
   /* AI 回答的富文本层级：标题带色条 / 列表缩进（有序保留序号）/ 重点与数字高亮 / 引用块。
-     对所有 AI 回答生效（默认助手、租户专家、数字员工、历史回放），不再只限数字员工会话。 */
-  .bubble.ans{white-space:normal;font-size:12.8px;line-height:1.72}
-  .ans>div{margin:3px 0}
+     对所有 AI 回答生效（默认助手、租户专家、数字员工、历史回放），不再只限数字员工会话。
+     ★ 2026-12-06 排版优化（用户要求：加粗/缩进/字体颜色/分段与内容整合，提升可读性，
+       重点优化手机端间距；电脑端适当增大字号并加粗）：
+       · 基准字号 12.8px → 14px、行高 1.72 → 1.8，手机上不再挤成一团；
+       · 段落间距 3px → 9px，标题上下留白加大，列表项之间也松开；
+       · 加粗从 800 提到更明确的视觉层级，并给「小节标题」加底色条，与正文拉开；
+       · 正文用 --text、说明性文字用 --text-2、数字/重点用 --blue，三级颜色分工。 */
+  .bubble.ans{white-space:normal;font-size:14px;line-height:1.8;color:var(--text)}
+  /* ★ 选择器必须是 `.ans .tx>div` 而不是 `.ans>div`：
+     `.ans` 挂在气泡（.bubble）上，正文被包在 `.tx` 里（思考过程块也在 .tx 内），
+     所以 `.ans>div` 只会选中 `.tx` 自己 —— 实测段落 margin 全是 0，间距规则形同虚设。
+     2026-12-06 截图验收时由 DOM 结构核对发现（.ans 的直接子元素只有 .tx 一个）。 */
+  .ans .tx>div{margin:9px 0}
+  .ans .tx>div:first-child{margin-top:2px}
+  .ans .tx>div:last-child{margin-bottom:2px}
   .ans .ans-h{
-    display:block;font-size:13.5px;font-weight:800;color:var(--text);
-    margin:11px 0 5px;padding-left:8px;border-left:3px solid var(--blue);
+    display:block;font-size:15px;font-weight:800;color:var(--text);
+    margin:16px 0 8px;padding:5px 0 5px 10px;border-left:4px solid var(--blue);
+    background:linear-gradient(90deg,var(--blue-soft),transparent 78%);
+    border-radius:0 6px 6px 0;letter-spacing:.01em;
   }
   .ans .ans-h:first-child{margin-top:2px}
   /* 列表：无序圆点与有序序号共用同一个「20px 标记盒 + 正文从盒后开始」的版式，
-     否则两种标记的首字缩进不同，一段回答里混排时左边缘会出现毛边。 */
-  .ans .ans-li{display:block;padding-left:20px;text-indent:-20px;margin:3px 0}
+     否则两种标记的首字缩进不同，一段回答里混排时左边缘会出现毛边。
+     ★ 列表项之间留 6px：原来 3px 在手机上相邻两条几乎粘在一起。 */
+  .ans .ans-li{display:block;padding-left:20px;text-indent:-20px;margin:6px 0}
   .ans .ans-li::before{
     content:'•';display:inline-block;width:20px;text-indent:0;text-align:center;
     color:var(--blue);font-weight:800;
@@ -383,32 +398,37 @@
     font-weight:800;color:var(--blue);font-variant-numeric:tabular-nums;
   }
   .ans .ans-quote{
-    display:block;margin:7px 0;padding:7px 10px;border-left:3px solid var(--blue);
+    display:block;margin:11px 0;padding:9px 12px;border-left:4px solid var(--blue);
     background:var(--blue-soft);border-radius:0 8px 8px 0;color:var(--text-2);
   }
-  .ans .ans-hr{height:1px;background:var(--border);margin:10px 0;border:0}
+  .ans .ans-hr{height:1px;background:var(--border);margin:14px 0;border:0}
   .ans .ans-code{
-    display:block;margin:6px 0;padding:7px 9px;border:1px solid var(--border);
+    display:block;margin:9px 0;padding:9px 11px;border:1px solid var(--border);
     border-radius:8px;background:var(--surface-2);color:var(--text-2);
-    font-family:var(--font-mono);font-size:11px;line-height:1.6;white-space:pre-wrap;
+    font-family:var(--font-mono);font-size:12px;line-height:1.65;white-space:pre-wrap;
   }
+  /* ★ 加粗是「重点」的主要承载手段：字重 800 + 略深色，
+     与普通正文（400）拉开足够差距，扫读时能一眼定位结论。 */
   .ans b{font-weight:800;color:var(--text)}
   .ans .ans-key{
-    font-size:14px;font-weight:800;color:var(--blue);font-variant-numeric:tabular-nums;
+    font-size:15px;font-weight:800;color:var(--blue);font-variant-numeric:tabular-nums;
+    padding:0 1px;
   }
   /* markdown 表格渲染：长表用 .ans-table-wrap 横向滚动，窄屏（375px）不撑破布局 */
-  .ans .ans-table-wrap{margin:7px 0;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .ans .ans-table-wrap{margin:11px 0;overflow-x:auto;-webkit-overflow-scrolling:touch}
   .ans .ans-table{
     border-collapse:collapse;max-width:100%;width:auto;table-layout:auto;
-    font-size:12.5px;line-height:1.55
+    font-size:13.5px;line-height:1.65
   }
   .ans .ans-table th,
   .ans .ans-table td{
-    border:1px solid var(--border);padding:5px 9px;text-align:left;vertical-align:top;
+    border:1px solid var(--border);padding:7px 11px;text-align:left;vertical-align:top;
     white-space:normal;word-break:break-word
   }
   .ans .ans-table th{background:var(--blue-soft);font-weight:800;color:var(--text)}
-  .ans .ans-table td{color:var(--text-2)}
+  /* ★ 表格正文用 --text 而非 --text-2：数据表是用户要核对的，灰掉会降低可读性；
+     表头已靠底色 + 加粗区分，正文不必再降对比度。 */
+  .ans .ans-table td{color:var(--text)}
   .ans .ans-table tbody tr:nth-child(even) td{background:rgba(0,0,0,.015)}
   /* Markdown 图片（![alt](url)）：随回答宽度自适应，圆角 + 细边，点开看原图。
      高度上限 220px，避免一张大图把整条回答顶出屏幕；alt 作为图注留在下方。
@@ -438,6 +458,36 @@
   .ans .ans-chart summary:before{content:'▸ ';display:inline-block;transition:transform var(--dur-fast)}
   .ans .ans-chart details[open] summary:before{transform:rotate(90deg)}
   .ans .ans-chart-empty{font-size:11.5px;color:var(--text-3);padding:6px 0}
+
+  /* ---------- AI 回答排版的响应式（2026-12-06）----------
+     桌面端：适当增大字号并整体加粗（用户明确要求）。
+     手机端：只放间距与行高，不动字号 —— 窄屏上把字放大反而减少每行字数、
+     增加换行次数，可读性反而下降；桌面有横向空间才适合放大。 */
+  @media (min-width: 1024px){
+    .bubble.ans{font-size:15.5px;line-height:1.85}
+    .ans .ans-h{font-size:16.5px;font-weight:800;margin:20px 0 10px}
+    .ans .ans-li{margin:8px 0}
+    .ans b{font-weight:800}
+    .ans .ans-key{font-size:17px}
+    .ans .ans-table{font-size:14.5px}
+    .ans .ans-table th,
+    .ans .ans-table td{padding:9px 13px}
+    .ans .ans-quote{margin:14px 0;padding:11px 14px}
+    .ans .ans-code{font-size:13px;padding:11px 13px}
+  }
+  /* 手机端（含 375/390 常见窄屏）：段落与列表间距再松一档，
+     标题左侧色条加粗，让「层级」在小屏上一眼可辨。 */
+  @media (max-width: 719px){
+    .bubble.ans{font-size:14px;line-height:1.82}
+    .ans .tx>div{margin:10px 0}
+    .ans .ans-h{margin:18px 0 9px;padding:6px 0 6px 10px}
+    .ans .ans-li{margin:7px 0}
+    .ans .ans-quote{margin:12px 0;padding:10px 12px}
+    .ans .ans-table th,
+    .ans .ans-table td{padding:8px 10px}
+    /* 窄屏表格容易挤：允许单元格换行，避免横向滚动条把整屏撑破 */
+    .ans .ans-table{font-size:13px}
+  }
 
   /* ---------- 8. 会话 ---------- */
   .chat{display:flex;flex-direction:column;height:100%}
@@ -522,21 +572,14 @@
   .typing{display:inline-flex;gap:3px;align-items:center}
   .typing i{width:4px;height:4px;border-radius:50%;background:var(--text-3);animation:blink 1.2s infinite}
   .typing i:nth-child(2){animation-delay:.2s}.typing i:nth-child(3){animation-delay:.4s}
-  /* 回答前的「分析思路」：两形态共用。正文一到整块摘掉，不留半成品。 */
+  /* 「思考过程」块：两形态共用。★ 2026-12-06「回答思路」删除后，
+     .think-row / .think-warn / .think-m / .think-err / .think.failed 已无任何 DOM 使用，一并清掉；
+     保留 .think / .think-h / .think-dots —— 思考过程块（.think-live）仍在用。 */
   .think{font-size:12px;line-height:1.7;color:var(--text-2);white-space:normal}
   .think-h{display:flex;align-items:center;gap:6px;font-weight:600;color:var(--text);margin-bottom:4px}
   .think-dots{display:inline-flex;gap:3px;align-items:center;margin-left:2px}
   .think-dots i{width:4px;height:4px;border-radius:50%;background:var(--text-3);animation:blink 1.2s infinite}
   .think-dots i:nth-child(2){animation-delay:.2s}.think-dots i:nth-child(3){animation-delay:.4s}
-  .think-row{padding-left:12px;position:relative}
-  /* 「当前没有推理模型」的如实提示：用琥珀色区别于普通思路行，但不做成报错 */
-  .think-row.think-warn{color:#8a5a12;background:rgba(245,158,11,.10);border-radius:6px;padding:5px 8px;margin:5px 0}
-  .think-row:before{content:'';position:absolute;left:3px;top:.72em;width:4px;height:4px;border-radius:50%;background:var(--brand)}
-  .think-m{margin-top:5px;padding-top:5px;border-top:1px dashed var(--border);font-size:11px;color:var(--text-3)}
-  /* 生成失败时保留思路：用户要看到「AI 已经分析到哪一步」，不能只剩一行红字。 */
-  .think.failed .think-h{color:var(--red)}
-  .think.failed .think-dots{display:none}
-  .think-err{margin-top:5px;padding:6px 8px;border-radius:var(--r);background:rgba(239,68,68,.08);color:var(--red);font-size:11.5px;white-space:normal}
   /* 思考模式的「思考过程」块：details/summary 自带折叠，正文限高避免把回答挤出屏幕 */
   .think.think-live{margin-bottom:8px}
   .think.think-live>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;font-weight:600;color:var(--text);font-size:12px}
@@ -1890,11 +1933,22 @@ body.kb-on .tabbar{display:none !important}
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
 }
 .oa .bub .cite-more{font-size:9.5px; color:var(--brand-ink); opacity:.7}
-.oa .bub.ans p{margin:0 0 6px}
+/* ★ 2026-12-06 排版优化：与经典形态同口径（字号/行高/间距/加粗），
+   两形态共用 formatAnswer，样式也要同步，否则同一段回答在两形态下观感不一致。 */
+.oa .bub.ans p{margin:0 0 10px}
 .oa .bub.ans p:last-child{margin-bottom:0}
-.oa .bub.ans ul{margin:4px 0 6px;padding-left:18px}
-.oa .bub.ans b{font-weight:700;color:var(--brand-ink)}
-.oa .bub.ans .num{font-family:var(--font-mono);font-weight:700}
+.oa .bub.ans ul{margin:7px 0 10px;padding-left:19px}
+.oa .bub.ans b{font-weight:800;color:var(--brand-ink)}
+.oa .bub.ans .num{font-family:var(--font-mono);font-weight:800}
+@media (min-width: 1024px){
+  .oa .bub.ans{font-size:15.5px;line-height:1.85}
+  .oa .bub.ans p{margin:0 0 13px}
+  .oa .bub.ans b{font-weight:800}
+}
+@media (max-width: 719px){
+  .oa .bub.ans{font-size:14px;line-height:1.82}
+  .oa .bub.ans p{margin:0 0 11px}
+}
 @keyframes bub-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion: reduce){.oa .bub{animation:none}}
 
@@ -3361,7 +3415,7 @@ body.kb-on .tabbar{display:none !important}
             </div>
           </div>
           <span class="kb-chip off" id="thinkChip" onclick="toggleThinkMode()"
-                title="思考模式：保留回答思路；模型支持思维链时实时展示">
+                title="思考模式：模型支持思维链时实时展示思考过程">
             <svg class="ic"><use href="#i-bulb"/></svg><span id="thinkChipText">思考 关</span>
           </span>
           <span class="kb-chip" id="kbChip" onclick="toggleKB()">
@@ -3767,7 +3821,7 @@ body.kb-on .tabbar{display:none !important}
         <div class="box">
           <button class="cbtn" id="oaMicBtn" aria-label="按住说话" title="按住说话"><svg class="ic" style="width:17px;height:17px"><use href="#i-mic"/></svg></button>
           <textarea id="oaInput" rows="1" placeholder="发消息…" aria-label="发消息或按住说话"></textarea>
-          <span class="kb-chip off" id="oaThinkChip" onclick="toggleThinkMode()" title="思考模式：保留回答思路；模型支持思维链时实时展示"><svg class="ic"><use href="#i-bulb"/></svg><span id="oaThinkChipText">思考 关</span></span>
+          <span class="kb-chip off" id="oaThinkChip" onclick="toggleThinkMode()" title="思考模式：模型支持思维链时实时展示思考过程"><svg class="ic"><use href="#i-bulb"/></svg><span id="oaThinkChipText">思考 关</span></span>
           <span class="kb-chip" id="oaKbChip" onclick="oaToggleKB()"><svg class="ic"><use href="#i-db"/></svg><span id="oaKbChipText">知识库 开</span></span>
           <div class="input-action">
             <button class="cbtn" id="oaAttachBtn" aria-label="更多" title="更多：上传文档、开关连接器"><svg class="ic" style="width:17px;height:17px"><use href="#i-plus"/></svg></button>
@@ -8167,11 +8221,12 @@ async function send(){
 
   state.busy = true;
   const bubbleId = 'a' + Date.now();
-  const who0 = state.chatExpert && state.chatExpert.name;
   m.insertAdjacentHTML('beforeend',
     '<div class="msg"><div class="avatar">'+icon(iconKey(state.chatExpert.icon))+'</div>'+
-    '<div><div class="bubble" id="'+bubbleId+'"><div class="tx">'+
-    thinkPlanHtml(effectiveQ, who0, state.kbOn)+
+    '<div><div class="bubble" id="'+bubbleId+'"><div class="tx">' +
+    /* ★ 2026-12-06：「回答思路」组件已删除 —— 这里留空。
+       真实思维链由 think.delta 到达时 thinkLiveEnsure 现挂「思考过程」块；
+       模型没给思维链就什么都不显示，绝不本地编造。 */
     '</div></div></div></div>');
   const bubble = $(bubbleId);
   const tx = bubble.querySelector('.tx');
@@ -8196,24 +8251,23 @@ async function send(){
   function renderAnsNow(){
     if(!text) return;
     bubble.classList.add('ans');
-    tx.innerHTML = formatAnswer(text);
+    /* 走 setAnswerContent：保留思考过程块，只排版正文（见该函数注释） */
+    setAnswerContent(tx, text, true);
   }
   const h = {
-    onStarted: p => { thinkSetModel(bubble, p); },
+    onStarted: p => { /* 「回答思路」已删除，run.started 不再需要填模型名 */ },
     onThink: t => { if(thinkEnabled()) thinkLiveAppend(bubble, t); },
     onDelta: t => {
-      /* 思考模式打开时保留「回答思路」块（用户要能回看怎么得出结论）；
-         关闭时维持原行为，首字到达即抹掉。live 块不能一起删 —— 它才是思考过程本体。 */
-      const tp = bubble.querySelector('.think:not([data-think-live])');
-      if(tp && !thinkEnabled()) tp.remove();
+      /* 「回答思路」已删除，正文直接累积；live 块（思考过程）不受影响。 */
       text += t;
       /* L6：合并同一帧内的多次 delta，避免逐字强制同步布局（读 scrollHeight 触发重排）。 */
       if(!bubble._raf){
         bubble._raf = requestAnimationFrame(function(){
           bubble._raf = null;
-          /* 暂停帧可能已用 formatAnswer 排版过；rAF 排队晚到时不能回退成纯文本。 */
+          /* 暂停帧可能已用 formatAnswer 排版过；rAF 排队晚到时不能回退成纯文本。
+             ★ 也不能用 tx.textContent —— 那会整体替换 .tx，把思考过程块一起抹掉。 */
           if(bubble.classList.contains('ans')) return;
-          tx.textContent = text; m.scrollTop = m.scrollHeight;
+          setAnswerContent(tx, text, false); m.scrollTop = m.scrollHeight;
         });
       }
     },
@@ -8228,7 +8282,9 @@ async function send(){
       const sc = p && (p.content || (p.data && p.data.content));
       if(sc && sc !== text){
         text = sc;
-        if(!bubble.classList.contains('ans')) tx.textContent = text;
+        /* ★ 不能用 tx.textContent（会抹掉思考过程块），走 setAnswerContent。
+           已排版过（bubble 带 ans）时不重排，避免把已渲染内容打回裸符号。 */
+        if(!bubble.classList.contains('ans')) setAnswerContent(tx, text, false);
       }
       if(!text && sc){ text = sc; }
       const cites = (p && (p.citations || (p.data && p.data.citations))) || [];
@@ -8243,9 +8299,9 @@ async function send(){
       errMsg = errText(err, {withId:true}) || '未知错误';
       bubble.style.color = 'var(--red)';
     },
-    onClarification: p => { clar = p; thinkToWait(bubble); renderAnsNow(); },
-    onForm: p => { form = p; thinkToWait(bubble); renderAnsNow(); },
-    onConfirm: p => { cfm = p; thinkToWait(bubble); renderAnsNow(); }
+    onClarification: p => { clar = p; renderAnsNow(); },
+    onForm: p => { form = p; renderAnsNow(); },
+    onConfirm: p => { cfm = p; renderAnsNow(); }
   };
   try{
     const convId = await API.ensureConversation();
@@ -8327,19 +8383,19 @@ async function send(){
       // ⚠️ 必须嵌在 `if(!text)` 里面，不能写成 `if(!text && !errored)` ——
       //    那样 errored 会掉进下面的 else 执行 formatAnswer('')，报错照样被冲成空。
       if(errored){
-        if(!thinkToError(bubble, errMsg)) tx.textContent = '生成失败：' + errMsg;
+        setAnswerContent(tx, '生成失败：' + errMsg, false);
       } else {
         // 空输出不再只丢一句「再问一次」：按三类最常见原因给可执行提示
         // （连接器未连接/已关闭、调用超时、该连接器没有匹配数据）。2026-10-31 用户反馈
         // 「点了确认之后并没有返回内容」，当时界面就停在这里且没有任何原因说明。
-        tx.textContent = cancelled ? '已取消，未执行任何操作。'
-                                   : '这次没有拿到任何内容。可能是：① 连接器未连接或已关闭（到「连接器」里确认状态为「已连接」）；② 接口调用超时（稍后重试，或把问题拆小一点）；③ 该连接器没有匹配的数据（换个关键词或时间范围）。';
+        setAnswerContent(tx, cancelled ? '已取消，未执行任何操作。'
+                                       : '这次没有拿到任何内容。可能是：① 连接器未连接或已关闭（到「连接器」里确认状态为「已连接」）；② 接口调用超时（稍后重试，或把问题拆小一点）；③ 该连接器没有匹配的数据（换个关键词或时间范围）。', false);
       }
     }
     // 回答统一做层级化突出（标题 / 列表 / 重点 / 数字），不再只限数字员工会话：
     // 默认助手与租户专家的回答同样是长文，纯文本铺开一样难读。
     else {
-      bubble.classList.add('ans'); tx.innerHTML = formatAnswer(text);
+      bubble.classList.add('ans'); setAnswerContent(tx, text, true);
       // 正文已有、但本轮是中断收场：报错补在正文下方。不能只染个红色了事 ——
       // 那会让人以为「回答就到这里」，而实际上是连接器/模型调用失败。
       if(errored) appendSysNote(bubble, '本轮生成中断：' + errMsg);
@@ -8347,7 +8403,7 @@ async function send(){
     // 产出后的收口动作
     afterAnswer(bubble, text);
   }catch(e){
-    tx.textContent = '请求失败：' + (e.message || '请检查网络或后端服务');
+    setAnswerContent(tx, '请求失败：' + (e.message || '请检查网络或后端服务'), false);
     bubble.style.color = 'var(--red)';
   }finally{
     state.busy = false;
@@ -8871,51 +8927,14 @@ function chartWrap(spec, tableHtml){
     '<details><summary>查看原始数据</summary>' + tableHtml + '</details></div>';
 }
 
-/* 回答前的「分析思路」：两形态共用（块 1 顶层，块 2 IIFE 可直接调）。
-   只用真实上下文（用户问题文本 + 当前数字人名 + 知识库开关）生成「我将从什么角度理解」的预告，
-   绝不编造数据结论——具体数字与出处必须由后端取数后在正文给出。首个 message.delta 到达即整块摘掉。 */
-function thinkPlanHtml(q, who, kbOn){
-  const s = String(q || '');
-  let angle = '综合问答：先确认问题要点，再决定取数路径';
-  let focus = '关注关键点、可用数据源与回答的可核对性';
-  if(/请假|报销|审批|用车|会议|日程|表单|申请|提交/.test(s)){
-    angle = '事务办理：识别要办的事项与需要的表单要素';
-    focus = '关注你的身份权限、所缺字段与审批流转';
-  }else if(/多少|统计|数量|分布|排名|对比|占比|趋势|名单|列表|有哪些/.test(s)){
-    angle = '数据查询：先确定口径，再调用对应系统取数';
-    focus = '关注统计口径、数据出处与来源可回溯';
-  }else if(/制度|规定|政策|标准|流程|怎么|如何|什么是|是否|能不能/.test(s)){
-    angle = '知识问答：先检索制度原文再组织答案';
-    focus = '关注原文依据、片段位置与适用范围';
-  }
-  if(/非遗|scfy|四川/.test(s)) focus += '；非遗走标准 MCP 数据源，先确认租户接入状态';
-  const path = (who ? '由「' + esc(who) + '」' : '由当前数字人') +
-    (kbOn === false ? '，仅用模型通用知识' : '，开启知识库检索') + '，先取数后作答、结论带出处';
-  /* 没有可用的推理模型时如实说明（2026-11-29）：否则用户开着思考却什么都看不到，
-     只会反复开关、以为是功能坏了。只能提示「没有思维链」，不能编造思考内容。 */
-  let warn = '';
-  try{
-    const selfPicked = state && state.modelKey && state.modelKey !== 'default';
-    if(thinkEnabled() && !selfPicked && !pickThinkModelRef()){
-      warn = '<div class="think-row think-warn">当前没有可用的推理模型，本轮只展示回答思路' +
-             '（不含模型思维链）。让管理员启用一个带推理能力的模型后即可看到思考过程。</div>';
-    }
-  }catch(e){}
-  return '<div class="think" data-think="1">' +
-    '<div class="think-h">正在分析问题<span class="think-dots"><i></i><i></i><i></i></span></div>' +
-    '<div class="think-row">理解角度：' + angle + '</div>' +
-    '<div class="think-row">关注信息：' + focus + '</div>' +
-    '<div class="think-row">执行路径：' + path + '</div>' + warn +
-    '<div class="think-m">以上是回答思路，数据与结论以正文为准<span data-think-model></span></div>' +
-    '</div>';
-}
 /* ===== 思考模式（2026-11-27 用户要求「用户端问答，打开思考模式」）=====
    开关落在 localStorage（跨会话记住），两形态（经典/OA）共用一个状态与两个 chip。
-   打开后有两层效果，都不编造内容：
-     1) 回答思路块（本地按问题类型生成的角度/关注/路径）答完**不再抹掉**，留着供回看；
-     2) 上游真给了思维链（deepseek-reasoner / qwen3 thinking 等返回 reasoning_content）时，
-        agent 会下发 think.delta，这里逐字渲染进「思考过程」块。
-   ── 模型不支持思维链时不会凭空出现「思考过程」，只会保留第 1 层，这一点必须诚实。 */
+   ★ 2026-12-06 用户要求：**删除「回答思路」组件** —— 原来在生成前按问题类型本地拼出
+   「理解角度 / 关注信息 / 执行路径」三行，它不是模型真实思维链，却与「思考过程」并排显示，
+   用户分不清哪个是真思考。现在只保留并展示「思考过程」：
+     · 上游真给了思维链（deepseek-reasoner / qwen3 thinking 等返回 reasoning_content）时，
+       agent 会下发 think.delta，这里逐字渲染进「思考过程」块（thinkLiveEnsure/Append）；
+     · 模型不支持思维链时**留空** —— 不编造思考内容，这是必须守住的诚实底线。 */
 var THINK_KEY = 'aios_think_mode';
 /* 从模型目录里挑一个「带推理特征」的模型。
    目录由脚本块 2 的 ensureModelCatalog() 挂到 window.__aiosModelCatalog；
@@ -8964,6 +8983,40 @@ function toggleThinkMode(){
            : '思考模式已关闭');
 }
 /* 实时思考块：<details open> 便于用户自己折叠，不用额外按钮 */
+/* ============================================================================
+   正文写入的唯一收口（2026-12-06 用户反馈「切换模型后回答格式混乱」）
+   ----------------------------------------------------------------------------
+   ★ 根因：`.tx` 里除了正文，还挂着**思考过程块**（details[data-think-live]）。
+     旧代码多处直接 `tx.textContent = 文本` —— textContent 是**整体替换**所有子节点，
+     于是思考过程块被一并抹掉，且写进去的是未排版的裸 markdown（## / | / ** 全变符号）。
+     实测：赋值前有思考块 → 赋值后消失，HTML 变成裸文本。
+
+   `setAnswerContent(tx, text, opts)` 把这件事收口成一处：
+     · 思考过程块**永远保留**（它与正文是并列的两块内容，不是正文的附属）；
+     · 只替换正文容器（.ans-body），不存在就建一个；
+     · 纯文本态（流式中）与排版态（formatAnswer）走同一入口，
+       切换模型/收口/暂停帧都不会把已渲染的内容打回裸符号。
+   ============================================================================ */
+function ensureAnsBody(tx){
+  if(!tx) return null;
+  var body = tx.querySelector(':scope > .ans-body');
+  if(!body){
+    body = document.createElement('div');
+    body.className = 'ans-body';
+    tx.appendChild(body);   // 追加在思考过程块之后，保持「思考在上、正文在下」
+  }
+  return body;
+}
+/* 写正文。html=true 时按 formatAnswer 排版，false 时写纯文本（流式逐帧）。
+   返回实际使用的正文容器，便于调用方继续操作。 */
+function setAnswerContent(tx, text, html){
+  var body = ensureAnsBody(tx);
+  if(!body) return null;
+  if(html && typeof formatAnswer === 'function') body.innerHTML = formatAnswer(text);
+  else body.textContent = String(text == null ? '' : text);
+  return body;
+}
+
 function thinkLiveEnsure(host){
   if(!host) return null;
   var el = host.querySelector('[data-think-live]');
@@ -9012,45 +9065,11 @@ function thinkLiveDone(host){
   el.removeAttribute('open');
 }
 
-/* 把 run.started 的真实模型名填进思路块（不编造：拿不到就不显示这一段） */
-function thinkSetModel(bubble, p){
-  const el = bubble && bubble.querySelector('[data-think-model]');
-  if(el && p && p.model) el.textContent = ' · 模型 ' + p.model;
-}
-/* 暂停帧（澄清/表单/确认）不走 onDelta：把还挂着的思路块转成等待占位，
-   沿用原有 .typing[data-wait] 的清理口径，两形态共用。 */
-function thinkToWait(bubble){
-  const t = bubble && bubble.querySelector('.think');
-  if(t){ t.className = 'typing'; t.setAttribute('data-wait','1'); }
-}
-/* 生成失败时不让错误文案把思路整块冲掉：改成「分析已完成 + 中断原因」。
-   2026-11-27 用户截图实证：模型 47s 后断流，界面只剩一行红字，像是一开始就没分析。 */
-function thinkToError(bubble, errMsg){
-  if(!bubble) return false;
-  const host = bubble.querySelector('.tx') || bubble;
-  let t = host.querySelector('.think');
-  if(!t){
-    const tp = host.querySelector('.typing[data-wait]');
-    if(tp) tp.remove();
-    t = document.createElement('div');
-    t.className = 'think failed';
-    t.innerHTML = '<div class="think-h">分析已完成，但本次生成中断</div>';
-    host.insertBefore(t, host.firstChild);
-  }else{
-    t.className = 'think failed';
-    const h = t.querySelector('.think-h');
-    if(h) h.innerHTML = '分析已完成，但本次生成中断';
-  }
-  const m = t.querySelector('.think-m');
-  if(m) m.textContent = '以上为本次回答思路；正文生成失败，原因如下';
-  const old = t.querySelector('.think-err');
-  if(old) old.remove();
-  const e = document.createElement('div');
-  e.className = 'think-err';
-  e.textContent = '生成失败：' + String(errMsg || '未知错误');
-  t.appendChild(e);
-  return true;
-}
+/* ★ 2026-12-06：「回答思路」删除后，thinkSetModel / thinkToWait / thinkToError 三个函数
+   一并退役 —— 它们只服务于思路块（找 [data-think-model] / 找 .think 改类名）。
+   留着会误伤「思考过程」块：thinkToWait 原本把 .think 改成 .typing，
+   命中 live 块会把用户正在看的真实思维链整块变成打字占位、文本丢失。
+   暂停帧与失败态现在直接走 renderAnsNow / 错误文案，不再需要占位转换。 */
 
 /* 逐行判定层级：代码块 / 分隔线 / 标题 / 列表（含缩进与序号）/ 引用 / 缩进段落 / 普通段落 */
 function formatAnswer(raw){
@@ -15332,8 +15351,7 @@ async function oaSend(){
     return;
   }
 
-  var who0 = (S.worker && S.worker.name) || (S.expert && S.expert.name);
-  var bubble = oaPushBub('ai', '<span class="tx">' + thinkPlanHtml(effectiveQ, who0, S.kbOn) + '</span>');
+  var bubble = oaPushBub('ai', '<span class="tx"></span>');   /* 「回答思路」已删除：留空，等 think.delta 现挂思考过程 */
   if(!bubble) return;
   // 流式文本必须写进 .tx —— 直接写 bubble.textContent 会把三角节点一起抹掉（三角会凭空消失）
   var tx = bubble.querySelector('.tx');
@@ -15372,16 +15390,21 @@ async function oaSend(){
   function oaRenderAnsNow(){
     if(!text) return;
     bubble.classList.add('ans');
-    var fmt = (typeof formatAnswer === 'function' ? formatAnswer : null);
-    tx.innerHTML = fmt ? fmt(text) : txt(text);
+    /* 走 setAnswerContent：保留思考过程块，只排版正文（见该函数注释） */
+    setAnswerContent(tx, text, true);
   }
   var h = {
-    onStarted: function(p){ thinkSetModel(bubble, p); },
+    onStarted: function(p){ /* 「回答思路」已删除，run.started 不再需要填模型名 */ },
     onThink: function(t){ if(thinkEnabled()) thinkLiveAppend(bubble, t); },
     onDelta: function(t){
-      var tk = bubble.querySelector('.think:not([data-think-live])');
-      if(tk && !thinkEnabled()) tk.remove();
-      text += t; tx.textContent = text; oaScrollDock(); oaLayoutTails();
+      /* 「回答思路」已删除，正文直接累积；live 块（思考过程）不受影响。
+         ★ 两处修正（2026-12-06）：
+         ① 走 setAnswerContent 而非 tx.textContent —— 后者整体替换 .tx，会抹掉思考过程块；
+         ② 补 `ans` 守卫（经典形态早有，OA 形态漏了）：暂停帧已用 formatAnswer 排版过，
+            后续 delta 再写纯文本会把已渲染的标题/表格/加粗打回裸符号。 */
+      text += t;
+      if(bubble.classList.contains('ans')) return;
+      setAnswerContent(tx, text, false); oaScrollDock(); oaLayoutTails();
     },
     onCompleted: function(p){
       if(typeof thinkLiveDone === 'function') thinkLiveDone(bubble);
@@ -15390,7 +15413,11 @@ async function oaSend(){
       // 故这里用完成帧覆盖，确保用户最终看到的是干净版本（2026-12-03 用户截图）。
       // 仅在服务端确实给了 content 时覆盖；拿不到就保留本地 delta 累积值。
       var sc = p && (p.content || (p.data && p.data.content));
-      if(sc && sc !== text){ text = sc; if(tx) tx.textContent = sc; }
+      if(sc && sc !== text){
+        text = sc;
+        /* ★ 不能用 tx.textContent（会抹掉思考过程块），走 setAnswerContent */
+        if(tx && !bubble.classList.contains('ans')) setAnswerContent(tx, sc, false);
+      }
       if(!text && sc){ text = sc; }
       var cites = (p && (p.citations || (p.data && p.data.citations))) || [];
       if(cites && cites.length){
@@ -15404,9 +15431,9 @@ async function oaSend(){
       errMsg = oaHumanRunError(errText(err, {withId:true})) || '未知错误';
       tx.style.color = 'var(--red)';
     },
-    onClarification: function(p){ clar = p; thinkToWait(bubble); oaRenderAnsNow(); },
-    onForm: function(p){ form = p; thinkToWait(bubble); oaRenderAnsNow(); },
-    onConfirm: function(p){ cfm = p; thinkToWait(bubble); oaRenderAnsNow(); },
+    onClarification: function(p){ clar = p; oaRenderAnsNow(); },
+    onForm: function(p){ form = p; oaRenderAnsNow(); },
+    onConfirm: function(p){ cfm = p; oaRenderAnsNow(); },
     // 会话内数字人自动转交：每收到一帧即时应用（后续 message.delta 要显示在新数字人名下）。
     // 不回退到 while 收口处重放——幂等已保证安全。
     onHandoff: function(p){ handoff = p; oaApplyHandoff(p); },
@@ -15512,16 +15539,16 @@ async function oaSend(){
       // 与经典形态同口径：errored 时不许被兜底文案覆盖；且必须嵌在 `if(!text)` 内
       // （写成 `if(!text && !errored)` 会掉进 else 用 formatAnswer('') 把报错冲成空）。
       if(errored){
-        if(!thinkToError(bubble, errMsg)) tx.textContent = '生成失败：' + errMsg;
+        setAnswerContent(tx, '生成失败：' + errMsg, false);
       } else {
         // 空输出要给出原因归类，不能只让用户「再问一次」。
-        tx.textContent = cancelled ? '已取消，未执行任何操作。'
-                                   : '这次没有拿到任何内容。可能是：① 连接器未连接或已关闭（到「连接器」里确认状态为「已连接」）；② 接口调用超时（稍后重试，或把问题拆小一点）；③ 该连接器没有匹配的数据（换个关键词或时间范围）。';
+        setAnswerContent(tx, cancelled ? '已取消，未执行任何操作。'
+                                       : '这次没有拿到任何内容。可能是：① 连接器未连接或已关闭（到「连接器」里确认状态为「已连接」）；② 接口调用超时（稍后重试，或把问题拆小一点）；③ 该连接器没有匹配的数据（换个关键词或时间范围）。', false);
       }
     }
     else{
       bubble.classList.add('ans');
-      tx.innerHTML = (typeof formatAnswer === 'function' ? formatAnswer(text) : txt(text));
+      setAnswerContent(tx, text, true);
       answered = true;
       // 有正文但中断收场：报错补在正文下方，别让人误以为「回答就到这里」
       if(errored) appendSysNote(bubble, '本轮生成中断：' + errMsg);
@@ -15529,10 +15556,10 @@ async function oaSend(){
   }catch(e){
     if(stopped || (e && e.name === 'AbortError')){
       // 用户主动停止不是错误：不要把「请求失败」甩给他，也不要把气泡染红
-      if(!text) tx.textContent = '（已停止生成）';
+      if(!text) setAnswerContent(tx, '（已停止生成）', false);
       tx.style.color = 'var(--text-3)';
     }else{
-      tx.textContent = '请求失败：' + oaHumanRunError(e.message || '请检查网络或后端服务');
+      setAnswerContent(tx, '请求失败：' + oaHumanRunError(e.message || '请检查网络或后端服务'), false);
       tx.style.color = 'var(--red)';
       /* 额度耗尽：立刻拉一次 /quota，让**下一次**提问命中上面的预检（给出可操作三选一）。
          不刷新的后果：state.quotaInfo 还是旧的 exhausted=false，用户会一直撞这行红字。 */
