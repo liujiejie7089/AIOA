@@ -8264,10 +8264,12 @@ async function send(){
       if(!bubble._raf){
         bubble._raf = requestAnimationFrame(function(){
           bubble._raf = null;
-          /* 暂停帧可能已用 formatAnswer 排版过；rAF 排队晚到时不能回退成纯文本。
-             ★ 也不能用 tx.textContent —— 那会整体替换 .tx，把思考过程块一起抹掉。 */
-          if(bubble.classList.contains('ans')) return;
-          setAnswerContent(tx, text, false); m.scrollTop = m.scrollHeight;
+          /* ★ 2026-12-06：流式阶段也做实时排版（用户不再盯一段裸 ## / | / **）。
+             setAnswerContent 用 formatAnswer 全量重排，但只替换 .ans-body，
+             思考过程块不受影响；rAF 节流保证每帧最多一次。
+             ★ 这里不能再有 `if(has ans) return` 守卫：暂停帧 renderAnsNow 会给 bubble 加
+               ans 类，若守卫拦住，续跑后的 delta 就永远不更新正文了（旧代码的实际缺陷）。 */
+          setAnswerContent(tx, text, true); m.scrollTop = m.scrollHeight;
         });
       }
     },
@@ -8553,8 +8555,10 @@ function ansInline(s){
     imgs.push(ansImgTag(alt, src));
     return '\u0000IMG' + (imgs.length - 1) + '\u0000';
   });
+  /* ★ 2026-12-06：上限从 40 放宽到 200。现场截图里整句结论用 `**…**` 包裹（约 60 字），
+     旧上限匹配不上 ⇒ 星号裸给用户看。200 足够覆盖一整句结论，同时仍防止跨段乱匹配。 */
   out = out
-    .replace(/\*\*([^*]{1,40})\*\*/g, '<b>$1</b>')
+    .replace(/\*\*([^*\n]{1,200})\*\*/g, '<b>$1</b>')
     .replace(/`([^`]{1,40})`/g, '<b>$1</b>')
     .replace(/([0-9]+(?:\.[0-9]+)?\s*(?:个工作日|工作日|小时|天|日|%|％|元|次|人|份))/g,
              '<span class="ans-key">$1</span>');
@@ -9071,9 +9075,85 @@ function thinkLiveDone(host){
    命中 live 块会把用户正在看的真实思维链整块变成打字占位、文本丢失。
    暂停帧与失败态现在直接走 renderAnsNow / 错误文案，不再需要占位转换。 */
 
+/* ============================================================================
+   Markdown 容错预处理（2026-12-06 用户截图「展示内容对用户不友好」）
+   ----------------------------------------------------------------------------
+   模型实际输出经常不满足 formatAnswer 的严格前提，现场抓到三类：
+     ① 无表头表格：分隔行 `|---:|---:|` 在**第一行**，formatAnswer 要求分隔行在数据行之间，
+        于是整张表退化成裸 pipe 文本（截图里「| 成都市 | 58 |…」全是裸的）；
+     ② 粘在句尾的标题：`…传统技艺。## 二、成都市工坊` —— `##` 不在行首，识别不了；
+     ③ 超长 `**加粗**`（>40 字）超出 ansInline 的 `{1,40}` 上限，星号裸露。
+   这里把 ①②③ 在**进入 formatAnswer 之前**规整好，不改生成侧 prompt（那属 agent 镜像），
+   前端单文件即可兜住各种畸形输出。原则：只调整结构，不改一个字的内容。
+   ============================================================================ */
+function normalizeAnswerMarkdown(raw){
+  var s = String(raw == null ? '' : raw).replace(/\r/g, '');
+
+  /* ① 标题换行：任何 `##` / `###` / `#` 标题，只要不在行首，就补一个换行把它顶到行首。
+     限制：前面必须有实质正文（避免把 `a##b` 这种普通文本拆开），标题后跟中文序号或文字。 */
+  s = s.replace(/([^\n])(#{1,4}\s+(?:[一二三四五六七八九十]+[、.]|[^\s#]))/g, '$1\n$2');
+
+  /* 超长加粗：把 `**...**` 里的换行拆掉（跨行的加粗本来就不合法），
+     并让 ansInline 能处理长文本 —— 后者在 ansInline 内部单独放宽。 */
+
+  /* ② 无表头表格：分隔行在块首、前面没有表头行时，补一个空表头行。
+     分隔行自身必须真是分隔行（只含 | - : 空格）。补空表头比丢表头安全：
+     用户能看到数据，且不会被误当成正文。 */
+  var lines = s.split('\n');
+  var SEP_RE = /^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/;
+  var PIPE_RE = /^\s*\|.*\|\s*$/;
+  var out = [];
+  for (var i = 0; i < lines.length; i++) {
+    var ln = lines[i];
+    if (SEP_RE.test(ln)) {
+      /* ★ 表格内部的空行必须吸收：模型常在分隔行前后各留一个空行
+         （分隔行单独一段、数据行在下一段）。formatAnswer 的表格收集遇到空行就断，
+         于是分隔行成了空表、数据行全裸 —— 截图里的现象。 */
+      while (out.length && !out[out.length - 1].trim()) out.pop();
+      var j = i + 1;
+      while (j < lines.length && !lines[j].trim()) j++;
+      // 前一行不是 pipe 行（即没有表头）⇒ 补空表头。列数按分隔行分段数算。
+      var prev = out.length ? out[out.length - 1] : '';
+      if (!PIPE_RE.test(prev)) {
+        var cells = ln.trim().replace(/^\|/, '').replace(/\|$/, '').split('|');
+        var blank = '|' + cells.map(function(){ return ' '; }).join('|') + '|';
+        out.push(blank);
+      }
+      out.push(ln);
+      // 跳过分隔行后的空行，让数据行紧跟分隔行
+      i = j - 1;
+      continue;
+    }
+    out.push(ln);
+  }
+  /* ③ 连续 pipe 行但**完全没有分隔行**（如截图里「| 关联项目 | 国家级（5）| 汇总 |」）
+     ⇒ formatAnswer 要求有分隔行才认表格，否则整块裸 pipe。
+     这里按首行的列数补一行标准分隔行 `| --- | --- |`，让表格能渲染。
+     只在「连续 pipe 行 ≥ 2、且块内没有分隔行、且首行不是分隔行」时补，
+     避免把正文里偶然的 | 符号（如「A | B」）误判成表格。 */
+  var fixed = [];
+  i = 0;
+  while (i < out.length) {
+    if (!PIPE_RE.test(out[i])) { fixed.push(out[i]); i++; continue; }
+    var block = [];
+    while (i < out.length && PIPE_RE.test(out[i])) { block.push(out[i]); i++; }
+    var hasSep = block.some(function(r){ return SEP_RE.test(r); });
+    if (block.length >= 2 && !hasSep) {
+      var n = block[0].trim().replace(/^\|/, '').replace(/\|$/, '').split('|').length;
+      // n 列 ⇒ n 段 `---`，拼成 `|---|---|---|`（n=3 时 Array(n+1).join 给 3 个 ---）
+      var sepLine = '|' + Array(n + 1).join('---|');
+      fixed.push(block[0], sepLine);
+      for (var b = 1; b < block.length; b++) fixed.push(block[b]);
+    } else {
+      for (var c = 0; c < block.length; c++) fixed.push(block[c]);
+    }
+  }
+  return fixed.join('\n');
+}
+
 /* 逐行判定层级：代码块 / 分隔线 / 标题 / 列表（含缩进与序号）/ 引用 / 缩进段落 / 普通段落 */
 function formatAnswer(raw){
-  const lines = String(raw == null ? '' : raw).replace(/\r/g, '').split('\n');
+  const lines = normalizeAnswerMarkdown(raw).split('\n');
   const out = [];
   let inCode = false, code = [];
   for (let i = 0; i < lines.length; i++) {
@@ -15398,13 +15478,17 @@ async function oaSend(){
     onThink: function(t){ if(thinkEnabled()) thinkLiveAppend(bubble, t); },
     onDelta: function(t){
       /* 「回答思路」已删除，正文直接累积；live 块（思考过程）不受影响。
-         ★ 两处修正（2026-12-06）：
-         ① 走 setAnswerContent 而非 tx.textContent —— 后者整体替换 .tx，会抹掉思考过程块；
-         ② 补 `ans` 守卫（经典形态早有，OA 形态漏了）：暂停帧已用 formatAnswer 排版过，
-            后续 delta 再写纯文本会把已渲染的标题/表格/加粗打回裸符号。 */
+         ★ 2026-12-06：流式阶段也做实时排版（不再先裸后排版）。
+         用 rAF 节流：每帧最多全量排版一次，避免每个 delta 都重建 DOM 造成卡顿。
+         ★ 不再用 `ans` 守卫拦住：暂停帧排版后，续跑的新 delta 也必须继续更新正文；
+           setAnswerContent 走 formatAnswer，本就不会把已排版内容打回裸符号。 */
       text += t;
-      if(bubble.classList.contains('ans')) return;
-      setAnswerContent(tx, text, false); oaScrollDock(); oaLayoutTails();
+      if(!bubble._raf){
+        bubble._raf = requestAnimationFrame(function(){
+          bubble._raf = null;
+          setAnswerContent(tx, text, true); oaScrollDock(); oaLayoutTails();
+        });
+      }
     },
     onCompleted: function(p){
       if(typeof thinkLiveDone === 'function') thinkLiveDone(bubble);

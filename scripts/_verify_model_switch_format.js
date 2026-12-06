@@ -126,12 +126,31 @@ console.log('\n=== M2–M5 写入行为（真实函数体 + DOM 桩）===');
     'think=' + idxThink + ' body=' + idxBody);
 })();
 
-console.log('\n=== M6 OA onDelta 的 ans 守卫 ===');
-// 经典形态早有此守卫，OA 形态原先漏了：暂停帧排版后，后续 delta 会把格式打回裸符号
-const oaGuard = /onDelta\s*:\s*function\s*\(\s*t\s*\)\s*\{[\s\S]{0,400}?if\(bubble\.classList\.contains\('ans'\)\)\s*return;/.test(codeOnly);
-check('OA 形态 onDelta 有 ans 守卫', oaGuard);
-const classicGuard = /onDelta\s*:\s*t\s*=>\s*\{[\s\S]{0,400}?if\(bubble\.classList\.contains\('ans'\)\)\s*return;/.test(codeOnly);
-check('经典形态 onDelta 有 ans 守卫', classicGuard);
+console.log('\n=== M6 流式实时排版（两形态都用 formatAnswer + rAF 节流）===');
+// 2026-12-06 二次优化：流式阶段也排版，用户不再盯裸 markdown。
+// ★ 不能再有 `ans` 守卫：暂停帧已加 ans 类，守卫会拦住续跑 delta 的更新（旧缺陷）。
+const oaDelta = extractFn('onDelta: function(t){');
+const classicDelta = (() => {
+  const i = codeOnly.indexOf('onDelta: t => {');
+  if (i < 0) return null;
+  const o = codeOnly.indexOf('{', i);
+  let d = 0, rest = '';
+  for (let j = o; j < codeOnly.length; j++) {
+    const c = codeOnly[j];
+    if (c === '{') d++;
+    else if (c === '}') { d--; if (d === 0) { rest += '}'; break; } }
+    rest += c;
+  }
+  return codeOnly.slice(i, o) + rest;
+})();
+check('OA 形态 onDelta 走实时排版', !!oaDelta && /setAnswerContent\(tx, text, true\)/.test(oaDelta));
+check('OA 形态 onDelta 有 rAF 节流', !!oaDelta && /requestAnimationFrame/.test(oaDelta));
+check('OA 形态 onDelta 无 ans 守卫（否则续跑 delta 被拦）',
+  !!oaDelta && !/classList\.contains\('ans'\)/.test(oaDelta));
+check('经典形态 onDelta 走实时排版', !!classicDelta && /setAnswerContent\(tx, text, true\)/.test(classicDelta));
+check('经典形态 onDelta 有 rAF 节流', !!classicDelta && /requestAnimationFrame/.test(classicDelta));
+check('经典形态 onDelta 无 ans 守卫',
+  !!classicDelta && !/classList\.contains\('ans'\)/.test(classicDelta));
 
 console.log('\n=== M7 切换模型「下一次提问才生效」 ===');
 // createRun 必须在**发请求时**读 state.modelKey（不是提前缓存）
