@@ -1,0 +1,38 @@
+{
+  "metrics": [
+    {
+      "idx": 0,
+      "catCount": 21,
+      "verticalCount": 21,
+      "overlaps": 0,
+      "svgH": 333.4375
+    },
+    {
+      "idx": 1,
+      "catCount": 3,
+      "verticalCount": 0,
+      "overlaps": 0,
+      "svgH": 313.390625
+    },
+    {
+      "idx": 2,
+      "catCount": 21,
+      "verticalCount": 21,
+      "overlaps": 0,
+      "svgH": 333.4375
+    },
+    {
+      "idx": 3,
+      "catCount": 0,
+      "verticalCount": 0,
+      "overlaps": 0,
+      "svgH": 313.390625
+    }
+  ],
+  "checks": {
+    "U1 柱状图21类目：无重叠且已竖排": true,
+    "U2 短列表仍水平（未误伤）": true,
+    "U3 折线图21点：无重叠且已竖排": true,
+    "U4 饼图不受影响": true
+  }
+}
