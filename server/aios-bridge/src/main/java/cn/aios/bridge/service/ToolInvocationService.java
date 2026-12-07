@@ -108,7 +108,15 @@ public class ToolInvocationService {
         }
         if (key != null && !key.isBlank()) {
             ToolInvocationLog prev = findByIdem(tenantId, def.getToolCode(), key);
-            if (prev != null && !ToolInvocationLog.ERROR_PENDING_APPROVAL.equals(prev.getErrorCode())) {
+            // H2（full-audit-2026-12-07）：只有「真正成功且属于当前用户」的首次调用可回放。
+            // 旧判据只排除 PENDING_APPROVAL，于是被拒/失败行（errorCode 非空、resultBody 为空）
+            // 也被当成功回放 ⇒ data=null 或错误体被当正常数据；且 findByIdem 不含 userId，
+            // 同租户内可重放他人结果。这里三条同时满足才回放，否则当作新调用继续往下执行。
+            boolean replayable = prev != null
+                    && prev.getErrorCode() == null
+                    && prev.getResultBody() != null && !prev.getResultBody().isBlank()
+                    && java.util.Objects.equals(prev.getUserId(), userId);
+            if (replayable) {
                 Map<String, Object> out = resp(true, "DEDUPED");
                 out.put("deduped", true);
                 // 回放必须与首次调用**同形**：同样过一遍 response_jmespath，
@@ -305,7 +313,9 @@ public class ToolInvocationService {
     /** 被闸门拒绝也落日志：审计要能回答「谁试图调过什么、为什么没成」。 */
     private Long logDenied(long tenantId, ToolDefinition def, String runId, Long userId,
                            Map<String, Object> in, String key, String errorCode, String reason) {
-        Long id = persist(tenantId, def, runId, userId, in, key, errorCode, null);
+        // H2：拒绝行**不写幂等键**。它从未产生结果，写了只会用唯一键永久毒化该 key，
+        // 权限恢复后重试永远命中「被拒行」而拿不到数据。审计信息（谁/何时/为何被拒）仍完整落库。
+        Long id = persist(tenantId, def, runId, userId, in, null, errorCode, null);
         if (reason != null) {
             log.info("工具调用被拒：tool={}, code={}, reason={}", def.getToolCode(), errorCode, reason);
         }

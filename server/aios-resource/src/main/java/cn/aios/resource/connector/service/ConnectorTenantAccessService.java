@@ -104,7 +104,7 @@ public class ConnectorTenantAccessService {
         return ACCESS_TENANT.equalsIgnoreCase(mode) || ACCESS_RESTRICTED.equalsIgnoreCase(mode);
     }
 
-    /** 平台定义行（tenant_id=0 且 ACTIVE）唯一事实源；脏数据按「无定义」处理，不锁死系统。 */
+    /** 平台定义行（tenant_id=0 且 ACTIVE）唯一事实源。 */
     private ConnectorDef findDef(String code) {
         if (code == null || code.isBlank()) {
             return null;
@@ -113,6 +113,30 @@ public class ConnectorTenantAccessService {
                 .eq(ConnectorDef::getTenantId, 0L)
                 .eq(ConnectorDef::getCode, code)
                 .eq(ConnectorDef::getStatus, ConnectorDef.STATUS_ACTIVE));
+    }
+
+    /**
+     * H1（full-audit-2026-12-07）：查平台行**不限状态**，用于区分两种「findDef=null」：
+     * ① 完全未知 code（connector_def 无任何行）⇒ 尚未登记的连接器，按 OPEN 兼容；
+     * ② 平台行存在但被改成非 ACTIVE（误删/停用/迁移回滚）⇒ 这是**已知受控连接器被禁用**，
+     *    必须 fail-closed。旧实现把两者都当 OPEN，导致 RESTRICTED 四层闸门全跳过。
+     */
+    private boolean hasDisabledPlatformDef(String code) {
+        if (code == null || code.isBlank()) {
+            return false;
+        }
+        // 刻意不按 status 过滤：`status` 为 NULL 的脏行用 `ne(ACTIVE)` 在 SQL 里匹配不到，
+        // 照样会 fail-open。调用点已确认 findDef(ACTIVE) 为空，因此这里只数「有没有平台行」——
+        // 有行却查不到 ACTIVE，就说明该受控连接器被停用或状态异常，必须拒绝。
+        Long hits = defMapper.selectCount(new LambdaQueryWrapper<ConnectorDef>()
+                .eq(ConnectorDef::getTenantId, 0L)
+                .eq(ConnectorDef::getCode, code));
+        return hits != null && hits > 0;
+    }
+
+    /** 平台行缺失/被停用时的统一拒绝文案（不泄露内部状态细节）。 */
+    private Decision platformUnavailable(String code) {
+        return Decision.deny("「" + code + "」连接器平台配置不可用，暂不可调用，请联系平台管理员");
     }
 
     /** 该连接器是否为 RESTRICTED（平台白名单模式）；读同一份 connector_def，不引入第二套开关源。 */
@@ -161,6 +185,10 @@ public class ConnectorTenantAccessService {
      */
     public ConfigReady tenantReady(String code, Long tenantId) {
         if (!requiresTenantAccess(code)) {
+            // H1：与 decide() 同口径 —— 平台行被停用的已知连接器必须拒绝，不能当 OPEN。
+            if (hasDisabledPlatformDef(code)) {
+                return new ConfigReady(false, "「" + code + "」连接器平台配置不可用，暂不可使用");
+            }
             return new ConfigReady(true, null);
         }
         if (!platformAllowed(code, tenantId)) {
@@ -191,6 +219,11 @@ public class ConnectorTenantAccessService {
             return Decision.deny("缺少登录身份，无法调用该连接器");
         }
         if (!requiresTenantAccess(code)) {
+            // H1：findDef=null 可能是「平台行被停用」而不是「不需要授权」。
+            // 已知连接器被停用必须 fail-closed，防止 RESTRICTED 四层闸门被整体跳过。
+            if (hasDisabledPlatformDef(code)) {
+                return platformUnavailable(code);
+            }
             return Decision.ok(tenantId(user), null, "TENANT", tenantId(user));
         }
         if (!PermissionCatalog.holds(user, PermissionCatalog.CHAT_BASIC)) {

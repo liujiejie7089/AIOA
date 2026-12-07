@@ -356,6 +356,25 @@ services:
       # 状态，用户回填表单/澄清后可能「无法恢复」。生产建议给 Redis Stack 地址。
       AIOS_CHECKPOINT_URL: ${AIOS_CHECKPOINT_URL:-}
       MODEL_DEFAULT: ${MODEL_DEFAULT:-echo}
+      # ---- H3（full-audit-2026-12-07）：agent Settings 的 7 个旋钮必须显式透传 ----
+      # 本服务 environment 是 enumerate 方式，.env 里写了但这里没有 ⇒ 容器内读不到，
+      # config.py 按 alias 取不到值后静默回落 Field 默认值（并发仍是 4、流式仍开、日志仍 INFO）。
+      # 排障时改并发/关流式/开 DEBUG 全靠这几行，缺一行就是「配置改了不生效」。
+      AGENT_STREAM: ${AGENT_STREAM:-true}
+      AGENT_PARALLEL_TOOLS: ${AGENT_PARALLEL_TOOLS:-true}
+      AGENT_MAX_CONCURRENCY: ${AGENT_MAX_CONCURRENCY:-4}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # 开关类（同样被 config.py 按 alias 读取，不透传则 .env 里改了是空转）
+      AIOS_WEB_SEARCH: ${AIOS_WEB_SEARCH:-true}
+      AIOS_WEB_TIMEOUT: ${AIOS_WEB_TIMEOUT:-12}
+      AIOS_SEARCH_ALLOW_CONSENSUS: ${AIOS_SEARCH_ALLOW_CONSENSUS:-true}
+      AIOS_AGGREGATE: ${AIOS_AGGREGATE:-true}
+      AIOS_MCP_TIMEOUT: ${AIOS_MCP_TIMEOUT:-8}
+      PG_DSN: ${PG_DSN:-}
+      # HOST/PORT：容器内固定 0.0.0.0:8000（healthcheck 与 server 的 agent:8000 都写死），
+      # 这里透传仅供本地直跑/排障对照；改端口需同步改 healthcheck 与 AIOS_AGENT_BASE_URL，故生产勿改。
+      HOST: ${HOST:-0.0.0.0}
+      PORT: ${PORT:-8000}
       DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}

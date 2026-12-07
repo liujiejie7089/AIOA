@@ -285,7 +285,28 @@ def main() -> int:
     if fails:
         print("\n结论：FAIL —— 有 %d 个键在 .env 里改不出效果（静默空转）" % len(fails))
         return 1
-    print("\n结论：PASS（%d 项白名单豁免已注明理由）" % len(warns))
+    print("\n结论（server）：PASS（%d 项白名单豁免已注明理由）" % len(warns))
+
+    # H3（full-audit-2026-12-07）：agent Settings 的 alias 也必须在 compose 透传。
+    # 旧版只校验 server，agent 侧是盲区 —— 7 个旋钮在 .env 里配了却进不了容器。
+    settings_text = (ROOT / "agent" / "aios_ai" / "config.py").read_text(encoding="utf-8")
+    agent_aliases = set(re.findall(r'alias="([A-Z0-9_]+)"', settings_text))
+    # 服务间/云厂商凭证由 compose 的其它段落或 ConfigMap 管理，不在本检查范围。
+    agent_optional = {"SERVICE_JWT_SECRET"}
+    compose_text = Path(ROOT / COMPOSE).read_text(encoding="utf-8")
+    agent_passed = compose_env_exprs(compose_text, "agent")
+    agent_missing = sorted(a for a in agent_aliases
+                           if a not in agent_optional and a not in agent_passed)
+    print("agent Settings alias %d 个；compose agent 透传 %d 个" % (len(agent_aliases), len(agent_passed)))
+    if not agent_aliases or len(agent_passed) < 10:
+        print("[FAIL] agent 解析下限未达标，判据可能恒真")
+        return 1
+    for v in agent_missing:
+        print("[FAIL] agent 旋钮 %s 被 config.py 读取、但 compose 未透传 ⇒ .env 里改它是空转" % v)
+    if agent_missing:
+        print("\n结论（agent）：FAIL —— %d 个旋钮静默空转" % len(agent_missing))
+        return 1
+    print("\n结论（agent）：PASS（全部 alias 已透传）")
     return 0
 
 

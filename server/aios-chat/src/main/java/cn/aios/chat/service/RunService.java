@@ -164,6 +164,13 @@ public class RunService {
      */
     private final org.springframework.jdbc.core.JdbcTemplate modelGateJdbc;
 
+    /**
+     * 机构额度准入（M5，full-audit-2026-12-07）：旧实现里 {@code QuotaService.assertConsumable()}
+     * 全仓零调用 —— 机构被冻结/耗尽后用户照常提问，403 文案永远触发不到。
+     * chat → org 是已有单向依赖（见 pom），这里把机构池正式接入新一轮对话的准入链。
+     */
+    private final cn.aios.org.service.QuotaService quotaService;
+
     /** 上传落盘根目录：与 FileController 同源（aios.upload.dir，默认 ./uploads），读取字节时复用同一路径规则。 */
     @Value("${aios.upload.dir:./uploads}")
     private String uploadDir;
@@ -226,6 +233,12 @@ public class RunService {
             throw BizException.quotaExceeded(resolved != null && resolved.companyCharged()
                     ? "公司词元额度已用完（" + detail + "），请联系管理员分配额度"
                     : "可用词元额度已用完（" + detail + "），请购买词元套餐或联系管理员扩容");
+        }
+        // M5（full-audit-2026-12-07）：机构池准入。个人/公司池有额度但所属机构被冻结或耗尽时，
+        // 必须同样拦住并给出可操作的扩容提示；无机构归属的用户沿用原有个人/公司池口径。
+        if (user.getInstitutionId() != null && user.getInstitutionId() > 0) {
+            quotaService.assertConsumable(
+                    user.getTenantId() == null ? 0L : user.getTenantId(), user.getInstitutionId());
         }
         // FR-H3 输入侧内容审核：命中即中止
         String inputHit = contentGuard.findHit(text);

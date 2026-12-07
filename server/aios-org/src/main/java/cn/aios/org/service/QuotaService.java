@@ -549,17 +549,25 @@ public class QuotaService {
             return;
         }
         long before = nz(q.getUsedTokens());
-        q.setUsedTokens(before + tokens);
-        long cap = nz(q.getQuotaTokens()) + nz(q.getFreeTokens());
-        if (cap > 0 && q.getUsedTokens() >= cap && !Boolean.TRUE.equals(q.getFrozen())) {
-            q.setFrozen(true);
-            log.warn("org quota exhausted, auto-freeze: tenant={} institution={} used={} cap={}",
-                    tenantId, institutionId, q.getUsedTokens(), cap);
+        // M5（full-audit-2026-12-07）：旧实现 selectOne→setUsed(before+tokens)→updateById 是
+        // 读-改-写，两个并发 run 会都拿到同一个 before，后写覆盖前写 ⇒ used_tokens 系统性偏低。
+        // 改成原子 UPDATE used_tokens=used_tokens+? 并检查影响行数（影响 0 行说明已被并发/冻结挡住）。
+        int rows = orgQuotaMapper.incrementUsed(q.getId(), tokens, LocalDateTime.now());
+        if (rows <= 0) {
+            log.warn("org quota consume lost update (skipped): tenant={} institution={} id={}",
+                    tenantId, institutionId, q.getId());
+            return;
         }
-        q.setUpdatedAt(LocalDateTime.now());
-        orgQuotaMapper.updateById(q);
+        long after = before + tokens;
+        long cap = nz(q.getQuotaTokens()) + nz(q.getFreeTokens());
+        if (cap > 0 && after >= cap && !Boolean.TRUE.equals(q.getFrozen())) {
+            // 冻结也走条件更新，避免与另一并发消费互相覆盖 frozen 标志。
+            orgQuotaMapper.freezeById(q.getId(), LocalDateTime.now());
+            log.warn("org quota exhausted, auto-freeze: tenant={} institution={} used={} cap={}",
+                    tenantId, institutionId, after, cap);
+        }
         logAlloc(tenantId, institutionId, QuotaAllocLog.SCOPE_ORG, institutionId, p,
-                QuotaAllocLog.ACTION_CONSUME, before, tokens, nz(q.getUsedTokens()), reason, actor);
+                QuotaAllocLog.ACTION_CONSUME, before, tokens, after, reason, actor);
 
         if (departmentId != null && departmentId > 0) {
             DeptQuota d = deptQuotaMapper.selectOne(new LambdaQueryWrapper<DeptQuota>()

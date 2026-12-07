@@ -299,21 +299,22 @@ def _mask_pii(obj: Any, counter: "list[int] | None" = None) -> Any:
         for k, v in obj.items():
             if isinstance(v, (dict, list)):
                 out[k] = _mask_pii(v, counter)
-            elif isinstance(v, str):
-                if _PII_KEY_RE.search(str(k)):
-                    # 字段名即敏感 ⇒ 值整体掩码，只留可辨识的尾 2 位（便于人工核对是谁，
-                    # 但完全不可用于联系/冒用）
-                    stripped = v.strip()
-                    if stripped:
-                        out[k] = ("*" * max(0, len(stripped) - 2)) + stripped[-2:]
-                        counter[0] += 1
-                    else:
-                        out[k] = v
+            elif _PII_KEY_RE.search(str(k)):
+                # M7：字段名即敏感 ⇒ **无论值类型**都要掩码。
+                # 旧实现只处理 str，phone/postcode/id_card 被上游序列化为 JSON number 时
+                # 原样透传（out[k]=v），脱敏闸门整段失效。先 str() 再按尾 2 位掩码并回写字符串。
+                text = str(v) if v is not None else ""
+                stripped = text.strip()
+                if stripped:
+                    out[k] = ("*" * max(0, len(stripped) - 2)) + stripped[-2:]
+                    counter[0] += 1
                 else:
-                    masked = _mask_text(v)
-                    if masked != v:
-                        counter[0] += 1
-                    out[k] = masked
+                    out[k] = v
+            elif isinstance(v, str):
+                masked = _mask_text(v)
+                if masked != v:
+                    counter[0] += 1
+                out[k] = masked
             else:
                 out[k] = v
         return out
@@ -783,7 +784,16 @@ def _param_annotation(spec: dict) -> Any:
       · 看不到「不要传 name，传了拿到的是下辖区县」→ 加总出 68（本机真机复现）。
     契约写得再细，丢掉参数描述就等于没写 —— 这是「答错数」的最深层原因。
     """
-    base = int if spec.get("type") == "integer" else str
+    # L2（full-audit-2026-12-07）：旧实现只有 integer→int、其余一律 str。
+    # catalog 里 showUser 声明 boolean，运行时却生成 string schema ⇒ 模型传 true 被校验拒绝，
+    # probe / catalog 口径漂移。这里按 JSON Schema 基础类型完整映射（number 为将来新增预留）。
+    _TYPE_MAP: dict[str, Any] = {
+        "integer": int,
+        "number": float,
+        "boolean": bool,
+        "string": str,
+    }
+    base = _TYPE_MAP.get(str(spec.get("type") or "").lower(), str)
     desc = (spec.get("description") or "").strip()
     extra: dict[str, Any] = {}
     if spec.get("enum"):

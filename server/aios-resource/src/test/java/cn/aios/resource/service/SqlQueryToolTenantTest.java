@@ -34,14 +34,17 @@ class SqlQueryToolTenantTest {
     @DisplayName("无 WHERE 时追加 WHERE tenant_id")
     void appendsWhereWhenAbsent() throws Exception {
         String out = inject("SELECT * FROM biz_customer", 7L);
-        assertTrue(out.contains("WHERE tenant_id = 7"), out);
+        // C1 安全修复后租户条件必须带括号：`WHERE (tenant_id = 7)`。
+        // 旧断言 `WHERE tenant_id = 7` 与实现漂移；这里要求括号存在，是收紧而非放宽。
+        assertTrue(out.contains("WHERE (tenant_id = 7)"), out);
     }
 
     @Test
     @DisplayName("有 WHERE + ORDER BY 时把租户条件插在 ORDER BY 之前")
     void insertsBeforeOrderBy() throws Exception {
         String out = inject("SELECT * FROM biz_customer WHERE status='A' ORDER BY id LIMIT 10", 9L);
-        assertTrue(out.contains("status='A' AND tenant_id = 9"), out);
+        // 原 WHERE 体整体加括号（C1 防 OR 绕过），断言同步要求 `(status='A') AND tenant_id = 9`。
+        assertTrue(out.contains("(status='A') AND tenant_id = 9"), out);
         assertTrue(out.indexOf("tenant_id = 9") < out.indexOf("ORDER BY"), out);
     }
 

@@ -103,6 +103,26 @@ def test_invoke_returns_all_dimensions_without_web_fallback():
     assert calls[-1][1] == {"cityName": "成都市"}
 
 
+def test_all_named_groups_are_kept_and_list_survives_large_limit():
+    """M1/M4：type2/type3 不能被 type1 挤掉；limit=20 时工坊清单必须先占位。"""
+    many_rows = [{"name": f"工坊{i}", "shop_id": str(i)} for i in range(25)]
+    responses = dict(RESPONSES)
+    responses["mcp__scfy__shop_map_chart"] = {
+        "ok": True, "data": {"type1": [{"name": "成都市", "value": 9}],
+                             "type2": [{"name": "锦江区", "value": 4}],
+                             "type3": [{"name": "某镇", "value": 2}]}}
+    responses["mcp__scfy__shop_table"] = {"ok": True, "data": {"list": many_rows}}
+    invoke_fn, _ = _runner(responses)
+    out = asyncio.run(hwq.invoke({"limit": 20}, invoke_fn=invoke_fn))
+    kinds = [r["kind"] for r in out["results"]]
+    assert any(k == "areaDistribution/type1" for k in kinds)
+    assert any(k == "areaDistribution/type2" for k in kinds)
+    assert any(k == "areaDistribution/type3" for k in kinds), "区县级分布被静默丢弃"
+    list_rows = [r for r in out["results"] if r["kind"] == "list/list"]
+    assert len(list_rows) == 20, "limit=20 时清单被统计明细挤掉"
+    assert {r["fields"]["name"] for r in list_rows} == {f"工坊{i}" for i in range(20)}
+
+
 # ------------------------------------------------------------------ 闸门
 def test_access_denied_is_not_pretended_as_no_data():
     invoke_fn, _ = _runner({}, denied=True)

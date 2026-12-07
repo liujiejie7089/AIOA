@@ -4,6 +4,7 @@ import cn.aios.chat.dto.AgentRunRequest;
 import cn.aios.chat.entity.ChatMessage;
 import cn.aios.common.mybatis.JsonListTypeHandler;
 import cn.aios.resource.entity.SysFile;
+import cn.aios.security.AuthUser;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -73,7 +74,9 @@ class ChatAttachmentRunTest {
                 mock(cn.aios.resource.service.ModelCredentialService.class),
                 mock(cn.aios.chat.service.ConversationService.class),
                 // 模型门控（2026-12-06）：RunService 新增 modelGateJdbc；本测试不触达其逻辑，给 mock 即可
-                mock(org.springframework.jdbc.core.JdbcTemplate.class));
+                mock(org.springframework.jdbc.core.JdbcTemplate.class),
+                // M5：机构额度准入；本测试不触达该逻辑，给 mock 即可
+                mock(cn.aios.org.service.QuotaService.class));
     }
 
     private static RunService buildResolvingService(Path uploadDir,
@@ -107,7 +110,9 @@ class ChatAttachmentRunTest {
                 mock(cn.aios.resource.service.ModelCredentialService.class),
                 mock(cn.aios.chat.service.ConversationService.class),
                 // 模型门控（2026-12-06）：RunService 新增 modelGateJdbc；本测试不触达其逻辑，给 mock 即可
-                mock(org.springframework.jdbc.core.JdbcTemplate.class));
+                mock(org.springframework.jdbc.core.JdbcTemplate.class),
+                // M5：机构额度准入；本测试不触达该逻辑，给 mock 即可
+                mock(cn.aios.org.service.QuotaService.class));
         Field f = RunService.class.getDeclaredField("uploadDir");
         f.setAccessible(true);
         f.set(svc, uploadDir.toString());
@@ -144,6 +149,14 @@ class ChatAttachmentRunTest {
         assertEquals(1, ((Map<?, ?>) m.getAttachments().get(0)).get("file_id"));
     }
 
+    /**
+     * resolveAttachments 在 2026-11-30 加了 AuthUser 入参用于跨租户/跨用户附件闸门，
+     * 反射测试必须同步签名；附件元数据也要带匹配的 owner/tenant，否则会被闸门当作不存在。
+     */
+    private AuthUser testUser() {
+        return AuthUser.builder().userId(7L).tenantId(1L).build();
+    }
+
     // ------------------------------------------------------------ 契约3：resolveAttachments 解析/截断/失败
 
     @Test
@@ -156,6 +169,8 @@ class ChatAttachmentRunTest {
         SysFile rec = new SysFile();
         rec.setOriginalName("report.pdf");
         rec.setStoredName(file.getFileName().toString());
+        rec.setTenantId(1L);
+        rec.setUserId(7L);
         cn.aios.resource.mapper.SysFileMapper fileMapper = mock(cn.aios.resource.mapper.SysFileMapper.class);
         when(fileMapper.selectById(1L)).thenReturn(rec);
 
@@ -165,10 +180,10 @@ class ChatAttachmentRunTest {
         when(parser.parse(anyString(), any(byte[].class))).thenReturn(longText);
 
         RunService svc = buildResolvingService(dir, fileMapper, parser);
-        Method m = RunService.class.getDeclaredMethod("resolveAttachments", List.class);
+        Method m = RunService.class.getDeclaredMethod("resolveAttachments", List.class, AuthUser.class);
         m.setAccessible(true);
         @SuppressWarnings("unchecked")
-        List<Map<String, Object>> result = (List<Map<String, Object>>) m.invoke(svc, List.of(1L));
+        List<Map<String, Object>> result = (List<Map<String, Object>>) m.invoke(svc, List.of(1L), testUser());
 
         assertEquals(1, result.size());
         Map<String, Object> entry = result.get(0);
@@ -189,14 +204,16 @@ class ChatAttachmentRunTest {
         when(fileMapper.selectById(3L)).thenReturn(new SysFile() {{
             setOriginalName("gone.pdf");
             setStoredName("gone.pdf"); // 磁盘无此文件
+            setTenantId(1L);
+            setUserId(7L);             // 归属匹配，才能验到「磁盘文件已不存在」而非闸门拒绝
         }});
         cn.aios.resource.service.KbFileParser parser = mock(cn.aios.resource.service.KbFileParser.class);
 
         RunService svc = buildResolvingService(dir, fileMapper, parser);
-        Method m = RunService.class.getDeclaredMethod("resolveAttachments", List.class);
+        Method m = RunService.class.getDeclaredMethod("resolveAttachments", List.class, AuthUser.class);
         m.setAccessible(true);
         @SuppressWarnings("unchecked")
-        List<Map<String, Object>> result = (List<Map<String, Object>>) m.invoke(svc, List.of(2L, 3L));
+        List<Map<String, Object>> result = (List<Map<String, Object>>) m.invoke(svc, List.of(2L, 3L), testUser());
 
         assertEquals(2, result.size());
         assertEquals("文件不存在", result.get(0).get("error"));
@@ -214,6 +231,8 @@ class ChatAttachmentRunTest {
         SysFile rec = new SysFile();
         rec.setOriginalName("bad.xyz");
         rec.setStoredName(file.getFileName().toString());
+        rec.setTenantId(1L);
+        rec.setUserId(7L);
         cn.aios.resource.mapper.SysFileMapper fileMapper = mock(cn.aios.resource.mapper.SysFileMapper.class);
         when(fileMapper.selectById(5L)).thenReturn(rec);
         // KbFileParser.parse 对不支持格式抛 BizException（RuntimeException）
@@ -222,10 +241,10 @@ class ChatAttachmentRunTest {
                 .thenThrow(new cn.aios.common.exception.BizException("暂不支持的文件格式"));
 
         RunService svc = buildResolvingService(dir, fileMapper, parser);
-        Method m = RunService.class.getDeclaredMethod("resolveAttachments", List.class);
+        Method m = RunService.class.getDeclaredMethod("resolveAttachments", List.class, AuthUser.class);
         m.setAccessible(true);
         @SuppressWarnings("unchecked")
-        List<Map<String, Object>> result = (List<Map<String, Object>>) m.invoke(svc, List.of(5L));
+        List<Map<String, Object>> result = (List<Map<String, Object>>) m.invoke(svc, List.of(5L), testUser());
 
         assertEquals(1, result.size());
         assertEquals("暂不支持的文件格式", result.get(0).get("error"));
@@ -239,10 +258,10 @@ class ChatAttachmentRunTest {
         RunService svc = buildResolvingService(Files.createTempDirectory("att-test-4"),
                 mock(cn.aios.resource.mapper.SysFileMapper.class),
                 mock(cn.aios.resource.service.KbFileParser.class));
-        Method m = RunService.class.getDeclaredMethod("resolveAttachments", List.class);
+        Method m = RunService.class.getDeclaredMethod("resolveAttachments", List.class, AuthUser.class);
         m.setAccessible(true);
-        assertNull(m.invoke(svc, new Object[]{null}));
-        assertNull(m.invoke(svc, List.of()));
+        assertNull(m.invoke(svc, null, testUser()));
+        assertNull(m.invoke(svc, List.of(), testUser()));
     }
 
     // ------------------------------------------------------------ 契约4：历史回填前缀格式化

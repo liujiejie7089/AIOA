@@ -382,13 +382,15 @@ class ToolClient:
         if heritage_query_tool.is_heritage_tool(name):
             data = await heritage_query_tool.invoke(args, invoke_fn=self.invoke)
             return ToolOutcome(name=name, arguments=args, ok=bool(data.get("ok")),
-                               data=data, error=data.get("error"))
+                               data=data, error=data.get("error"),
+                               accessDenied=data.get("mode") == "denied")
         # ★ 非遗工坊一站式查询：与 heritage_query 同通道（复用 self.invoke），
         #   确定性串起 shop_* 四步；刻意不联网，避免绕过非遗连接器租户闸门。
         if heritage_workshop_tool.is_heritage_workshop_tool(name):
             data = await heritage_workshop_tool.invoke(args, invoke_fn=self.invoke)
             return ToolOutcome(name=name, arguments=args, ok=bool(data.get("ok")),
-                               data=data, error=data.get("error"))
+                               data=data, error=data.get("error"),
+                               accessDenied=data.get("mode") == "denied")
         # ★ MCP 连接器分支：前缀分流。先查本实例（同一实例拉过清单，如哨兵 W3/W5），
         #   再查类级跨节点缓存（生产主路径：tools 节点拉清单、执行节点新实例）。
         #   找不到映射是负向判据（必须显式报错，不能回落 Java 网关）。

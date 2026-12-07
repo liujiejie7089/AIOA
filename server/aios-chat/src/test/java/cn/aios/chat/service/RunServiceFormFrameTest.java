@@ -81,7 +81,9 @@ class RunServiceFormFrameTest {
                 mock(ModelCredentialService.class),
                 mock(ConversationService.class),
                 // 模型门控（2026-12-06）：RunService 新增 modelGateJdbc；本测试不触达其逻辑，给 mock 即可
-                mock(org.springframework.jdbc.core.JdbcTemplate.class));
+                mock(org.springframework.jdbc.core.JdbcTemplate.class),
+                // M5：机构额度准入；本测试不触达该逻辑，给 mock 即可
+                mock(cn.aios.org.service.QuotaService.class));
     }
 
     private String build(String rawFrame, Long tenantId) throws Exception {

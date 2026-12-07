@@ -39,5 +39,12 @@
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
         </dependency>
+        <!-- H2（full-audit-2026-12-07）幂等回放回归：本模块此前没有测试目录，
+             补最小测试依赖（版本由 Spring Boot parent 统一管理），不加新坐标。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>

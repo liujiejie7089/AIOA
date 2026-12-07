@@ -159,7 +159,9 @@ class RunServiceHitlTest {
                 mock(cn.aios.resource.service.ModelCredentialService.class),
                 mock(cn.aios.chat.service.ConversationService.class),
                 // 模型门控（2026-12-06）：RunService 新增 modelGateJdbc；本测试不触达其逻辑，给 mock 即可
-                mock(org.springframework.jdbc.core.JdbcTemplate.class));
+                mock(org.springframework.jdbc.core.JdbcTemplate.class),
+                // M5：机构额度准入；本测试不触达该逻辑，给 mock 即可
+                mock(cn.aios.org.service.QuotaService.class));
 
         // AuthUserContext 是 ThreadLocal；@BeforeEach 注入，@AfterEach 清掉，避免污染别的测试。
         user = AuthUser.builder().userId(7L).tenantId(100L).username("tester").build();

@@ -96,12 +96,23 @@ class McpProvider(CapabilityProvider):
                           if isinstance(t, dict) and t.get("source")})
         if not tools:
             return []
-        # 非遗编排工具跟着连接器清单一起出现（它们内部调的就是这批 MCP 工具）。
-        # 放在 MCP 工具之后：不插队、不改变既有工具的相对顺序；
-        # 连接器没发现任何工具时也不注入，避免「看起来能查、实际全会失败」。
-        # 2026-12-07：补工坊一站式编排，工坊分布/类别问题不再让模型在 84 个 schema 里挑。
-        all_tools = list(tools) + [heritage_query_tool.HERITAGE_QUERY_TOOL,
-                                   heritage_workshop_tool.HERITAGE_WORKSHOP_QUERY_TOOL]
+        # 非遗编排工具只在**确实发现了 scfy 工具**时才注入（M2）：
+        # 旧实现只要有任意 MCP 工具（如只开了企微/邮箱）就注入两个非遗编排工具，
+        # 而它们内部的 mcp__scfy__shop_* 必然「工具不存在」⇒ 每轮都 mode=error；
+        # 且 builder 的「数据源未开通」判据因「有编排工具」永不成立。
+        # 与 nodes.py 的 scfy_available 用同一口径（mcp__scfy__ 前缀）。
+        all_tools = list(tools)
+        def _tool_name(t: dict) -> str:
+            fn = t.get("function")
+            if isinstance(fn, dict) and fn.get("name"):
+                return str(fn["name"])
+            return str(t.get("name") or "")  # 兼容测试/调用方的简形 {name:...}
+
+        has_scfy = any(_tool_name(t).startswith("mcp__scfy__")
+                       for t in tools if isinstance(t, dict))
+        if has_scfy:
+            all_tools = all_tools + [heritage_query_tool.HERITAGE_QUERY_TOOL,
+                                     heritage_workshop_tool.HERITAGE_WORKSHOP_QUERY_TOOL]
         return [CapabilitySpec(
             code="mcp",
             kind=CapabilityKind.MCP,

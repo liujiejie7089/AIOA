@@ -123,19 +123,33 @@ def _parse_payload(data: Any) -> dict:
     return {}
 
 
-def _upstream_rows(payload: dict) -> list[dict]:
-    """工坊接口的列表可能落在 data 下，也可能落在具名 key 下；只取真实行。"""
+def _upstream_groups(payload: dict) -> list[tuple[str, list[dict]]]:
+    """工坊接口的列表可能落在 data 下，也可能落在多个具名 key 下。
+
+    返回 (分组 key, 行列表) 列表，**所有具名分组都保留**：
+    ``shop_map_chart`` 真实回包同时含 type1 / type2 / type3 三档区域分布，
+    旧实现命中第一个 list 就 return ⇒ 区县级（type2/type3）被静默丢弃（M4）。
+    """
     data = payload.get("data")
     if isinstance(data, list):
-        return [x for x in data if isinstance(x, dict)]
+        rows = [x for x in data if isinstance(x, dict)]
+        return [("", rows)] if rows else []
     if not isinstance(data, dict):
         return []
+    groups: list[tuple[str, list[dict]]] = []
     for key in ("dataList", "list", "records", "items", "pieChartList",
                 "type1", "type2", "type3"):
         rows = data.get(key)
         if isinstance(rows, list):
-            return [x for x in rows if isinstance(x, dict)]
-    return []
+            dict_rows = [x for x in rows if isinstance(x, dict)]
+            if dict_rows:
+                groups.append((key, dict_rows))
+    return groups
+
+
+def _upstream_rows(payload: dict) -> list[dict]:
+    """兼容旧调用：把所有分组的行拉平（新代码应优先用 _upstream_groups）。"""
+    return [row for _, rows in _upstream_groups(payload) for row in rows]
 
 
 def _scalar_fields(payload: dict) -> dict:
@@ -192,7 +206,10 @@ async def invoke(
         limit = 10
     filters = {"area": args.get("area"), "limit": limit}
     plan = build_plan(filters)
-    results: list[dict] = []
+    # M1：清单与统计明细分桶。旧实现四步 rows 共用 _RESULT_CAP=30，而 list 排在最后，
+    # limit=20 时前序 summary+pie+map 已把配额吃光 ⇒ 用户要清单却一条都拿不到。
+    stat_results: list[dict] = []
+    list_results: list[dict] = []
     stats: dict = {}
     sources: list[dict] = []
     warnings: list[str] = []
@@ -218,22 +235,35 @@ async def invoke(
         src = _source()
         if src not in sources:
             sources.append(src)
-        stats[step["purpose"]] = payload.get("data")
+        purpose = step["purpose"]
+        stats[purpose] = payload.get("data")
         scalars = _scalar_fields(payload)
         if scalars:
-            results.append(_item(step["purpose"] + "Summary", scalars, src))
-        for row in _upstream_rows(payload)[:limit]:
-            results.append(_item(step["purpose"], row, src))
+            stat_results.append(_item(purpose + "Summary", scalars, src))
+        # M4：每个具名分组单独成 item（type1/type2/type3 不再互相覆盖）；
+        # 返回值带分组 key 供模型区分「市州级 / 区县级」等口径。
+        for group_key, rows in _upstream_groups(payload):
+            kind = f"{purpose}/{group_key}" if group_key else purpose
+            bucket = list_results if purpose == "list" else stat_results
+            for row in rows[:limit]:
+                bucket.append(_item(kind, row, src))
 
     warnings = list(dict.fromkeys(warnings))
-    seen: set[str] = set()
-    unique: list[dict] = []
-    for row in results:
-        sig = json.dumps(row, ensure_ascii=False, sort_keys=True)
-        if sig not in seen:
-            seen.add(sig)
-            unique.append(row)
-    results = unique[:_RESULT_CAP]
+
+    def _dedupe(items: list[dict]) -> list[dict]:
+        seen: set[str] = set()
+        out: list[dict] = []
+        for row in items:
+            sig = json.dumps(row, ensure_ascii=False, sort_keys=True)
+            if sig not in seen:
+                seen.add(sig)
+                out.append(row)
+        return out
+
+    # 清单先按 limit 截断并优先占位；统计明细用剩余配额，确保两者都不被对方挤掉。
+    list_results = _dedupe(list_results)[:limit]
+    stat_results = _dedupe(stat_results)[:max(0, _RESULT_CAP - len(list_results))]
+    results = stat_results + list_results
 
     query = {"area": _normalize_city(args.get("area")), "limit": limit}
     if denied:

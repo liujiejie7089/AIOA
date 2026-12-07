@@ -8302,6 +8302,10 @@ async function send(){
       if(!bubble._raf){
         bubble._raf = requestAnimationFrame(function(){
           bubble._raf = null;
+          /* ★ M8（full-audit-2026-12-07）：必须在首次 delta 就给 bubble 加 `ans` 类。
+             `.ans .ans-table` / `.ans h3` / 数字高亮等 CSS 全部以祖先 `.ans` 为前提，
+             旧代码只在完成帧/暂停帧加类 ⇒ 流式期间裸表格横向溢出，完成瞬间布局跳变。 */
+          bubble.classList.add('ans');
           /* ★ 2026-12-06：流式阶段也做实时排版（用户不再盯一段裸 ## / | / **）。
              setAnswerContent 用 formatAnswer 全量重排，但只替换 .ans-body，
              思考过程块不受影响；rAF 节流保证每帧最多一次。
@@ -8443,8 +8447,16 @@ async function send(){
     // 产出后的收口动作
     afterAnswer(bubble, text);
   }catch(e){
-    setAnswerContent(tx, '请求失败：' + (e.message || '请检查网络或后端服务'), false);
-    bubble.style.color = 'var(--red)';
+    /* L3（full-audit-2026-12-07）：断网/解析异常时不能把已流式显示的正文冲掉。
+       有正文就保留（重新排版一次），并在下方补中断说明；完全没有正文时才写错误文案。 */
+    if(text && text.trim()){
+      bubble.classList.add('ans');
+      setAnswerContent(tx, text, true);
+      appendSysNote(bubble, '本轮请求中断：' + (e.message || '请检查网络或后端服务'));
+    }else{
+      setAnswerContent(tx, '请求失败：' + (e.message || '请检查网络或后端服务'), false);
+      bubble.style.color = 'var(--red)';
+    }
   }finally{
     state.busy = false;
     m.scrollTop = m.scrollHeight;
@@ -8588,7 +8600,13 @@ function ansImgTag(alt, src){
 function ansPlainText(s){
   return String(s == null ? '' : s)
     .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
-    .replace(/[*_`~]/g, '').trim();
+    /* L3（full-audit-2026-12-07）：只剥**成对**标记，不再裸删单个 `* _ ` ~`。
+       列名/坐标轴里 `2023~2024`、`A*B` 是真实业务数据，旧正则把它们改成 `20232024`/`AB`。 */
+    .replace(/\*\*([^*\n]*)\*\*/g, '$1')
+    .replace(/__([^_\n]*)__/g, '$1')
+    .replace(/`([^`\n]*)`/g, '$1')
+    .replace(/~~([^~\n]*)~~/g, '$1')
+    .trim();
 }
 function ansInline(s){
   var imgs = [];
@@ -9140,8 +9158,22 @@ function thinkLiveDone(host){
    这里把 ①②③ 在**进入 formatAnswer 之前**规整好，不改生成侧 prompt（那属 agent 镜像），
    前端单文件即可兜住各种畸形输出。原则：只调整结构，不改一个字的内容。
    ============================================================================ */
+/* M9（full-audit-2026-12-07）：代码围栏内的内容必须逐字保留。
+   本预处理在 formatAnswer 识别 ``` 之前执行，若不先隔离代码段，
+   `x = 1  # note` 会被标题规则拆行、`| a | b |` 会被插分隔行 —— 用户复制的代码与原文不符。
+   切法：带捕获组的 split 把「围栏行」单独留在奇数索引，数组形态是
+   [围栏外, 围栏行, 代码正文, 围栏行, 围栏外, ...]。因此**只有索引 0/4/8...**
+   是围栏外正文，索引 2/6/10... 是代码，绝不能按「偶数索引」处理（会把代码改掉）。 */
 function normalizeAnswerMarkdown(raw){
   var s = String(raw == null ? '' : raw).replace(/\r/g, '');
+  var chunks = s.split(/^([ \t]*```[^\n]*)$/m);
+  for (var ci = 0; ci < chunks.length; ci += 4) {
+    chunks[ci] = normalizeMarkdownChunk(chunks[ci]);
+  }
+  return chunks.join('');
+}
+
+function normalizeMarkdownChunk(s){
 
   /* ① 标题换行：任何 `##` / `###` / `#` 标题，只要不在行首，就补一个换行把它顶到行首。
      限制：前面必须有实质正文（避免把 `a##b` 这种普通文本拆开），标题后跟中文序号或文字。 */
@@ -15559,6 +15591,8 @@ async function oaSend(){
       if(!bubble._raf){
         bubble._raf = requestAnimationFrame(function(){
           bubble._raf = null;
+          /* M8：流式首帧即挂 ans 类，手机宽表卡片化/标题样式在流式中就生效。 */
+          bubble.classList.add('ans');
           setAnswerContent(tx, text, true); oaScrollDock(); oaLayoutTails();
         });
       }
@@ -15715,6 +15749,20 @@ async function oaSend(){
       // 用户主动停止不是错误：不要把「请求失败」甩给他，也不要把气泡染红
       if(!text) setAnswerContent(tx, '（已停止生成）', false);
       tx.style.color = 'var(--text-3)';
+    }else if(text && text.trim()){
+      /* L3（full-audit-2026-12-07）：保留已显示的正文，只在下方补中断说明 */
+      bubble.classList.add('ans');
+      setAnswerContent(tx, text, true);
+      appendSysNote(bubble, '本轮请求中断：' + oaHumanRunError(e.message || '请检查网络或后端服务'));
+      /* 额度耗尽：立刻拉一次 /quota，让**下一次**提问命中上面的预检（给出可操作三选一）。
+         不刷新的后果：state.quotaInfo 还是旧的 exhausted=false，用户会一直撞这行红字。 */
+      try{
+        if(e && (e.errorCode === 'QUOTA_EXCEEDED' || /QUOTA|额度已用完/.test(String(e.message || '')))){
+          state.quotaInfo = await API.quota();
+          applyQuota(state.quotaInfo);
+          updateQuotaUI();
+        }
+      }catch(_){ }
     }else{
       setAnswerContent(tx, '请求失败：' + oaHumanRunError(e.message || '请检查网络或后端服务'), false);
       tx.style.color = 'var(--red)';

@@ -13,9 +13,11 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.net.URI;
@@ -143,6 +145,20 @@ public class ModelConfigService {
 
     @Value("${aios.agent.base-url:http://127.0.0.1:8000}")
     private String agentBaseUrl;
+
+    /**
+     * M6（full-audit-2026-12-07）：回滚必须用**编程式事务**划边界。
+     *
+     * <p>不能把 {@code @Transactional} 挂在同类私有/protected 方法上再自调用——
+     * Spring AOP 只拦截「跨 bean 的 public 调用」，自调用会绕过代理，事务注解形同虚设。
+     * 这里用 setter 注入而非构造器注入，是为了不破坏现有直接 new 本服务的单元测试。
+     */
+    private TransactionTemplate rollbackTx;
+
+    @Autowired
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        this.rollbackTx = new TransactionTemplate(transactionManager);
+    }
 
     public ModelConfigService(ModelConfigMapper mapper, ModelConfigSnapshotMapper snapshotMapper,
                               ObjectMapper objectMapper, ModelKeyCodec keyCodec,
@@ -967,13 +983,29 @@ public class ModelConfigService {
 
     /**
      * 回滚到指定快照：先给「当前状态」也留一份快照（回滚本身可撤销），
-     * 再用快照内容整体替换 model_config 并推送热更新。
+     * 再用快照内容整体替换 model_config，事务提交后才推送 agent 热更新。
      *
-     * <p>事务内完成：任一步失败整体回滚，库里不会停在半新半旧的状态；
-     * 推送失败不回滚数据库（配置已是运营要的那份），返回 synced=false 让前端提示补推。
+     * <p>M6（full-audit-2026-12-07）：旧实现在事务内 push —— apply 成功但事务随后提交失败时，
+     * agent 已切到回滚后配置、DB 仍停在回滚前，制造库-内存漂移。现在 DB 变更用
+     * {@link TransactionTemplate} 包住且完整提交后才推送；任一步失败整体回滚，
+     * 库里不会停在半新半旧的状态。推送失败不回滚数据库（配置已是运营要的那份），
+     * 返回 synced=false 让前端提示补推。
      */
-    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> rollback(Long snapshotId, Long operatorId) {
+        // 事务完整提交之后才推送；push 失败不再回滚数据库，只回 synced=false 让前端提示补推。
+        int restored = rollbackTx.execute(status -> rollbackInTransaction(snapshotId, operatorId));
+        boolean synced = push();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("snapshotId", snapshotId);
+        out.put("restored", restored);
+        out.put("synced", synced);
+        out.put("total", list().size());
+        log.info("model config rolled back to snapshot {} ({} rows, synced={})", snapshotId, restored, synced);
+        return out;
+    }
+
+    /** 仅做数据库回滚（由外层 TransactionTemplate 提供事务边界），推送在 commit 之后。 */
+    private int rollbackInTransaction(Long snapshotId, Long operatorId) {
         ModelConfigSnapshot snap = snapshotMapper.selectById(snapshotId);
         if (snap == null) {
             throw BizException.notFound("快照不存在：" + snapshotId);
@@ -991,14 +1023,7 @@ public class ModelConfigService {
             row.setId(null);   // 重新分配主键，避免与当前行 id 冲突
             mapper.insert(row);
         }
-        boolean synced = push();
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("snapshotId", snapshotId);
-        out.put("restored", rows.size());
-        out.put("synced", synced);
-        out.put("total", list().size());
-        log.info("model config rolled back to snapshot {} ({} rows, synced={})", snapshotId, rows.size(), synced);
-        return out;
+        return rows.size();
     }
 
     private static String quote(String s) {

@@ -69,6 +69,14 @@ def test_tool_name_in_sentence():
     assert "mcp__" not in out
 
 
+def test_l1_to_l4_source_labels_are_kept():
+    """M3：L1-L4 是用户可见的来源等级（提示词要求标注），不得当内部术语删掉。"""
+    text = "按人社部公开文件（来源：L1 政府官网）与行业报道（L3 正规主流媒体）整理。"
+    out = strip_internal_jargon(text)
+    assert "L1 政府官网" in out and "L3 正规主流媒体" in out, out
+    assert "（）" not in out, "删等级后留下空括号"
+
+
 def test_empty_and_no_leak():
     assert strip_internal_jargon("") == ""
     assert strip_internal_jargon("普通回答") == "普通回答"
