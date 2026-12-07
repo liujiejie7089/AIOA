@@ -25,7 +25,7 @@
 | **越界建议/表单/同型/真链路** | `docs/81`–`85`·pitfalls 90–105 |
 | **agent loop 完成判定闭环** | `docs/86`·`graph/delivery.py`·`_verify_agent_loop_delivery.py`(20)·pitfalls 106–110 |
 | **错误上报/模型校验/回答排版** | `docs/87`·`errors.py`·`_verify_error_reporting.py`(22)·pitfalls 111–116 |
-| **spec-kit/全项目审查** | `specify-cli`+bug 扩展·`.codebuddy/commands/speckit.bug.*`·`.workbuddy/skills/speckit-bugfix`·报告 `.specify/bugs/full-audit-2026-11-17/`（18 项，fix+test 全 verified；C1 沙箱绕过实跑确认）·`2026-11-17` |
+| **spec-kit/全项目审查** | `specify-cli`+bug 扩展·`.codebuddy/commands/speckit.bug.*`·`.workbuddy/skills/speckit-bugfix`·报告 `.specify/bugs/full-audit-2026-11-17/`（18 项，fix+test 全 verified；C1 沙箱绕过实跑确认）·`full-audit-2026-12-07/`（15+新4项 verified，700fcf3）·`2026-11-17/12-07` |
 | **非遗 MCP/按租户接入** | `docs/89–93` · V113–V115 · scfy 69 工具 · `connector_tenant_access` · `_verify_scfy_access_gate(28)` · `_verify_scfy_tenant_access(28)` · `2026-11-20/21` |
 | **非遗 MCP 扩到 84 + 族过滤** | `docs/106` · `ScfyCatalog` 唯一事实源 · 导出**必须传绝对路径** `-Dscfy.mcp.catalog=` · 族过滤改显式查表 `_SCFY_FAMILY_PREFIXES` · agent 漏 `AIOS_MCP_HUB=true` ⇒ 工具全空 · `2026-12-06` |
 | **hub 体积守卫/脱敏** | `.specify/bugs/full-audit-2026-12-06`（4 项 verified）· `_guard_payload` 按**字符**预算(12000) · `_is_real_id_card` 校验位且允许末位X · `_PII_KEY_RE` 加 address/postcode 但**禁加 addr** · `_verify_scfy_payload_guard.py`(9) |
