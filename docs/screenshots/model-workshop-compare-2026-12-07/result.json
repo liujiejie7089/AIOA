@@ -1,0 +1,129 @@
+{
+  "question": "四川非遗工坊的分布和类别情况怎么样？",
+  "models": {
+    "minimax": {
+      "修复前": {
+        "ms": 6159,
+        "calls": [
+          "mcp__scfy__shop_pie_and_stores",
+          "mcp__scfy__shop_category_sum",
+          "mcp__scfy__shop_address_distribution",
+          "mcp__scfy__shop_area_map_chart"
+        ],
+        "content": "",
+        "usage": {
+          "total_tokens": 24491,
+          "total_characters": 0,
+          "prompt_tokens": 24064,
+          "completion_tokens": 427,
+          "completion_tokens_details": {
+            "reasoning_tokens": 339
+          },
+          "prompt_tokens_details": {
+            "cached_tokens": 187
+          }
+        },
+        "verdict": "TOOL_OK"
+      },
+      "修复后": {
+        "ms": 3203,
+        "calls": [
+          "heritage_workshop_query"
+        ],
+        "content": "",
+        "usage": {
+          "total_tokens": 12804,
+          "total_characters": 0,
+          "prompt_tokens": 12678,
+          "completion_tokens": 126,
+          "completion_tokens_details": {
+            "reasoning_tokens": 93
+          },
+          "prompt_tokens_details": {
+            "cached_tokens": 128
+          }
+        },
+        "verdict": "TOOL_OK"
+      }
+    },
+    "deepseek": {
+      "修复前": {
+        "ms": 1079,
+        "calls": [
+          "mcp__scfy__shop_pie_and_stores",
+          "mcp__scfy__shop_map_chart"
+        ],
+        "content": "",
+        "usage": {
+          "prompt_tokens": 24236,
+          "completion_tokens": 85,
+          "total_tokens": 24321,
+          "prompt_tokens_details": {
+            "cached_tokens": 896
+          },
+          "prompt_cache_hit_tokens": 896,
+          "prompt_cache_miss_tokens": 23340
+        },
+        "verdict": "TOOL_OK"
+      },
+      "修复后": {
+        "ms": 1034,
+        "calls": [
+          "heritage_workshop_query"
+        ],
+        "content": "",
+        "usage": {
+          "prompt_tokens": 12973,
+          "completion_tokens": 41,
+          "total_tokens": 13014,
+          "prompt_tokens_details": {
+            "cached_tokens": 6272
+          },
+          "prompt_cache_hit_tokens": 6272,
+          "prompt_cache_miss_tokens": 6701
+        },
+        "verdict": "TOOL_OK"
+      }
+    },
+    "qwen": {
+      "修复前": {
+        "ms": 5208,
+        "calls": [
+          "mcp__scfy__shop_table",
+          "mcp__scfy__shop_pie_and_stores",
+          "mcp__scfy__shop_category_sum"
+        ],
+        "content": "我将为您查询四川非遗工坊的分布和类别情况。首先查询全省非遗工坊的总体分布情况，然后分析其类别构成。\n\n",
+        "usage": {
+          "total_tokens": 26308,
+          "completion_tokens": 111,
+          "prompt_tokens": 26197,
+          "prompt_tokens_details": {
+            "cached_tokens": 1152
+          }
+        },
+        "verdict": "TOOL_OK"
+      },
+      "修复后": {
+        "ms": 1859,
+        "calls": [
+          "heritage_workshop_query"
+        ],
+        "content": "",
+        "usage": {
+          "total_tokens": 13762,
+          "completion_tokens": 18,
+          "prompt_tokens": 13744,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "verdict": "TOOL_OK"
+      }
+    }
+  },
+  "tools": {
+    "all_scfy": 84,
+    "narrow": 17
+  }
+}
