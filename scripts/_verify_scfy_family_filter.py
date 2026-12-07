@@ -7,6 +7,7 @@
   Q3 「成都统计口径下有哪些名录项目？」        → 必须放行 nmch_project_type_circular* 与 inheritor_type_circular*
   Q4 「成都有哪些传承人？」                    → 不得放行 rescue/facility/stats（防误伤：收窄仍要生效）
   Q5 「四川省有哪些文化生态保护区？」          → eco 族正常
+  Q6 「四川非遗工坊的分布和类别情况怎么样？」  → shop 工坊族正常（2026-12-07 新增）
 """
 
 from __future__ import annotations
@@ -54,6 +55,9 @@ CASES = [
      ["rescue_num", "learning_facilities_num", "nmch_project_type_circular_info_list"]),
     ("Q5 保护区", "四川省有哪些文化生态保护区？",
      ["eco_area_top_list", "eco_pager_image"],
+     ["rescue_num"]),
+    ("Q6 非遗工坊", "四川非遗工坊的分布和类别情况怎么样？",
+     ["shop_pie_and_stores", "shop_map_chart", "shop_category_sum", "shop_table"],
      ["rescue_num"]),
 ]
 

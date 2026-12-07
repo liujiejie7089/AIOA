@@ -669,6 +669,8 @@ def build_messages(req: RunRequest, max_context: int = 0) -> list[dict]:
         "任何情况下都不得输出后端接口地址、内部工具名、原始 JSON 或报错堆栈。")
     # 非遗多维查询（2026-11-29）：69 个 scfy 工具都是单维接口，level 实测只有 country
     # 生效、错参静默空集。必须写死「走编排工具 + 空集不等于没有 + 兜底要标来源」。
+    # 2026-12-07 补工坊分支：工坊问题走 heritage_workshop_query，不让模型在 84 个
+    # shop_/project_/... schema 里自行挑工具（真实接口 50–130ms，慢的是编排不是数据源）。
     sys_parts.append(
         "【四川非遗查询】用户问四川非遗的项目/地区/门类/级别/传承人/年份时，"
         "优先调用 heritage_query，把用户提到的维度原样填进参数；地区用市州正式名"
@@ -676,6 +678,12 @@ def build_messages(req: RunRequest, max_context: int = 0) -> list[dict]:
         "不要自己拆调用、也不要直接拿单个 mcp__scfy__ 工具的结果当全量。"
         "接口逐字返回的字段可直接引用；level 参数在非遗接口上不可靠，级别以工具返回的"
         " level_name / 计数为准，不得推断。"
+        "用户问非遗工坊/店铺的分布、数量、类别、清单、销售额时，"
+        "**优先调用 heritage_workshop_query**，它一次返回工坊数量、项目类型分布、"
+        "区域分布、经营汇总和清单；不要用 heritage_query 冒充工坊查询，"
+        "也不要联网或凭记忆补数。工具表里没有 heritage_workshop_query 时，"
+        "才直接调用 mcp__scfy__shop_pie_and_stores / shop_map_chart / "
+        "shop_category_sum / shop_table，并把返回字段逐字写进回答。"
         "结果里 mode=web_fallback 时，必须说明「非遗数据源本次未命中，以下为联网公开资料，"
         "未经非遗库核验」；mode=denied 时按接入受控说明，不得用联网结果替代。"
         "回答里只写业务内容：严禁输出接口地址（/show/...）、内部工具名、原始 JSON、"
@@ -684,8 +692,9 @@ def build_messages(req: RunRequest, max_context: int = 0) -> list[dict]:
         "「数据源未提供」「数据源未返回/未取得」「接口返回的重复/空值项」等查询过程说明："
         "没有的数据直接不写或只写「暂无该维度数据」，不要在表格备注列写「数据源未返回」之类解释，"
         "也不要解释接口执行状态或缺失原因。"
-        "如果本轮工具表里没有 heritage_query 或任何 mcp__scfy__ 工具，就是非遗数据源未开通："
-        "只能如实告知用户，不得调用 web_search 或用联网资料/记忆补答非遗项目、传承人、数量，"
+        "如果本轮工具表里既没有 heritage_query / heritage_workshop_query，"
+        "也没有任何 mcp__scfy__ 工具，就是非遗数据源未开通："
+        "只能如实告知用户，不得调用 web_search 或用联网资料/记忆补答非遗项目、工坊、传承人、数量，"
         "也不得给链接或编造数据。"
         "严禁把接口空集说成「四川没有这个非遗」，也严禁编造项目名称、传承人姓名、级别或年份。")
     # 工具调用通道纪律（全局，与是否开 MCP 无关）：MiniMax 系列偶尔不把调用放进

@@ -66,3 +66,32 @@ def test_no_signal_or_aggregate_keeps_all_tools():
     # 跨源汇总是明确的多源诉求，不能收窄（预取链要看到全部源）
     assert not detect_mcp_intent("总结本周工作")
     assert filter_mcp_tools_by_intent(tools, "总结本周工作")[0] == tools
+
+
+def test_workshop_question_narrows_to_shop_family():
+    """2026-12-07：旧版「工坊」不命中任何族 ⇒ 84 个工具全量入模，慢且答不准。"""
+    tools = [_tool("get_my_quota"),
+             _tool("mcp__scfy__shop_pie_and_stores"),
+             _tool("mcp__scfy__shop_map_chart"),
+             _tool("mcp__scfy__learning_facilities_num"),
+             _tool("mcp__scfy__project_area_summary"),
+             _tool("mcp__qq_mail__list_messages")]
+    kept, hint = filter_mcp_tools_by_intent(
+        tools, "四川非遗工坊的分布和类别情况怎么样？")
+    names = [t["function"]["name"] for t in kept]
+    assert "mcp__scfy__shop_pie_and_stores" in names
+    assert "mcp__scfy__shop_map_chart" in names
+    assert "mcp__scfy__learning_facilities_num" in names  # 传习设施口径也含工坊
+    assert "mcp__scfy__project_area_summary" not in names
+    assert "mcp__qq_mail__list_messages" not in names
+    assert "get_my_quota" in names
+    assert "scfy" in hint and "shop" in hint
+
+
+def test_cultural_eco_reserve_question_is_recognized_as_scfy():
+    """旧版 detect_mcp_intent 对「文化生态保护区」返回空集 ⇒ 全量工具 + 拒答。"""
+    assert "scfy" in detect_mcp_intent("四川有哪些文化生态保护区？")
+    tools = [_tool("mcp__scfy__eco_overview"), _tool("mcp__scfy__project_area_summary")]
+    kept, hint = filter_mcp_tools_by_intent(tools, "四川有哪些文化生态保护区？")
+    assert [t["function"]["name"] for t in kept] == ["mcp__scfy__eco_overview"]
+    assert "eco" in hint

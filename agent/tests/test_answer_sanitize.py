@@ -20,6 +20,7 @@ LEAKS = [
     "mcp__scfy__project_type_data",
     "kb_table_query",
     "heritage_query",
+    "heritage_workshop_query",
     'level="country"',
     "接口直接返回",
     "数据皆为接口",

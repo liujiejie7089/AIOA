@@ -29,7 +29,11 @@ _WEB_TOOL_NAMES = frozenset({"web_search", "web_fetch", "web_image_search"})
 
 # 明确到连接器域的关键词。顺序无关，命中多个就都保留。
 _RULES: dict[str, re.Pattern[str]] = {
-    "scfy": re.compile(r"非遗|scfy|文化遗产|四川省非遗", re.IGNORECASE),
+    # 2026-12-07：工坊问题必须命中 scfy，否则 shop 族映射根本不会被调用；
+    # 「文化生态保护区」同理（旧版只靠「非遗/文化遗产」兜不住）。
+    "scfy": re.compile(
+        r"非遗|scfy|文化遗产|四川省非遗|非遗工坊|工坊分布|工坊数量|工坊类别|工坊列表|"
+        r"文化生态保护区|生态保护区", re.IGNORECASE),
     "qq_mail": re.compile(r"邮件|邮箱|收件箱|发信|写信|qq_mail", re.IGNORECASE),
     "wecom_cli": re.compile(r"企业微信|企微|通讯录|联系人|同事|打卡|wecom", re.IGNORECASE),
 }
@@ -48,7 +52,9 @@ _AGGREGATE = re.compile(r"总结|汇总|周报|汇报|本周|本月|近几天|�
 _SCFY_FAMILIES: dict[str, re.Pattern[str]] = {
     "project": re.compile(r"项目|非遗项目|批次|类型", re.IGNORECASE),
     "inheritor": re.compile(r"传承人|代表性传承人|传承", re.IGNORECASE),
-    "shop": re.compile(r"店铺|销售|商户|商品|消费", re.IGNORECASE),
+    # 2026-12-07：「非遗工坊」的问题此前既不命中 shop 也不命中 facility，
+    # 84 个 scfy 工具全量入模 ⇒ 模型挑错工具/漏维度；工坊店铺数据就在 shop_* 里。
+    "shop": re.compile(r"工坊|非遗工坊|店铺|销售|商户|商品|消费", re.IGNORECASE),
     "eco": re.compile(r"经济|生态|产业|企业|道路|保护区", re.IGNORECASE),
     "travel": re.compile(r"旅游|线路|景区|游客", re.IGNORECASE),
     "image": re.compile(r"影像|图片|视频|平台播放|媒体", re.IGNORECASE),
@@ -59,7 +65,7 @@ _SCFY_FAMILIES: dict[str, re.Pattern[str]] = {
     # 「抢救」「记录」都是用户会用的词；不加这条，问句会被 inheritor 族吸走而整族漏掉。
     "rescue": re.compile(r"抢救|抢救性记录|记录工作|口述史|数字化记录", re.IGNORECASE),
     # 传习设施（/show/learningFacilities）：传习所/传习基地/体验基地/非遗工坊等场地。
-    "facility": re.compile(r"传习|传习设施|传习所|传习基地|体验基地|场馆|设施", re.IGNORECASE),
+    "facility": re.compile(r"传习|传习设施|传习所|传习基地|体验基地|场馆|设施|工坊", re.IGNORECASE),
     # 项目统计环形（/nmch/projectStatistics）：工具短名前缀是 inheritor_type_circular /
     # nmch_project_type_circular，与 inheritor / project 族都不匹配，必须单列一族。
     "stats": re.compile(r"统计口径|名录项目|纳统|项目统计|环形", re.IGNORECASE),

@@ -22,6 +22,7 @@ from aios_ai.capabilities.registry import CapabilityProvider
 from aios_ai.config import settings
 from aios_ai.tools import ask_user as ask_user_tool
 from aios_ai.tools import heritage_query as heritage_query_tool
+from aios_ai.tools import heritage_workshop_query as heritage_workshop_tool
 from aios_ai.tools import request_confirm as request_confirm_tool
 from aios_ai.tools import request_form as request_form_tool
 from aios_ai.tools import web_search as web_search_tool
@@ -95,10 +96,12 @@ class McpProvider(CapabilityProvider):
                           if isinstance(t, dict) and t.get("source")})
         if not tools:
             return []
-        # 非遗多维编排工具跟着连接器清单一起出现（它内部调的就是这批 MCP 工具）。
-        # 放在 MCP 工具之后：不插队、不改变既有 69 个工具的相对顺序；
+        # 非遗编排工具跟着连接器清单一起出现（它们内部调的就是这批 MCP 工具）。
+        # 放在 MCP 工具之后：不插队、不改变既有工具的相对顺序；
         # 连接器没发现任何工具时也不注入，避免「看起来能查、实际全会失败」。
-        all_tools = list(tools) + [heritage_query_tool.HERITAGE_QUERY_TOOL]
+        # 2026-12-07：补工坊一站式编排，工坊分布/类别问题不再让模型在 84 个 schema 里挑。
+        all_tools = list(tools) + [heritage_query_tool.HERITAGE_QUERY_TOOL,
+                                   heritage_workshop_tool.HERITAGE_WORKSHOP_QUERY_TOOL]
         return [CapabilitySpec(
             code="mcp",
             kind=CapabilityKind.MCP,

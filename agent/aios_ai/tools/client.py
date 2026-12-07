@@ -18,6 +18,7 @@ import httpx
 
 from aios_ai.config import settings
 from aios_ai.tools import heritage_query as heritage_query_tool
+from aios_ai.tools import heritage_workshop_query as heritage_workshop_tool
 from aios_ai.tools import web_search as web_search_tool
 
 # MCP 连接器接入（契约 docs/59 §10）：把上游 MCP server 的工具变成 LangChain Tool，
@@ -380,6 +381,12 @@ class ToolClient:
         #   传入 self.invoke 而不是另起一个 ToolClient，保证 token 与工具清单同源。
         if heritage_query_tool.is_heritage_tool(name):
             data = await heritage_query_tool.invoke(args, invoke_fn=self.invoke)
+            return ToolOutcome(name=name, arguments=args, ok=bool(data.get("ok")),
+                               data=data, error=data.get("error"))
+        # ★ 非遗工坊一站式查询：与 heritage_query 同通道（复用 self.invoke），
+        #   确定性串起 shop_* 四步；刻意不联网，避免绕过非遗连接器租户闸门。
+        if heritage_workshop_tool.is_heritage_workshop_tool(name):
+            data = await heritage_workshop_tool.invoke(args, invoke_fn=self.invoke)
             return ToolOutcome(name=name, arguments=args, ok=bool(data.get("ok")),
                                data=data, error=data.get("error"))
         # ★ MCP 连接器分支：前缀分流。先查本实例（同一实例拉过清单，如哨兵 W3/W5），

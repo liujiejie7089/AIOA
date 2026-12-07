@@ -18,8 +18,9 @@ import re
 
 # 内部工具名：MCP 双下划线命名 + 内置编排工具名
 _TOOL_NAME_RE = re.compile(
-    r"(?:mcp__[A-Za-z0-9]+__[A-Za-z0-9_]+|heritage_query|kb_table_query|"
-    r"web_image_search|project_count_by_area|project_batch_data|inheritor_count_by_area)"
+    r"(?:mcp__[A-Za-z0-9]+__[A-Za-z0-9_]+|heritage_workshop_query|heritage_query|"
+    r"kb_table_query|web_image_search|project_count_by_area|project_batch_data|"
+    r"inheritor_count_by_area)"
 )
 
 # 内部参数字面量：level="country" / area='成都市' / `batch="1"` 等
@@ -31,7 +32,8 @@ _PARAM_LITERAL_RE = re.compile(
 # 整句删除的「过程说明」模式（句首/独立分句）
 _PROC_SENTENCE_RE = re.compile(
     r"[^。；\n]*"
-    r"(?:调用|使用|通过|依据).{0,40}?(?:接口|工具|数据源|mcp__|kb_|heritage_query)"
+    r"(?:调用|使用|通过|依据).{0,40}?(?:接口|工具|数据源|mcp__|kb_|"
+    r"heritage_workshop_query|heritage_query)"
     r"[^。；\n]*[。；]?"
     r"|[^。；\n]*(?:接口直接返回|数据皆为接口|均为接口返回|未作任何估算|未作任何推演)"
     r"[^。；\n]*[。；]?"
