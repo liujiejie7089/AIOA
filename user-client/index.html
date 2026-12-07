@@ -422,6 +422,11 @@
   }
   /* markdown 表格渲染：长表用 .ans-table-wrap 横向滚动，窄屏（375px）不撑破布局 */
   .ans .ans-table-wrap{margin:11px 0;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  /* 只有表头没有数据行的半成品表（回答被中断时）：渲染成一句人话，不留空方块 */
+  .ans .ans-empty-table{
+    margin:9px 0;padding:8px 11px;border:1px dashed var(--border);border-radius:8px;
+    background:var(--surface-2);color:var(--text-3);font-size:12.5px;line-height:1.6
+  }
   .ans .ans-table{
     border-collapse:collapse;max-width:100%;width:auto;table-layout:auto;
     font-size:13.5px;line-height:1.65
@@ -9270,6 +9275,13 @@ function formatAnswer(raw){
           html += '</tr>';
         }
         html += '</tbody></table></div>';
+
+        /* 只有表头、零数据行：模型输出被中断（超时 / 补齐失败）时会留下这种半成品，
+           渲染出来就是图2那种「浅绿小方块」——用户看不懂还以为是数据丢了。
+           这里不渲染空表，改成一句人话说明；不编造任何数据。 */
+        if (rows.length - sep - 1 <= 0) {
+          html = '<div class="ans-empty-table">本轮只列出了表头，没有取得可展示的数据。</div>';
+        }
         /* 统计表（分类 + 数值）就地转图表：数字仍取表格原文，图类型由正文意图词决定。
            识别失败/格式异常一律回退成上面的原始表格，绝不让用户看到空白。 */
         var ctxBefore = lines.slice(Math.max(0, i - 5), i).join('\n');

@@ -308,6 +308,39 @@ def test_query_continuation_prompt_has_no_writing_template():
         assert bad not in prompt, f"查询类补齐指令不该出现「{bad}」"
 
 
+def test_honest_refusal_is_not_misread_as_unfinished():
+    """2026-12-07 现场：关掉连接器后如实拒答，绝不能被判成「未完收尾」。
+
+    误判的代价是一条完整的事故链：补齐轮 → 补齐 prompt（旧文案谎称有工具数据）
+    → 模型用记忆编出名单表格 → 继续调工具耗尽 120s → 界面出现「先拒答、
+    后给完整名单」的自相矛盾 + 超时报错。这里把两种真实拒答文案都钉成达标。
+    """
+    refusals = [
+        "抱歉，本轮无法为你查询文化生态保护区名单，也无法重新核验上一轮的结果。"
+        "请稍后再试，或通过四川省非物质文化遗产保护中心等官方渠道了解该名单。",
+        "很抱歉，暂时无法查询。刚才要尝试查询全省21个市州的非遗工坊数量与类别分布时，"
+        "本轮无法再获取任何工坊数据（包括各市州工坊数量、项目类别分布、销售额等维度）。",
+    ]
+    for text in refusals:
+        ok, reason = delivery.assess_delivery(text, False)
+        assert ok, f"如实拒答不该触发补齐：{reason}"
+        assert not delivery.UNFINISHED_RE.search(text), "「稍后再试」不是「稍后补充」"
+
+
+def test_genuine_unfinished_still_detected():
+    """负向对照：真正的「稍后补充」承诺仍必须被判为未完（判据不能恒真）。"""
+    assert not delivery.assess_delivery("以上就是初步内容，稍后补充完整。", False)[0]
+    assert not delivery.assess_delivery("暂列这些，余下部分后续再整理。", False)[0]
+
+
+def test_query_continuation_prompt_never_claims_data_exists():
+    """补齐轮不得谎称「数据已经在上文」，否则无数据的模型会被诱导编造。"""
+    prompt = delivery.continuation_prompt("只有计划或承诺句，没有交付正文", "四川非遗", False)
+    assert "数据已经在上文" not in prompt
+    assert "绝不能凭自己的记忆或常识补出名单" in prompt
+    assert "若上文没有任何可用数据" in prompt
+
+
 def test_query_exhausted_note_has_no_writing_template():
     note = delivery.exhausted_note("只有计划或承诺句，没有交付正文", 2, False, False)
     assert "本轮回答不完整" in note

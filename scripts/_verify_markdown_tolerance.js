@@ -121,6 +121,10 @@ check('T8 列名剥掉 Markdown 标记',
   outWide.slice(0, 500));
 check('T8 单元格内容包在 ans-td', (outWide.match(/class="ans-td"/g) || []).length === 8);
 check('T8 3 列窄表不误判为宽表', !out2.includes('ans-table-wide'));
+check('T8 只有表头的空表渲染成人话而非空方块', (() => {
+  const half = fmt(['保护区名单', '', '| 保护区名称 | 级别 |', '| --- | --- |', '', '汇总口径'].join('\n'));
+  return half.includes('ans-empty-table') && !half.includes('<thead>');
+})());
 check('T8 行首 ## 不产生裸 #', !outWide.includes('<div>#</div>'));
 check('T8 Markdown 链接渲染成 a 标签',
   outWide.includes('class="ans-link"') && outWide.includes('>数量</a>'),

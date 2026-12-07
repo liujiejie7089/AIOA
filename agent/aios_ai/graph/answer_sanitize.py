@@ -372,15 +372,44 @@ def strip_internal_jargon(text: str) -> str:
     return out.strip()
 
 
+# 英文思考里的「内部规则复述 / 自我权衡」句（2026-12-07 现场截图）。
+# 真机：关掉连接器后思考块整屏英文，且逐句暴露系统提示的存在——
+#   "I've confirmed that the explicit rule for tool unavailability takes higher priority,
+#    so I will still follow the requirement to honestly inform the user…"
+# 这不叫「思考过程」，是把内部规则翻译给用户听。用户要的是思考，不是规则说明书。
+# 只按**句**删除含这些短语的英文句；业务内容（项目名/数字/中文）一律不碰。
+_EN_INTERNAL_RULE_RE = re.compile(
+    r"(?:explicit\s+rule|system\s+(?:prompt|rule|instruction)|tool\s+unavailability|"
+    r"takes\s+higher\s+priority|compliant\s+response|follow\s+the\s+(?:rule|requirement)|"
+    r"re-evaluating\s+the\s+possible\s+platform\s+intent|"
+    r"confirm(?:ed)?\s+that\s+the\s+applicable\s+condition)",
+    re.I,
+)
+
+
+def _drop_english_rule_sentences(text: str) -> str:
+    """整句删掉暴露内部规则的英文句，保留其余思考原文。"""
+    if not text or not _EN_INTERNAL_RULE_RE.search(text):
+        return text
+    # 英文句按句号/换行收口；思考分片可能只含半句，此时宁可保留也不误删业务内容
+    parts = re.split(r"(?<=[.!?。！？\n])", text)
+    kept = [p for p in parts if not _EN_INTERNAL_RULE_RE.search(p)]
+    return "".join(kept) if "".join(kept).strip() else text
+
+
 def scrub_think_text(text: str) -> str:
     """思考通道同口径清洗（2026-12-06 用户明确：思考过程也不许出现接口信息）。
 
     与正文共用同一套判据，只是**不剥离开头的检索复述段落** —— 思考模式本来就是
     给用户看「模型在做什么」，剥掉反而空着。接口类词汇一律剔除。
+
+    2026-12-07 追加：英文思考句里复述「系统规则 / 优先级 / 按规则如实答复」的，
+    按句删除（见 :data:`_EN_INTERNAL_RULE_RE`）——那不是思考，是内部规则泄露。
     """
     if not text:
         return text
-    return strip_internal_jargon(strip_internal_rules(text))
+    out = strip_internal_jargon(strip_internal_rules(text))
+    return _drop_english_rule_sentences(out)
 
 
 class ThinkJargonSieve:
