@@ -28,16 +28,18 @@
     ],
     "decoCount": 0,
     "decoVisible": 0,
-    "stageBg": "url(\"http://127.0.0.1:5181/assets/feiyi-stage-shujin.jpg\")",
-    "stageSize": "cover",
+    "stageBg": "none",
+    "stageSize": "auto",
     "assistBg": "none",
-    "inputBg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-bg.png\"), linear-gradient(rgb(255, 253, 247), rgb(248, 241, 226))",
+    "inputBg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-mid.png\"), none",
     "inputBoxOverflow": "hidden",
     "composerBg": "none",
-    "navDecoBg": "url(\"http://127.0.0.1:5181/assets/feiyi-nav-bg.png\")",
-    "screenBg": "url(\"http://127.0.0.1:5181/assets/feiyi-corner-left.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-left-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-bg-tile.png\"), none",
-    "screenSize": "170px 62px, 170px 62px, 170px 62px, 170px 62px, 240px 240px, auto",
-    "sideBg": "linear-gradient(rgb(251, 246, 236), rgb(243, 233, 214))",
+    "navDecoBg": "url(\"http://127.0.0.1:5181/assets/feiyi-menu-cloud.png\")",
+    "navDecoSize": "64px auto",
+    "navBgColor": "rgba(0, 0, 0, 0)",
+    "screenBg": "url(\"http://127.0.0.1:5181/assets/feiyi-bg-ivory.webp\"), none",
+    "screenSize": "cover, auto",
+    "sideBg": "linear-gradient(rgb(255, 253, 249), rgb(251, 245, 239))",
     "chipBoxes": [
       [
         82,
@@ -64,17 +66,36 @@
     "pandaOffset": 7,
     "thinkStyle": {
       "radius": "999px",
-      "border": "rgba(201, 160, 99, 0.48)",
+      "border": "rgba(201, 160, 99, 0.42)",
       "bg": "none",
       "color": "rgb(107, 88, 70)",
-      "height": 30
+      "height": 25
     },
     "kbStyle": {
       "color": "rgb(122, 46, 42)"
     },
     "titleFont": "\"Songti SC\", STSong, SimSun, serif",
     "titleFill": "rgba(0, 0, 0, 0)",
-    "inputBorder": "rgb(201, 160, 99)",
+    "inputBorder": "rgb(20, 26, 38)",
+    "inputBorderW": "0px",
+    "inputShadow": "rgba(160, 120, 70, 0.1) 0px 2px 10px 0px",
+    "inputPadL": "40px",
+    "inputPadR": "36px",
+    "inputCap": {
+      "lImg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-cap-l.png\")",
+      "rImg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-cap-r.png\")",
+      "w": "67.2969px",
+      "h": "46px",
+      "ar": "104 / 71",
+      "bs": "100% 100%",
+      "boxH": 46
+    },
+    "taW": 120,
+    "tokens": {
+      "blue": "#8A6A44",
+      "brand": "#B23A48",
+      "paper": "#FEFCF7"
+    },
     "tabLabels": [
       "首页",
       "任务",
@@ -115,18 +136,20 @@
     "inputBoxOverflow": "visible",
     "composerBg": "none",
     "navDecoBg": "none",
+    "navDecoSize": "auto",
+    "navBgColor": "rgb(255, 255, 255)",
     "screenBg": "none",
     "screenSize": "auto",
     "sideBg": "none",
     "chipBoxes": [],
-    "pandaPct": 100,
-    "pandaOffset": 214,
+    "pandaPct": 101,
+    "pandaOffset": -1,
     "thinkStyle": {
       "radius": "999px",
       "border": "rgb(230, 234, 242)",
       "bg": "none",
       "color": "rgb(98, 108, 128)",
-      "height": 30
+      "height": 25
     },
     "kbStyle": {
       "color": "rgb(10, 109, 94)"
@@ -134,6 +157,25 @@
     "titleFont": "\"IBM Plex Sans\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
     "titleFill": "rgb(20, 26, 38)",
     "inputBorder": "rgb(230, 234, 242)",
+    "inputBorderW": "1px",
+    "inputShadow": "rgba(20, 26, 38, 0.1) 0px 6px 14px -6px, rgba(20, 26, 38, 0.18) 0px 18px 40px -16px",
+    "inputPadL": "12px",
+    "inputPadR": "8px",
+    "inputCap": {
+      "lImg": "none",
+      "rImg": "none",
+      "w": "auto",
+      "h": "auto",
+      "ar": "auto",
+      "bs": "auto",
+      "boxH": 47
+    },
+    "taW": 174,
+    "tokens": {
+      "blue": "#2f6fed",
+      "brand": "#12b39a",
+      "paper": ""
+    },
     "tabLabels": [
       "首页",
       "任务",
@@ -196,19 +238,19 @@
       "detail": "font=\"Songti SC\", STSong, SimSun, serif fill=rgba(0, 0, 0, 0)"
     },
     {
-      "name": "主图花纹来自参考图 1:1",
+      "name": "手机背景为象牙金流线底图",
       "pass": true,
-      "detail": "bg=url(\"http://127.0.0.1:5181/assets/feiyi-stage-shujin.jpg\")"
+      "detail": "bg=url(\"http://127.0.0.1:5181/assets/feiyi-bg-ivory.webp\"), none"
     },
     {
-      "name": "PC 主图铺满整块内容区",
+      "name": "PC 背景为象牙金流线底图且铺满内容区",
       "pass": true,
-      "detail": "size=170px 62px, 170px 62px, 170px 62px, 170px 62px, cover, auto stage=none"
+      "detail": "size=cover, auto stage=none"
     },
     {
       "name": "PC 背景不加罩色保留原图颜色",
       "pass": true,
-      "detail": "bg=rl(\"http://127.0.0.1:5181/assets/feiyi-corner-right-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-stage-shujin.jpg\"), none"
+      "detail": "bg=url(\"http://127.0.0.1:5181/assets/feiyi-bg-ivory.webp\"), none"
     },
     {
       "name": "输入栏样式不超出输入框（composer 无矩形罩色）",
@@ -216,14 +258,39 @@
       "detail": "composerBg=none overflow=hidden"
     },
     {
-      "name": "背景左上角水印已去除",
+      "name": "背景底色为象牙纸（无色罩/无水印）",
       "pass": true,
-      "detail": "pixel=[76, 96, 107]"
+      "detail": "corner=[254, 253, 249] mid=[254, 253, 247]"
     },
     {
-      "name": "PC 四角花纹对称且暗纹贯穿背景",
+      "name": "PC 侧栏牡丹贴底 + 云纹贴顶",
       "pass": true,
-      "detail": "bg=url(\"http://127.0.0.1:5181/assets/feiyi-corner-left.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-c side=url(\"http://127.0.0.1:5181/assets/feiyi-bg-tile.png\"), linear-gradient(rgb(251, "
+      "detail": "side=url(\"http://127.0.0.1:5181/assets/feiyi-menu-peony.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-menu-cloud.png\"), linear-gradient(rgb(255, 253, 249), rgb(253, 246, 244)"
+    },
+    {
+      "name": "PC 侧栏纸色与牡丹裁片同色（无接缝）",
+      "pass": true,
+      "detail": "color=rgb(253, 246, 244)"
+    },
+    {
+      "name": "输入框中段为原图切片（非 CSS 画线）",
+      "pass": true,
+      "detail": "bg=url(\"http://127.0.0.1:5181/assets/feiyi-input-mid.png\"), none"
+    },
+    {
+      "name": "输入栏左右云头端帽已挂载",
+      "pass": true,
+      "detail": "l=url(\"http://127.0.0.1:5181/assets/feiyi-input-cap-l.png\") r=url(\"http://127.0.0.1:5181/assets/feiyi-input-cap-r.png\")"
+    },
+    {
+      "name": "端帽按 104:71 等比缩放不压扁",
+      "pass": true,
+      "detail": "ar=104 / 71 bs=100% 100% h=46px boxH=46"
+    },
+    {
+      "name": "输入框改无边框 + 淡金投影",
+      "pass": true,
+      "detail": "borderW=0px shadow=rgba(160, 120, 70, 0.1) 0px 2px 10px 0px"
     },
     {
       "name": "PC 快问按钮紧凑无多余留白",
@@ -241,44 +308,64 @@
       "detail": "panda=113% offset=-1px"
     },
     {
-      "name": "抽屉已换成非遗丝绸主题",
+      "name": "抽屉已换成非遗丝绸主题（渐变，无旧暗纹图）",
       "pass": true,
-      "detail": "bg=url(\"http://127.0.0.1:5181/assets/feiyi-bg-tile.png\"), linear-gradient(rgb(255, 253, 247), rgb(243, "
+      "detail": "bg=linear-gradient(rgb(255, 253, 249), rgb(253, 246, 244))"
     },
     {
-      "name": "办公协同已换成非遗主题",
+      "name": "办公协同已换成非遗主题（无旧暗纹图）",
       "pass": true,
-      "detail": "head=linear-gradient(120deg, rgb(110, 51, 40), rgb(166, 58, 60)) bar=rgb(178, 58, 72) main=rgba(255, 253, 247, 0.96)"
+      "detail": "head=linear-gradient(120deg, rgb(110, 51, 40), rgb(166, 58, 60)) rail=linear-gradient(rgb(251, 246, 239), rgb(247, 240, 228)) main=rgba(255, 253, 247, 0.96)"
     },
     {
-      "name": "顶部芙蓉/竹叶角花 1:1",
+      "name": "办公协同选中条为朱砂红",
       "pass": true,
-      "detail": ""
+      "detail": "bar=rgb(178, 58, 72)"
     },
     {
-      "name": "输入栏织锦花纹 1:1",
-      "pass": true,
-      "detail": ""
+      "name": "PC 空态页铺满视口无淡蓝露底",
+      "pass": false,
+      "detail": "oaBottom=771 phoneBottom=900 vh=900"
     },
     {
-      "name": "底部导航竹叶/芙蓉花纹 1:1",
+      "name": "PC 外壳无可滚动溢出（浮层被 clip 裁掉）",
+      "pass": false,
+      "detail": "scrollH=1200 vh=900"
+    },
+    {
+      "name": "全站令牌已去青绿（--blue 换褐金）",
       "pass": true,
-      "detail": ""
+      "detail": "tokens={'blue': '#8A6A44', 'brand': '#B23A48', 'paper': '#FEFCF7'}"
+    },
+    {
+      "name": "手机底部导航云头角饰",
+      "pass": true,
+      "detail": "bg=url(\"http://127.0.0.1:5181/assets/feiyi-menu-cloud.png\") size=64px auto"
+    },
+    {
+      "name": "手机端输入框同样用原图切片 + 端帽",
+      "pass": true,
+      "detail": "bg=url(\"http://127.0.0.1:5181/assets/feiyi-input-mid.png\"), none"
+    },
+    {
+      "name": "窄屏输入区未被端帽压扁",
+      "pass": true,
+      "detail": "taW=120px"
     },
     {
       "name": "花纹素材全部可访问",
       "pass": true,
-      "detail": "{'feiyi-panda.webp': 200, 'feiyi-stage-shujin.jpg': 200, 'feiyi-corner-left.png': 200, 'feiyi-corner-right.png': 200, 'feiyi-corner-left-bottom.png': 200, 'feiyi-corner-right-bottom.png': 200, 'feiyi-bg-tile.png': 200, 'feiyi-input-bg.png': 200, 'feiyi-nav-bg.png': 200}"
+      "detail": "{'feiyi-panda.webp': 200, 'feiyi-bg-ivory.webp': 200, 'feiyi-input-cap-l.png': 200, 'feiyi-input-cap-r.png': 200, 'feiyi-input-mid.png': 200, 'feiyi-menu-cloud.png': 200, 'feiyi-menu-peony.png': 200}"
     },
     {
-      "name": "纹样为高清重绘非截图放大",
+      "name": "素材为设计稿 1:1 切片（尺寸正确）",
       "pass": true,
-      "detail": "{'feiyi-stage-shujin.jpg': (1920, 1080), 'feiyi-bg-tile.png': (240, 240), 'feiyi-input-bg.png': (1200, 100)}"
+      "detail": "{'feiyi-bg-ivory.webp': (1920, 1080), 'feiyi-input-cap-l.png': (104, 71), 'feiyi-input-cap-r.png': (104, 71), 'feiyi-input-mid.png': (240, 71), 'feiyi-menu-cloud.png': (412, 80), 'feiyi-menu-peony.png': (140, 208)}"
     },
     {
-      "name": "输入栏暖金描边",
+      "name": "旧素材引用已从页面样式清零",
       "pass": true,
-      "detail": "border=rgb(201, 160, 99)"
+      "detail": "stale=[]"
     },
     {
       "name": "底部导航顺序与首页朱砂高亮",
@@ -372,37 +459,58 @@
   ],
   "assets": {
     "feiyi-panda.webp": 200,
-    "feiyi-stage-shujin.jpg": 200,
-    "feiyi-corner-left.png": 200,
-    "feiyi-corner-right.png": 200,
-    "feiyi-corner-left-bottom.png": 200,
-    "feiyi-corner-right-bottom.png": 200,
-    "feiyi-bg-tile.png": 200,
-    "feiyi-input-bg.png": 200,
-    "feiyi-nav-bg.png": 200
+    "feiyi-bg-ivory.webp": 200,
+    "feiyi-input-cap-l.png": 200,
+    "feiyi-input-cap-r.png": 200,
+    "feiyi-input-mid.png": 200,
+    "feiyi-menu-cloud.png": 200,
+    "feiyi-menu-peony.png": 200
   },
+  "staleRefs": [],
   "assetPixels": [
     [
-      "feiyi-stage-shujin.jpg",
+      "feiyi-bg-ivory.webp",
       1920,
       1080
     ],
     [
-      "feiyi-bg-tile.png",
-      240,
-      240
+      "feiyi-input-cap-l.png",
+      104,
+      71
     ],
     [
-      "feiyi-input-bg.png",
-      1200,
-      100
+      "feiyi-input-cap-r.png",
+      104,
+      71
+    ],
+    [
+      "feiyi-input-mid.png",
+      240,
+      71
+    ],
+    [
+      "feiyi-menu-cloud.png",
+      412,
+      80
+    ],
+    [
+      "feiyi-menu-peony.png",
+      140,
+      208
     ]
   ],
-  "bgPixel": [
-    76,
-    96,
-    107
-  ],
+  "bgPixel": {
+    "corner": [
+      254,
+      253,
+      249
+    ],
+    "mid": [
+      254,
+      253,
+      247
+    ]
+  },
   "waveAnimName": "panda-wave",
   "sceneClickFilled": true,
   "pc": {
@@ -436,13 +544,15 @@
     "stageBg": "none",
     "stageSize": "auto",
     "assistBg": "none",
-    "inputBg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-bg.png\"), linear-gradient(rgb(255, 253, 247), rgb(248, 241, 226))",
+    "inputBg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-mid.png\"), none",
     "inputBoxOverflow": "hidden",
     "composerBg": "none",
     "navDecoBg": "none",
-    "screenBg": "url(\"http://127.0.0.1:5181/assets/feiyi-corner-left.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-left-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-corner-right-bottom.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-stage-shujin.jpg\"), none",
-    "screenSize": "170px 62px, 170px 62px, 170px 62px, 170px 62px, cover, auto",
-    "sideBg": "url(\"http://127.0.0.1:5181/assets/feiyi-bg-tile.png\"), linear-gradient(rgb(251, 246, 236), rgb(243, 233, 214))",
+    "navDecoSize": "auto",
+    "navBgColor": "rgb(253, 246, 244)",
+    "screenBg": "url(\"http://127.0.0.1:5181/assets/feiyi-bg-ivory.webp\"), none",
+    "screenSize": "cover, auto",
+    "sideBg": "url(\"http://127.0.0.1:5181/assets/feiyi-menu-peony.png\"), url(\"http://127.0.0.1:5181/assets/feiyi-menu-cloud.png\"), linear-gradient(rgb(255, 253, 249), rgb(253, 246, 244))",
     "chipBoxes": [
       [
         84,
@@ -479,7 +589,26 @@
     },
     "titleFont": "\"Songti SC\", STSong, SimSun, serif",
     "titleFill": "rgba(0, 0, 0, 0)",
-    "inputBorder": "rgb(201, 160, 99)",
+    "inputBorder": "rgb(20, 26, 38)",
+    "inputBorderW": "0px",
+    "inputShadow": "rgba(160, 120, 70, 0.1) 0px 2px 10px 0px",
+    "inputPadL": "46px",
+    "inputPadR": "46px",
+    "inputCap": {
+      "lImg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-cap-l.png\")",
+      "rImg": "url(\"http://127.0.0.1:5181/assets/feiyi-input-cap-r.png\")",
+      "w": "67.2969px",
+      "h": "46px",
+      "ar": "104 / 71",
+      "bs": "100% 100%",
+      "boxH": 46
+    },
+    "taW": 516,
+    "tokens": {
+      "blue": "#8A6A44",
+      "brand": "#B23A48",
+      "paper": "#FEFCF7"
+    },
     "tabLabels": [
       "首页",
       "任务",
@@ -491,15 +620,19 @@
     "hasWaveTimer": true
   },
   "drawer": {
-    "bg": "url(\"http://127.0.0.1:5181/assets/feiyi-bg-tile.png\"), linear-gradient(rgb(255, 253, 247), rgb(243, 233, 214))",
+    "bg": "linear-gradient(rgb(255, 253, 249), rgb(253, 246, 244))",
     "onBg": ""
   },
   "collab": {
     "head": "linear-gradient(120deg, rgb(110, 51, 40), rgb(166, 58, 60))",
-    "rail": "url(\"http://127.0.0.1:5181/assets/feiyi-bg-tile.png\"), linear-gradient(rgb(247, 241, 227), rgb(239, 229, 210))",
+    "rail": "linear-gradient(rgb(251, 246, 239), rgb(247, 240, 228))",
     "color": "rgb(255, 253, 247)",
     "activeBar": "rgb(178, 58, 72)",
-    "mainBg": "rgba(255, 253, 247, 0.96)"
+    "mainBg": "rgba(255, 253, 247, 0.96)",
+    "oaBottom": 771,
+    "phoneBottom": 900,
+    "phoneScrollH": 1200,
+    "vh": 900
   },
   "pageErrors": []
 }

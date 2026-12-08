@@ -2648,3 +2648,49 @@ borderline 查询会从 good 掉到 irrelevant ⇒ 触发缩短重查 ⇒ 最终
 实测模型一个 Markdown 链接都没输出，只在核验路径里裸贴了域名。
 必须写成**每条关键结论都要挂 `[来源名称](url)`**、表格「依据」列同样挂、
 地址**逐字取自工具返回的 `url` 字段**、禁止裸贴域名与自行拼接网址。
+
+## 157. 端帽类切图不能用 `background-size:100% 100%` 硬铺
+
+【非遗 UI】输入框左右云头端帽设计稿 71px 高、实际显示 46px。直接 `100% 100%`
+会把竖向压扁 35%（云头变扁饼）。正确做法是伪元素 + `aspect-ratio:104/71`，
+宽度按高度算；同时写死 `width:67.3px` 兜底旧内核（46 × 104/71）。
+验收要同时断言 `aspectRatio=="104/71"`、`backgroundSize=="100% 100%"`、
+`capH==boxH` 三条，少一条都可能放过压扁。
+
+## 158. 花纹细节只能切原图，CSS 画线一定差半像素
+
+【非遗 UI】第一版中段金线用 CSS 渐变 + 百分比定位（4.3% / 98.8%）对齐端帽，
+46px 高时差 0.7px —— 放大看是可见台阶。改切原图中段 `feiyi-input-mid.png`
+（240×71）+ `background-size:auto 100%; repeat-x`，与端帽走同一套缩放系数，
+天然对齐。
+
+## 159. 拼接切图必须逐像素对齐纸色，差 3 个色阶就是一道竖缝
+
+【非遗 UI】端帽内侧实测 `(252,245,241)`，中段原图 `(252,247,244)`，直接拼
+有 3~4 级色差。用 numpy 平移 `[0,-2,-3]` 对齐后肉眼不可见。
+同类：侧栏牡丹裁片**保留纸底不抠透明**（抠了有毛边），所以侧栏
+`background-color` 必须严格等于裁片纸色 `#FDF6F4`。
+
+## 160. `.phone` 是 block 时 `.oa{flex:1}` 一直空转，空态页底部会露底
+
+【非遗 UI】办公协同「暂无待我审批的任务」底部有 129px 淡蓝条（`#f4f6fa`）。
+三层假设逐个推翻才定位：`oaH=900`（高度对）→ `oaBottom=771` / `phoneBottom=900`
+（差 129）→ `transform:none` → **`phone.scrollTop=129`、`phone.scrollHeight=1200`**。
+根因：`.phone` 基样式 `display:block`，`.oa{flex:1}` 空转；`.oa` 内绝对定位浮层
+把 `.phone` 的 scrollHeight 撑到 1200，点 tab 时浏览器自动滚动 129px。
+修：`.phone.oa-mode{display:flex;flex-direction:column}` + `.oa{flex:1 1 auto;min-height:0}`。
+**验收必须比 `.oa` 底边与 `.phone` 底边**，拿 `innerHeight` 比在 mobile 仿真下会假绿
+（100vh 与实际视口能差 120px，`.oa` 900、`.phone` 1020 时判等仍成立）。
+
+## 161. `overflow:hidden` 挡不住程序性滚动，要 `overflow:clip`
+
+【非遗 UI】给 `.oa` 加 `overflow:hidden` 后 `phoneScrollHeight` 回到 900，但
+`.oa` 自己 `scrollTop=129` —— hidden 仍允许程序性滚动，把顶栏裁掉 129px。
+`overflow:clip` 才是真正不可滚动，全部归零。凡「内容溢出撑大滚动区」的场景
+都要优先试 clip。
+
+## 162. 令牌挂在 `.feiyi-tenant .oa` 上，探针读 body 会误判
+
+【非遗 UI】`--blue` 在 `:root` 是 `#2f6fed`，`.feiyi-tenant .oa` 覆盖成 `#8A6A44`。
+用 `getComputedStyle(document.body).getPropertyValue('--blue')` 读到的是 `:root` 值，
+会误判「青绿没换」。量令牌必须取实际消费它的元素（`.oa`）。

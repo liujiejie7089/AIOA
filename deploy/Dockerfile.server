@@ -26,9 +26,9 @@ RUN pnpm install --frozen-lockfile || pnpm install --no-frozen-lockfile
 RUN pnpm -r build
 # 用户端 H5 是零构建的单文件，直接取仓库原件
 COPY user-client/index.html /out/h5/index.html
-# H5 主题素材（2026-12-03）：非遗租户的熊猫形象与九寨沟织锦背景走相对路径 assets/*。
+# H5 主题素材（2026-12-09 版）：非遗租户的熊猫形象与象牙金流线背景走相对路径 assets/*。
 # ★ 以前只 COPY index.html，assets 目录没进镜像 ⇒ 生产端 feiyi-panda.webp /
-#   feiyi-jiuzhaigou.jpg 全是 404（本地单文件服务读磁盘正常，所以只在生产暴露）。
+#   feiyi-bg-ivory.webp 全是 404（本地单文件服务读磁盘正常，所以只在生产暴露）。
 #   两端视觉一致的前提是素材同包，这里显式 COPY 并在下方加构建期断言兜底。
 COPY user-client/assets /out/h5/assets
 # 组装静态根。子应用放到 web 根之下，与各前端 vite 的 base 一一对应：
@@ -46,11 +46,15 @@ RUN grep -q '/aios/web/assets/' /out/web/index.html || \
     { echo "❌ 管理端产物基址不对：/out/web/index.html 里找不到 /aios/web/assets/（vite build 的 base 未生效）"; exit 1; }
 RUN grep -q 'aios_session' /out/h5/index.html || \
     { echo "❌ 用户端 H5 内容不对：/out/h5/index.html 里找不到 aios_session（是不是拷错文件了）"; exit 1; }
-# 主题素材断言：非遗引用的熊猫 + 蜀锦花纹素材必须随镜像出包，否则生产 404 而本地正常（最难查那类问题）。
-RUN for f in feiyi-panda.webp feiyi-stage-shujin.jpg feiyi-corner-left.png \
-             feiyi-corner-right.png feiyi-corner-left-bottom.png feiyi-corner-right-bottom.png \
-             feiyi-bg-tile.png feiyi-input-bg.png feiyi-nav-bg.png; do test -f "/out/h5/assets/$f" || \
+# 主题素材断言：非遗引用的熊猫 + 象牙金流线素材必须随镜像出包，否则生产 404 而本地正常（最难查那类问题）。
+# 2026-12-09 换版：旧的蜀锦/角花/暗纹 9 个文件已下线，改为象牙金流线 6 个（背景 + 端帽 2 + 中段 + 侧栏 2）。
+RUN for f in feiyi-panda.webp feiyi-bg-ivory.webp \
+             feiyi-input-cap-l.png feiyi-input-cap-r.png feiyi-input-mid.png \
+             feiyi-menu-cloud.png feiyi-menu-peony.png; do test -f "/out/h5/assets/$f" || \
     { echo "❌ H5 主题素材缺失：/out/h5/assets 下找不到 $f"; exit 1; }; done
+# 反向断言：旧素材不能再被页面引用（文件删了但样式还引用 ⇒ 生产裂图）
+RUN ! grep -qE 'feiyi-(stage-shujin|bg-tile|corner-left|corner-right|input-bg|nav-bg)' /out/h5/index.html || \
+    { echo "❌ H5 样式仍在引用已下线的旧素材（feiyi-stage-shujin / bg-tile / corner-* / input-bg / nav-bg）"; exit 1; }
 
 # =============================================================================
 # 阶段 2：Java 构建

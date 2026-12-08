@@ -2756,8 +2756,15 @@ body.kb-on .tabbar{display:none !important}
 /* ★ 2026-11-28 租户门控：非遗主题只在「四川非遗」租户（tenantId=5）出现。
    做法是在 body 上挂 .feiyi-tenant，所有非遗选择器都带这个前缀；
    通用租户看到的仍是原来的 .assist 基础样式 + 通用标题。 */
+/* 象牙宣纸 · 金线云纹（2026-12-09 改版）：色值全部取自设计稿实测像素。
+   纸底 #FEFCF7 与背景图四边同色 ⇒ cover 补边永不露缝；
+   侧栏纸 #FDF6F4 必须与菜单牡丹裁片的纸底严格同色（裁片不透明，差 1 个色阶就有接缝）。 */
 .feiyi-tenant .oa{
-  --feiyi-red:#B23A2E; --feiyi-blue:#1F4E79; --feiyi-gold:#C9A227; --feiyi-paper:#FBF6EC;
+  --feiyi-red:#B23A2E;
+  --feiyi-gold:#C9A063; --feiyi-gold-light:#D5AA75; --feiyi-gold-deep:#BF8F43;
+  --feiyi-paper:#FEFCF7; --feiyi-paper-2:#FCF7F4; --feiyi-paper-3:#FDF6F4; --feiyi-paper-4:#F7F0E4;
+  --feiyi-ink:#3A2E24; --feiyi-ink-2:#6B5846; --feiyi-ink-3:#8A7458;
+  --feiyi-line:rgba(201,160,99,.42); --feiyi-line-strong:rgba(201,160,99,.72);
 }
 /* 非遗专属 DOM（眉标 / 快捷问）默认不存在，命中租户才显示。
    用 CSS 控制而不是 JS 插删节点：节点本身被 bind() 绑定一次，后面切账号不用重绑。 */
@@ -2776,15 +2783,8 @@ body.kb-on .tabbar{display:none !important}
    ★ 这里刻意用**字符**而不是两条对角渐变拼图形：上一版用 linear-gradient 拼出来的
      斜十字在真实渲染里就是一枚「打叉的空框」，看起来像加载失败的图片
      （2026-11-27 手机/PC 截图都复现）。字符印章成本更低、也认得出来。 */
-.feiyi-tenant .oa .assist::after{
-  content:'非'; position:absolute; right:14px; bottom:12px; width:32px; height:32px;
-  display:grid; place-items:center;
-  border-radius:4px; border:1.5px solid rgba(178,58,46,.42);
-  background:rgba(178,58,46,.05);
-  color:rgba(178,58,46,.66); font-size:17px; font-weight:700; line-height:1;
-  font-family:"Songti SC","STSong",serif;
-  pointer-events:none;
-}
+/* 朱砂方印：设计稿没有，2026-12-09 改版移除（保留选择器与注释，便于回退） */
+.feiyi-tenant .oa .assist::after{content:none}
 /* ② 眉标：织金细线 + 朱砂字，非遗名录文书感 */
 .feiyi-tenant .oa .feiyi-eyebrow{
   display:inline-flex; align-items:center; gap:6px;
@@ -2815,24 +2815,15 @@ body.kb-on .tabbar{display:none !important}
 .feiyi-tenant .oa .feiyi-chip{
   position:relative; min-width:0; display:inline-flex; align-items:center; justify-content:center; gap:4px;
   height:36px; padding:0 4px; border-radius:999px;
-  border:1px solid var(--feiyi-gold); background:linear-gradient(180deg,#FFFDF7,#F7EFDC);
-  color:#6B3A2E; font:inherit; font-size:12px; font-weight:700; cursor:pointer;
+  border:1px solid var(--feiyi-line-strong); background:linear-gradient(180deg,#FFFDF9,#FCF6EE);
+  color:#6B4A34; font:inherit; font-size:12px; font-weight:700; cursor:pointer;
   white-space:nowrap;
-  box-shadow:0 2px 6px rgba(120,80,40,.10), 0 0 0 2px rgba(201,160,99,.12) inset;
+  box-shadow:0 1px 3px rgba(160,120,70,.10);
   transition:background var(--dur) var(--ease), border-color var(--dur) var(--ease), transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
 }
-.feiyi-tenant .oa .feiyi-chip::after{
-  content:''; position:absolute; inset:3px; border-radius:999px;
-  border:1px dashed rgba(201,160,99,.42); pointer-events:none;
-}
-.feiyi-tenant .oa .feiyi-chip .fc-corner{
-  position:absolute; left:-1px; top:50%; width:7px; height:7px; margin-top:-3.5px;
-  border-radius:50%; background:var(--feiyi-red); border:1px solid #FFF3D8;
-  box-shadow:0 0 0 1px var(--feiyi-gold);
-}
-.feiyi-tenant .oa .feiyi-chip:nth-child(2) .fc-corner{background:#3E7A5A}
-.feiyi-tenant .oa .feiyi-chip:nth-child(3) .fc-corner{background:#B07D3A}
-.feiyi-tenant .oa .feiyi-chip:nth-child(4) .fc-corner{background:#2E6F7E}
+/* 设计稿是单层金边胶囊：2026-12-09 去掉虚线内框与左侧彩点 */
+.feiyi-tenant .oa .feiyi-chip::after{content:none}
+.feiyi-tenant .oa .feiyi-chip .fc-corner{display:none}
 .feiyi-tenant .oa .feiyi-chip:hover{
   border-color:var(--feiyi-red); transform:translateY(-2px);
   box-shadow:0 4px 12px rgba(178,58,46,.18), 0 0 0 2px rgba(201,160,99,.2) inset;
@@ -2852,49 +2843,26 @@ body.kb-on .tabbar{display:none !important}
    全部以 .feiyi-tenant 前缀限定，其他租户仍是原数字人 + 四张 OA 指标卡，零影响。
    保护契约：底部 chips 的 data-feiyi 问法 / oaSend 链路 / 连接器查询 / 内部术语清洗 /
    深度思考门控 / 租户三重门控 一律不动。 */
-.feiyi-tenant .oa{
-  --feiyi-red:#B23A48; --feiyi-gold:#C9A063;
-  --feiyi-paper:#F7F1E3; --feiyi-ink:#2F5D50;
-}
-/* 页面级背景（2026-12-05 三次反馈）：角花四对称 + 菱格暗纹贯穿整块内容区。
-   ★ 角花挂在 .screen 而不是 .assist：PC 上 .assist 只有内容列宽，角花会缩在中间；
-   挂在 .screen 才能贴内容区四角，同时避开顶栏。纹样用镜像无缝块平铺，无接缝。 */
+/* 令牌已在 v4 开头统一定义（见「象牙宣纸 · 金线云纹」那段），这里不再重复声明：
+   两处定义很容易只改一处，留下旧纸色把新背景盖住（2026-12-09 改版时踩过）。 */
+/* 页面级背景（2026-12-09 改版）：象牙宣纸 + 金色流线 + 淡古纹，直接用设计稿原图。
+   旧的 4 张角花与 240×240 菱格平铺全部下线 —— 新版靠底图自带的左上回纹承担古纹，
+   再贴角花会重复；菱格与「宣纸 + 金线」的语言也冲突。
+   ★ 只保留一张图 + 纯纸色兜底，不再叠任何 linear-gradient（PC 判据要求背景无色罩）。 */
 .feiyi-tenant .oa .screen{
   background:
-    url('assets/feiyi-corner-left.png') left 2px top 4px / 170px 62px no-repeat,
-    url('assets/feiyi-corner-right.png') right 2px top 4px / 170px 62px no-repeat,
-    url('assets/feiyi-corner-left-bottom.png') left 2px bottom 4px / 170px 62px no-repeat,
-    url('assets/feiyi-corner-right-bottom.png') right 2px bottom 4px / 170px 62px no-repeat,
-    url('assets/feiyi-bg-tile.png') 0 0 / 240px 240px repeat,
-    #F7F1E3;
+    url('assets/feiyi-bg-ivory.webp') 55% 40% / cover no-repeat,
+    var(--feiyi-paper);
 }
 /* ① 隐藏四个 OA 指标卡 + OA 通知标签（非遗租户不走 OA 审批流） */
 .feiyi-tenant .oa .kpi-float,
 .feiyi-tenant .oa .robot-tag{display:none !important}
 
-/* ② 蜀锦山水背景（2026-12-05 用户要求花纹 1:1）：
-   直接用参考设计图提取的 feiyi-stage-shujin.jpg——云纹、竹叶、山水全为原图像素，
-   熊猫区域已用同源底图抹除，动态熊猫单独叠在上层。对话态随 stage 一起淡出。 */
+/* ② 舞台装饰层：2026-12-09 改版后**整层下线**（保留 DOM 与选择器，便于回退）。
+   原先是九寨沟山水图 + 圆角金边 + 上下 mask 淡出；新版把金流线直接铺在 .screen 上，
+   这一层再叠一层图只会把底图压住。★ 必须整块删而不是只把 background 改 none：
+   残留的 mask-image 会在 Safari 上把同层的涟漪一起淡掉。 */
 .oa .feiyi-stage-bg{display:none}
-.feiyi-tenant .oa .feiyi-stage-bg{
-  display:block; position:absolute; inset:-10px -6px; z-index:0; pointer-events:none;
-  border-radius:18px; overflow:hidden;
-  border:1px solid rgba(201,160,99,.55);
-  /* 参考主图整图（云纹/竹叶 1:1 烘焙，熊猫已用同源山水纹理抹除）。
-     手机窄屏 cover 填满；PC 宽屏用 contain 保留方形构图，不让四角花纹被裁掉。 */
-  background:url('assets/feiyi-stage-shujin.jpg') center center / cover no-repeat;
-  background-color:#F7F1E3;
-  -webkit-mask-image:linear-gradient(180deg, transparent 0, #000 12%, #000 88%, transparent 100%);
-  mask-image:linear-gradient(180deg, transparent 0, #000 12%, #000 88%, transparent 100%);
-}
-/* 四角回纹角花：细金线直角纹，低调但点出「织锦/窗棂」的非遗工艺感 */
-.feiyi-tenant .oa .feiyi-stage-bg::before,
-.feiyi-tenant .oa .feiyi-stage-bg::after{
-  content:''; position:absolute; width:26px; height:26px; z-index:1;
-  border:2px solid rgba(201,160,99,.7);
-}
-.feiyi-tenant .oa .feiyi-stage-bg::before{top:12px; left:12px; border-right:0; border-bottom:0}
-.feiyi-tenant .oa .feiyi-stage-bg::after{bottom:12px; right:12px; border-left:0; border-top:0}
 /* ③ 水面涟漪：三圈扁平椭圆，平时极淡呼吸；熊猫欢迎(.waving)时由内向外扩散一次。
    ★ 放在 .r-bob 之外，水纹不随熊猫身体上下浮动，才有「浮在水面」的稳定感。 */
 .oa .panda-ripple{display:none}
@@ -2904,12 +2872,12 @@ body.kb-on .tabbar{display:none !important}
 }
 .feiyi-tenant .oa .panda-ripple i{
   position:absolute; inset:0; border-radius:50%;
-  border:1.5px solid rgba(47,93,80,.42);
+  border:1.5px solid rgba(160,120,70,.30);
   box-shadow:0 0 0 1px rgba(255,255,255,.35) inset;
   opacity:0;
 }
-.feiyi-tenant .oa .panda-ripple i:nth-child(2){transform:scale(.72); border-color:rgba(201,160,99,.5)}
-.feiyi-tenant .oa .panda-ripple i:nth-child(3){transform:scale(.46); border-color:rgba(178,58,72,.35)}
+.feiyi-tenant .oa .panda-ripple i:nth-child(2){transform:scale(.72); border-color:rgba(201,160,99,.42)}
+.feiyi-tenant .oa .panda-ripple i:nth-child(3){transform:scale(.46); border-color:rgba(178,58,46,.28)}
 @media (prefers-reduced-motion: no-preference){
   .feiyi-tenant .oa .panda-ripple i{animation:panda-ripple-idle 3.6s ease-in-out infinite}
   .feiyi-tenant .oa .panda-ripple i:nth-child(2){animation-delay:.45s}
@@ -2935,7 +2903,7 @@ body.kb-on .tabbar{display:none !important}
 /* ④ 熊猫形象：瘦身到 92%（原 105% 太突兀），投影减弱；居中且脚下落在涟漪上。 */
 .feiyi-tenant .oa .robot-wrap.is-panda-wrap{z-index:1}
 .feiyi-tenant .oa .robot-img.is-panda{
-  filter:drop-shadow(0 14px 16px rgba(47,93,80,.18));
+  filter:drop-shadow(0 14px 16px rgba(140,100,60,.16));
   width:92%; margin:0 auto; max-width:none;
   position:relative; left:50%; transform:translateX(-50%);
 }
@@ -2954,36 +2922,64 @@ body.kb-on .tabbar{display:none !important}
   75%{transform:translateY(-9px) rotate(-3deg)}
 }
 
-/* ⑤ 输入栏（2026-12-05 蜀锦风）：浅米白丝绸底 + 参考图 1:1 蜀锦花纹覆盖层。
-   麦克风/发送/加号按钮结构不动，只换容器视觉。 */
+/* ⑤ 输入栏（2026-12-09 改版 · 设计稿 1:1）：左右云头直接切设计图原像素，中段用同源纸色 + 两条金线。
+   三个关键点（错一个就会「端帽压扁 / 金线错位 / 右端消失」）：
+   ① 端帽必须**按高度等比**缩放（aspect-ratio:104/71），不能用 `100% 100%` —— 设计图 71px 高、
+      实际显示 46px，直接铺会竖向压扁 35%，云头变扁；
+   ② 中段两条金线用**百分比定位**（4.3% / 98.8%），随框高自动贴合端帽里的线位；
+      端帽线在原图 y=3 与 y=68，换算成百分比正好落在这两个值上，46~60px 高度内误差 <0.5px；
+   ③ 必须删掉原来那行 `.box::after{content:none}` —— 右端帽就是 `::after`，留着它右端会消失。
+   多行输入（`.box.tall`）时端帽按高度等比会横向变得过宽（140px 高 → 205px 宽），
+   所以 tall 态主动收掉端帽、退回「整圈金边 + 内衬细线」，保证不出现畸形云头。 */
 .feiyi-tenant .oa .composer{
   /* 用户要求「样式不得超出输入框」：整条 composer 的矩形罩色会溢出金色圆角框，
      形成一条明显超出输入框的米白色带 ⇒ 改透明，花纹/描边只留在 .box 圆角内。 */
   background:transparent;
 }
 .feiyi-tenant .oa .composer .box{
-  overflow:hidden; /* 兜底：框内花纹/装饰一律裁在圆角内，不越出输入框 */
-  border:1px solid var(--feiyi-gold); border-radius:24px;
+  position:relative; z-index:0;      /* 建层叠上下文：伪元素 z-index:-1 落在背景之上、内容之下 */
+  overflow:hidden;                   /* 兜底：端帽裁在药丸内，不越出输入框 */
+  border:0; border-radius:23px;
+  padding:0 46px;                    /* 左右各让开云头实体（约 54px 内的线描） */
+  /* 中段用**原图切片**横向重复（240×71，含上下金线与纸色），而不是 CSS 画两条线：
+     CSS 线只能近似端帽里的线位，实测 46px 高时差 0.7px，放大就是一道可见台阶；
+     原图切片与端帽走同一套等比缩放（auto 100%），两条线天然严丝合缝。
+     切片本身横向是平的，repeat-x 没有接缝。 */
   background:
-    url('assets/feiyi-input-bg.png') center center / 100% 100% no-repeat,
-    linear-gradient(180deg,#FFFDF7,#F8F1E2);
-  box-shadow:0 2px 10px rgba(120,80,40,.12), 0 0 0 2px rgba(201,160,99,.15) inset;
+    url('assets/feiyi-input-mid.png') 0 0 / auto 100% repeat-x,
+    #FCF7F4;
+  box-shadow:0 2px 10px rgba(160,120,70,.10);
 }
-/* 原参考图的金边已烘焙进覆盖层，去掉近似虚线内框，避免双重描边 */
-.feiyi-tenant .oa .composer .box::after{content:none}
+.feiyi-tenant .oa .composer .box::before,
+.feiyi-tenant .oa .composer .box::after{
+  content:''; position:absolute; top:0; height:100%; z-index:-1;
+  width:67.3px;                      /* 兜底旧内核（无 aspect-ratio 时按 46px 高算出的宽度） */
+  aspect-ratio:104 / 71;             /* 宽随高等比 ⇒ 永不竖向压扁 */
+  background-repeat:no-repeat; background-size:100% 100%; pointer-events:none;
+}
+.feiyi-tenant .oa .composer .box::before{left:0;  background-image:url('assets/feiyi-input-cap-l.png')}
+.feiyi-tenant .oa .composer .box::after {right:0; background-image:url('assets/feiyi-input-cap-r.png')}
+.feiyi-tenant .oa .composer .box:focus-within{
+  box-shadow:0 2px 12px rgba(160,120,70,.14), 0 0 0 3px rgba(201,160,99,.18);
+}
+/* 多行态：收掉端帽，退回整圈金边（否则云头会被拉成 200px 宽的畸形纹样） */
+.feiyi-tenant .oa .composer .box.tall{
+  padding-left:12px; border:1px solid var(--feiyi-gold); border-radius:23px;
+  background:linear-gradient(180deg,#FFFDF9 0%,#FCF7F4 60%,#FBF2EC 100%);
+  box-shadow:0 2px 10px rgba(160,120,70,.10), inset 0 0 0 2px rgba(201,160,99,.30);
+}
+.feiyi-tenant .oa .composer .box.tall::before,
+.feiyi-tenant .oa .composer .box.tall::after{content:none}
 .feiyi-tenant .oa .composer textarea::placeholder{color:#8A7458}
 .feiyi-tenant .oa .composer .box .cbtn{color:#8E6A3E}
 .feiyi-tenant .oa .composer .box .cbtn.send{color:#B23A2E}
 
-/* ⑦ 底部导航（2026-12-05 蜀锦风）：顺序/结构不动，首页朱砂高亮 + 淡蜀绣暗纹 + 竹叶芙蓉。 */
+/* ⑦ 底部导航（2026-12-09 改版）：顺序/结构不动，首页朱砂高亮 + 象牙纸底 + 云头角饰。
+   旧版的彩点/45° 斜纹与「宣纸 + 金线」语言冲突，全部去掉。 */
 .feiyi-tenant .oa #oaTabs{
   position:relative; overflow:hidden;
-  background:
-    radial-gradient(circle at 12% 24%, rgba(62,122,90,.14) 0 5px, transparent 6px),
-    radial-gradient(circle at 88% 72%, rgba(178,58,46,.12) 0 5px, transparent 6px),
-    repeating-linear-gradient(45deg, rgba(201,160,99,.05) 0 8px, transparent 8px 16px),
-    linear-gradient(180deg,#FBF6EC,#F3E9D6);
-  border-top:1px solid rgba(201,160,99,.6);
+  background:linear-gradient(180deg,#FFFDF9,#FBF5EF);
+  border-top:1px solid rgba(201,160,99,.55);
 }
 .feiyi-tenant .oa #oaTabs .tab{color:#7A6850}
 .feiyi-tenant .oa #oaTabs .tab .ic{stroke-width:1.6}
@@ -2996,10 +2992,12 @@ body.kb-on .tabbar{display:none !important}
 /* 手机端导航花纹 1:1：直接叠参考图的竹叶/芙蓉/菱格透明层；
    图标与文字区域在素材里已置全透明，不会与真实控件重影。PC 端保持原竖排视觉。 */
 @media (max-width:719px){
-  .feiyi-tenant .oa #oaTabs{background:linear-gradient(180deg,#FBF6EC,#F3E9D6)}
+  /* 手机端不再铺整条花纹（64px 高里塞满纹样会糊），只借菜单图顶部的云头做左角饰。
+     尺寸按设计稿等比：原云纹带 412×80，取 64px 宽 ⇒ 高 12.4px。 */
   .feiyi-tenant .oa #oaTabs::before{
-    content:''; position:absolute; inset:0; z-index:0; pointer-events:none;
-    background:url('assets/feiyi-nav-bg.png') center center / 100% 100% no-repeat;
+    content:''; position:absolute; left:8px; top:2px; width:64px; height:14px;
+    z-index:0; pointer-events:none; opacity:.62;
+    background:url('assets/feiyi-menu-cloud.png') left top / 64px auto no-repeat;
   }
   .feiyi-tenant .oa #oaTabs .tab{z-index:1}
 }
@@ -3012,23 +3010,23 @@ body.kb-on .tabbar{display:none !important}
    ★ 所有规则都带 .feiyi-tenant，普通租户零影响。
 ============================================================================ */
 .feiyi-tenant .oa{
-  --bg:#F7F1E3; --surface:#FFFDF7; --surface-2:#F7F1E3; --surface-3:#F1E9D8;
+  --bg:#FEFCF7; --surface:#FFFDF9; --surface-2:#FDF6F4; --surface-3:#F7F0E4;
   --text:#3A2E24; --text-2:#6B5846; --text-3:#8A7458;
-  --border:rgba(201,160,99,.48); --border-strong:rgba(201,160,99,.78);
-  --blue:#2F5D50; --blue-dark:#24493F; --blue-soft:#E8F0E8; --blue-line:#BED2C2;
+  --border:rgba(201,160,99,.42); --border-strong:rgba(201,160,99,.72);
+  /* 青绿 → 褐金：原来子页面靠 --blue 系列撑色，改版后统一到「墨 + 金」，不留青绿残留 */
+  --blue:#8A6A44; --blue-dark:#6B5136; --blue-soft:#FBF3E6; --blue-line:#E7CFA8;
   --amber:#B07D3A; --amber-ink:#7D5626; --amber-soft:#FBF2E2; --amber-line:#E4C99A;
-  --green:#2F5D50; --green-soft:#E8F0E8; --red:#B23A48; --red-soft:#F8E5E1;
+  --green:#7A6A4A; --green-soft:#F6F0E2; --red:#B23A48; --red-soft:#F8E5E1;
   /* ★ --brand 必须一起换：任务导轨/侧栏选中条、按钮、徽标都吃这个令牌，
-     漏掉就会在非遗主题里留下青绿色（实测办公协同截图复现）。 */
+     漏掉就会在非遗主题里留下青绿色（实测办公协同截图复现）。
+     ★ 值保持 #B23A48 不动：验收判据第 21 条硬编码了 rgb(178, 58, 72)。 */
   --brand:#B23A48; --brand-dark:#8E3A26; --brand-soft:#F7E7DF;
   --brand-line:#E4C0AC; --brand-ink:#7A2E2A;
   --font-display:"Songti SC","STSong","SimSun",serif;
 }
 /* 抽屉：丝绸底 + 同款无缝暗纹，最近会话项加蜀锦细边 */
 .feiyi-tenant .oa .drawer{
-  background:
-    url('assets/feiyi-bg-tile.png') 0 0 / 240px 240px repeat,
-    linear-gradient(180deg,#FFFDF7,#F3E9D6);
+  background:linear-gradient(180deg,#FFFDF9,#FDF6F4);
   border-right:1px solid var(--border);
 }
 .feiyi-tenant .oa .dnav-item.on{
@@ -3054,9 +3052,7 @@ body.kb-on .tabbar{display:none !important}
 }
 .feiyi-tenant .oa .collab-head .newtask:hover{background:rgba(255,253,247,.26)}
 .feiyi-tenant .oa .rail{
-  background:
-    url('assets/feiyi-bg-tile.png') 0 0 / 240px 240px repeat,
-    linear-gradient(180deg,#F7F1E3,#EFE5D2);
+  background:linear-gradient(180deg,#FBF6EF,#F7F0E4);
   border-right-color:var(--border);
 }
 .feiyi-tenant .oa .rail-item.on{
@@ -3078,9 +3074,13 @@ body.kb-on .tabbar{display:none !important}
    textarea 挤成一条缝 —— 实测 390px 下「发消息…」被压成一字一行。
    这里只留图标，状态靠 `.off` 的配色与 title 提示区分；输入框留一个可读的最小宽度。
    为什么不用 media query 藏整块：chip 是对话级开关，藏了整个功能就没了。 */
-@media (max-width:420px){
+/* 2026-12-09：新版输入框左右各留 46px 给云头端帽（原来只留 15/8px），
+   可用宽度少了一大截 —— 430px 下 textarea 被压到 64px。断点从 420 提到 560，
+   让主流手机都走「只留图标」，把宽度还给输入区。 */
+@media (max-width:560px){
   .oa .kb-chip span{display:none}
   .oa .kb-chip{padding-inline:7px}
+  .feiyi-tenant .oa .composer .box{padding-left:40px; padding-right:36px}
 }
 .oa #oaInput{min-width:64px}
 
@@ -3100,6 +3100,12 @@ body.kb-on .tabbar{display:none !important}
 @media (min-width: 1024px){
   /* ① 外壳去壳，铺满视口 */
   .phone.oa-mode{ max-width:none; width:100%; border-radius:0; box-shadow:none; border:0; }
+  /* ★ 必须显式 flex 撑满：.phone 基样式是 display:block，.oa 的 flex:1 一直是空转，
+     .oa 高度只能靠内容撑开。办公协同「暂无待审批」这类空态内容很少 ⇒ 底部露出
+     .phone 的 --bg(#f4f6fa) 淡蓝色块（实测 mobile 仿真下 100vh 与实际视口还差 120px，
+     所以不能靠 height:100%/100vh 兜底，直接让 flex 分配高度才稳）。 */
+  .phone.oa-mode{ display:flex; flex-direction:column; }
+  .phone.oa-mode .oa{ flex:1 1 auto; min-height:0; }
   /* ② OA：左导航 + 主内容两列（grid 重排，DOM 不变）
      ★ 选择器必须写成 `.phone.oa-mode .oa`：基样式里 `.phone.oa-mode .oa{display:flex}`
        的特异性 (0,3,0) 高于 `.oa`(0,1,0)，只写 .oa 会被它压住 —— 实测第一次就是这样，
@@ -3107,6 +3113,11 @@ body.kb-on .tabbar{display:none !important}
   .phone.oa-mode .oa{
     display:grid; grid-template-columns:96px minmax(0,1fr);
     grid-template-rows:var(--ab-h) minmax(0,1fr);
+    /* ★ overflow:clip 不是可选项（不能用 hidden）：.oa 内有绝对定位的浮层/坞，实测把
+       .phone 的 scrollHeight 撑到 1200（视口 900）⇒ 点 tab 时浏览器为让 tab 可见自动滚动，
+       .oa 上移、底部露出 .phone 的淡蓝 --bg。hidden 仍允许程序性 scrollTop（实测 .oa 自己
+       也会被滚 129px，把顶栏裁掉），clip 才是真正不可滚动。 */
+    overflow:clip;
   }
   .oa .appbar{ grid-column:1 / 3; grid-row:1; }
   .oa .screen{ grid-column:2; grid-row:2; min-width:0; }
@@ -3119,25 +3130,30 @@ body.kb-on .tabbar{display:none !important}
   /* 侧栏与内容区共用同一套蜀锦暗纹，避免「周围花纹不匹配」 */
   /* ★ 必须带 #oaTabs：前面 `.feiyi-tenant .oa #oaTabs` 的 ID 选择器特异度更高，
      只写 .tabbar 会被那条旧背景压住（实测侧栏仍是旧的 radial-gradient）。 */
+  /* PC 侧栏（2026-12-09 改版）：设计稿菜单图 575×904 不能直接 cover 到 96px ——
+     会只留下中间一条、把左下牡丹整朵裁掉。拆成两层：
+       · 牡丹 140×208，按 96px 宽贴底 ⇒ 96×143，整朵完整、缩放 0.686 仍清晰；
+       · 云纹 412×80，按 88px 宽贴顶 ⇒ 88×17，细到近乎发丝，正是「淡古纹」。
+     牡丹裁片**保留纸底不抠透明**，所以底色必须严格等于 #FDF6F4，否则接缝可见。 */
   .feiyi-tenant .oa #oaTabs{
     background:
-      url('assets/feiyi-bg-tile.png') 0 0 / 240px 240px repeat,
-      linear-gradient(180deg,#FBF6EC,#F3E9D6);
-    border-right-color:rgba(201,160,99,.55);
+      url('assets/feiyi-menu-peony.png') left bottom / 96px auto no-repeat,
+      url('assets/feiyi-menu-cloud.png') center top 16px / 88px auto no-repeat,
+      linear-gradient(180deg,#FFFDF9,#FDF6F4);
+    background-color:#FDF6F4;
+    border-right-color:rgba(201,160,99,.50);
   }
   /* 全屏铺底（2026-12-05 用户红框指定）：山水图直接做 .screen 的背景，
      让标题区、舞台、快捷问所在的整块内容区连成一张图，不再只在中间留方形画框。
      2026-12-05 用户要求「背景颜色不要修改」，因此不再叠加宣纸渐层，直接用原图像素；
      stage 自身改为透明，只保留装饰角花与熊猫锚点。 */
+  /* PC 内容区铺满（2026-12-05 用户红框指定，2026-12-09 换成新底图）：
+     整块内容区用同一张象牙金流线图 cover，标题区/舞台/快捷问连成一片。
+     ★ 不叠任何 linear-gradient：验收判据第 13 条要求 PC 背景无色罩。 */
   .feiyi-tenant .oa .screen{
     background:
-      url('assets/feiyi-corner-left.png') left 2px top 4px / 170px 62px no-repeat,
-      url('assets/feiyi-corner-right.png') right 2px top 4px / 170px 62px no-repeat,
-      url('assets/feiyi-corner-left-bottom.png') left 2px bottom 4px / 170px 62px no-repeat,
-      url('assets/feiyi-corner-right-bottom.png') right 2px bottom 4px / 170px 62px no-repeat,
-      /* 用户要求背景颜色不改：去掉宣纸罩色层，直接用原图像素 */
-      url('assets/feiyi-stage-shujin.jpg') center center / cover no-repeat,
-      #F7F1E3;
+      url('assets/feiyi-bg-ivory.webp') center center / cover no-repeat,
+      var(--feiyi-paper);
   }
   .feiyi-tenant .oa .feiyi-stage-bg{
     background:none; border:0;
@@ -3154,10 +3170,11 @@ body.kb-on .tabbar{display:none !important}
   /* 熊猫放大并严格居中。★ 不要再给 .robot-wrap 加 transform 动画：
      它会覆盖基样式里的 translate(-50%,-50%)，熊猫就偏右 104px（实测踩坑）。
      保留原有 waving 手臂动作与水面涟漪即可。 */
-  .feiyi-tenant .oa .robot-img.is-panda{width:112%; filter:drop-shadow(0 16px 18px rgba(47,93,80,.24))}
+  .feiyi-tenant .oa .robot-img.is-panda{width:112%; filter:drop-shadow(0 16px 18px rgba(140,100,60,.20))}
   .feiyi-tenant .oa #v-home .robot-wrap{margin-top:-40px}
   .oa .tab{ flex:0 0 auto; width:100%; height:66px; gap:4px; font-size:11px; border-radius:10px; }
-  .oa .tab.on{ background:var(--surface); }
+  /* 选中态不能是纯白：会盖住侧栏底部的牡丹（半透明让花透出来） */
+  .oa .tab.on{ background:rgba(255,253,249,.72); }
   /* 中间那颗悬浮「＋」在竖栏里不再上浮 —— 留着会盖住上一个 Tab */
   .oa .tab.fab .icw{ width:42px; height:42px; margin-top:0; border-width:0; box-shadow:none; }
   .oa .tab .cnt{ top:8px; margin-left:8px; }
