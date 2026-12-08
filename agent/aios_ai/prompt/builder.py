@@ -204,7 +204,7 @@ def build_kb_reference_block(rows: list) -> str:
     return _KB_REFERENCE_INSTRUCTION + "\n\n" + "\n\n".join(blocks)
 
 
-def build_messages(req: RunRequest, max_context: int = 0) -> list[dict]:
+def build_messages(req: RunRequest, max_context: int = 0, profile=None) -> list[dict]:
     """构造带系统提示（职责范围 / 页面 / 用户上下文）与多轮历史的消息列表。
 
     页面上下文让模型具备「所在业务页面 / 选中实体」的态势感知，对应设计中的
@@ -346,11 +346,14 @@ def build_messages(req: RunRequest, max_context: int = 0) -> list[dict]:
         "不要用你记忆里的年份或日期，也不要在回答里写出与此不符的日期。")
     # 回答风格：只划「不能答什么」不够，还要管「答多长、答什么」。
     # 规则唯一出处见 prompt/answer.rules。
-    sys_parts.extend(answer_rules(scope))
-    # 通用输出与排版规范（2026-12-06 用户给定）：rules 管「答什么」，这里管「怎么呈现」。
-    # 放在联网检索等具体内容规则之前，作为后面所有来源标注/表格/口径措辞的统一总纲；
-    # 与该模块【来源权重规则】段的 L1–L4 口径必须保持一致（两处一起改）。
-    sys_parts.extend(answer_format_rules())
+    # S1（docs/113）：显式传 profile 时按场景裁剪规则段；默认 None = 全量，逐字等价既有行为。
+    if profile is None:
+        sys_parts.extend(answer_rules(scope))
+        sys_parts.extend(answer_format_rules())
+    else:
+        from aios_ai.prompt.answer import format_rules_subset, rules_subset
+        sys_parts.extend(rules_subset(profile, scope))
+        sys_parts.extend(format_rules_subset(profile))
 
     uc = req.user_context
     if uc.username or uc.roles:

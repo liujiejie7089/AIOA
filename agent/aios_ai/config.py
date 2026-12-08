@@ -109,6 +109,10 @@ class Settings(BaseModel):
     #    sqlite:///<path>      —— 可选：单机持久化，无需外部服务
     checkpoint_url: str = Field(default="", alias="AIOS_CHECKPOINT_URL")
 
+    # S1（docs/113）提示词分层：auto=仅确定性非遗事实/统计问句用事实档；
+    # off/full=全量（逐字等价旧行为，排障用）；fact=强制事实档（仅受控评测）。
+    prompt_profile: str = Field(default="auto", alias="AIOS_PROMPT_PROFILE")
+
     # 服务监听
     host: str = Field(default="0.0.0.0", alias="HOST")
     port: int = Field(default=8000, alias="PORT")

@@ -38,6 +38,7 @@ from aios_ai.knowledge.kb import _citations_from_tool
 from aios_ai.llm import gateway
 from aios_ai.llm.upstream import UpstreamError, _post_non_stream, _post_stream
 from aios_ai.prompt.builder import build_messages
+from aios_ai.prompt.routing import choose_profile
 from aios_ai.tools import ask_user as ask_user_tool
 from aios_ai.tools import entity_clarify as entity_clarify_tool
 from aios_ai.tools import request_confirm as request_confirm_tool
@@ -698,7 +699,11 @@ async def prepare(state: dict) -> dict:
         "enabled": es.get("enabled", True),
     }
 
-    messages = build_messages(req, getattr(provider, "max_context", 0) or 0)
+    # S1（docs/113）：确定性非遗事实/统计问句只注入相关规则段；其余场景逐字等价旧行为。
+    # profile 名字进 effective_params，便于从运行日志解释本次输入词元为何变小。
+    profile = choose_profile(req)
+    effective["promptProfile"] = profile.name
+    messages = build_messages(req, getattr(provider, "max_context", 0) or 0, profile=profile)
     tool_client = ToolClient.from_request(req.user_token)
     tools = await tool_client.list_tools()
 

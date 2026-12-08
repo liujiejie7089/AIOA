@@ -370,6 +370,15 @@ services:
       AIOS_SEARCH_ALLOW_CONSENSUS: ${AIOS_SEARCH_ALLOW_CONSENSUS:-true}
       AIOS_AGGREGATE: ${AIOS_AGGREGATE:-true}
       AIOS_MCP_TIMEOUT: ${AIOS_MCP_TIMEOUT:-8}
+      # ---- S2（docs/113）问题级答案缓存：默认关闭 ----
+      # 只有在确认「问题重复率高、答案确定性、时效要求低」的场景才按需开启（如非遗盘点类）。
+      # ⚠️ 开启前必须确保答案与用户身份无关；个人额度/待办/权限类问题禁止缓存。
+      # 不透传时 agent 读 env 恒为空 ⇒ 默认关闭（安全侧），故这里给出显式键。
+      AIOS_ANSWER_CACHE_TTL: ${AIOS_ANSWER_CACHE_TTL:-0}
+      AIOS_ANSWER_CACHE_MAX: ${AIOS_ANSWER_CACHE_MAX:-512}
+      AIOS_ANSWER_CACHE_VERSION: ${AIOS_ANSWER_CACHE_VERSION:-}
+      # ---- S1（docs/113）提示词分层：auto/ off / full / fact ----
+      AIOS_PROMPT_PROFILE: ${AIOS_PROMPT_PROFILE:-auto}
       PG_DSN: ${PG_DSN:-}
       # HOST/PORT：容器内固定 0.0.0.0:8000（healthcheck 与 server 的 agent:8000 都写死），
       # 这里透传仅供本地直跑/排障对照；改端口需同步改 healthcheck 与 AIOS_AGENT_BASE_URL，故生产勿改。

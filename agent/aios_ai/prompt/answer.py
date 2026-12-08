@@ -163,6 +163,63 @@ def rules(scope: dict | None = None) -> list[str]:
     return lines
 
 
+# ---------------------------------------------------------------------------
+# S1（docs/113）提示词分层：按场景只注入相关规则段，默认仍走全量（零回归）。
+# ---------------------------------------------------------------------------
+# 设计纪律：
+#   1. `rules()` / `format_rules()` 的返回结构**不变**，任何现存调用方逐字得到同样的提示词；
+#      分层通过新增的 `*_subset()` 实现，只有显式传 profile 才生效。
+#   2. 分层只做「删段」，绝不改任何一段的文字 —— 避免与出口清洗、哨兵断言口径漂移。
+#   3. 安全底线（事实来源白名单、输出禁止清单、L1-L4 来源规则）在**所有** profile 中都保留，
+#      不允许为了省词元把它们裁掉。
+from dataclasses import dataclass
+
+#: 规则段标记：出现在段首的【...】里，用于分层选择。
+_PROFILE_CORE_KEEP = ("事实来源白名单", "输出禁止清单", "来源统一规则", "三类口径")
+
+
+@dataclass(frozen=True)
+class PromptProfile:
+    """提示词分层配置。
+
+    ``drop`` 中的标记命中的规则段会被跳过；``keep`` 为空表示保留全部。
+    只在 ``build_messages(..., profile=...)`` 显式传入时生效。
+    """
+
+    name: str = "full"
+    drop: tuple[str, ...] = ()
+
+    def keeps(self, rule: str) -> bool:
+        if not self.drop:
+            return True
+        # 核心安全段无论 drop 写了什么都必须保留。
+        if any(k in rule for k in _PROFILE_CORE_KEEP):
+            return True
+        return not any(marker in rule for marker in self.drop)
+
+
+#: 预置 profile：事实/统计问答可裁掉「图片搜索」等长段，省下可观输入词元。
+FACT_PROFILE = PromptProfile(
+    name="fact",
+    drop=("图片必须真的放出来", "web_image_search", "补充建议", "阅读适配目标"),
+)
+FULL_PROFILE = PromptProfile(name="full")
+
+
+def rules_subset(profile: PromptProfile | None = None, scope: dict | None = None) -> list[str]:
+    """:func:`rules` 的分层版本。profile=None/full 时与 `rules(scope)` 完全一致。"""
+    if profile is None or profile.name == "full":
+        return rules(scope)
+    return [r for r in rules(scope) if profile.keeps(r)]
+
+
+def format_rules_subset(profile: PromptProfile | None = None) -> list[str]:
+    """:func:`format_rules` 的分层版本。profile=None/full 时与 `format_rules()` 完全一致。"""
+    if profile is None or profile.name == "full":
+        return format_rules()
+    return [r for r in format_rules() if profile.keeps(r)]
+
+
 def format_rules() -> list[str]:
     """【通用输出与排版规范】→ 系统提示行（2026-12-06 用户给定，全场景通用）。
 
