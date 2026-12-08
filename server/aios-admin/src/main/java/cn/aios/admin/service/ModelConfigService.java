@@ -47,6 +47,13 @@ public class ModelConfigService {
     /** 连通性校验超时：足够覆盖一次真实握手，又不至于让管理端按钮一直转圈。 */
     private static final Duration CHECK_TIMEOUT = Duration.ofSeconds(15);
 
+    /**
+     * 模型拉取超时：必须显著大于 agent 侧 /models/discover 的 20s（连接 8s）。
+     * 2026-12-08 之前两侧同为 15s，agent 还在等厂商回包时 Java 已断，
+     * 前端只看到「拉取失败：agent 不可达」—— 用户反复重试也没用。
+     */
+    private static final Duration DISCOVER_TIMEOUT = Duration.ofSeconds(45);
+
     private static final List<ModelPreset> PRESETS = List.of(
             // 2026-11-04：候选里原来的 MiniMax-Text-01 / MiniMax-M1 / abab6.5s-chat 已被厂商下线
             // （实测 /models 对这三个都回 404 not_found_error），新手照候选填就会在第一次对话里炸。
@@ -606,6 +613,7 @@ public class ModelConfigService {
         }
         String body = "{" +
                 "\"providerType\":" + quote(nullToEmpty(providerType)) +
+                ",\"providerKey\":" + quote(nullToEmpty(providerType)) +
                 ",\"baseUrl\":" + quote(base) +
                 ",\"apiKey\":" + quote(nullToEmpty(apiKey)) +
                 ",\"apiKeyEnv\":" + quote(nullToEmpty(apiKeyEnv)) + "}";
@@ -615,7 +623,7 @@ public class ModelConfigService {
                     .uri(URI.create(agentBaseUrl + "/internal/v1/models/discover"))
                     .header("Authorization", serviceAuthHeader())
                     .header("Content-Type", "application/json")
-                    .timeout(CHECK_TIMEOUT)
+                    .timeout(DISCOVER_TIMEOUT)
                     .POST(HttpRequest.BodyPublishers.ofString(body))
                     .build();
             HttpResponse<String> resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
@@ -637,10 +645,21 @@ public class ModelConfigService {
                     .toList();
             return new DiscoverResult(data.path("ok").asBoolean(false), models,
                     data.path("message").asText(""), cost, details);
+        } catch (java.net.http.HttpTimeoutException e) {
+            log.warn("model discover timeout: base={} agent={}", base, agentBaseUrl);
+            return new DiscoverResult(false, List.of(),
+                    "拉取超时：agent 在 45 秒内未返回模型列表，请稍后重试；也可直接在下方手填模型名",
+                    System.currentTimeMillis() - start);
+        } catch (java.net.ConnectException e) {
+            log.warn("model discover agent unreachable: base={} agent={}", base, agentBaseUrl);
+            return new DiscoverResult(false, List.of(),
+                    "拉取失败：agent 服务不可达（" + agentBaseUrl + "），请确认后端 agent 已启动",
+                    System.currentTimeMillis() - start);
         } catch (Exception e) {
             log.warn("model discover failed: base={} exc={}", base, e.getMessage());
             return new DiscoverResult(false, List.of(),
-                    "拉取失败：agent 不可达（" + agentBaseUrl + "）——" + nullToEmpty(e.getMessage()),
+                    "拉取失败：请求 agent 时出错（" + nullToEmpty(e.getMessage())
+                            + "），可直接在下方手填模型名",
                     System.currentTimeMillis() - start);
         }
     }

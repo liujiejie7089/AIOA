@@ -335,43 +335,58 @@
             <el-option v-for="e in apiKeyEnvOptions" :key="e" :value="e" :label="e" />
           </el-select>
         </el-form-item>
-        <el-form-item label="温度 temperature（越低越确定）">
+        <el-form-item label="回答风格（严谨 ←→ 个性化）">
           <el-select v-model="modelDialog.form.temperature" style="width: 100%">
             <el-option v-for="v in sel.temperature" :key="'t' + v" :value="v"
-                       :label="v === 0.3 ? '0.3（推荐 · 均衡）' : String(v)" />
+                       :label="paramLabel('temperature', v)" />
           </el-select>
+          <div style="color: var(--el-text-color-secondary); font-size: 12px">
+            技术参数 temperature。越靠「严谨」越贴着资料答，越靠「个性化」越爱自由发挥；查资料建议「均衡」。
+          </div>
         </el-form-item>
-        <el-form-item label="核采样 top_p（不下发 = 沿用供应商默认）">
+        <el-form-item label="用词范围（保守 ←→ 多样）">
           <el-select v-model="modelDialog.form.topP" style="width: 100%">
             <el-option v-for="v in sel.topP" :key="'p' + String(v)" :value="v"
-                       :label="v === null ? '不下发（沿用供应商默认）' : String(v)" />
+                       :label="paramLabel('topP', v)" />
           </el-select>
+          <div style="color: var(--el-text-color-secondary); font-size: 12px">
+            技术参数 top_p。不确定可留「跟随供应商默认」，不要与回答风格同时调到极端。
+          </div>
         </el-form-item>
-        <el-form-item label="单次输出上限 max_tokens">
+        <el-form-item label="回答长度（短答 ←→ 长文）">
           <el-select v-model="modelDialog.form.maxTokens" style="width: 100%">
             <el-option v-for="v in sel.maxTokens" :key="'mt' + v" :value="v"
-                       :label="v === 0 ? '0（不下发）' : String(v)" />
+                       :label="paramLabel('maxTokens', v)" />
           </el-select>
+          <div style="color: var(--el-text-color-secondary); font-size: 12px">
+            技术参数 max_tokens，指单次最多生成多少字（词元）。太小会答一半就断。
+          </div>
         </el-form-item>
-        <el-form-item label="话题新颖度惩罚 presence_penalty（-2~2）">
+        <el-form-item label="话题聚焦（专注 ←→ 爱拓展）">
           <el-select v-model="modelDialog.form.presencePenalty" style="width: 100%">
-            <el-option v-for="v in sel.presencePenalty" :key="'pp' + v" :value="v" :label="String(v)" />
+            <el-option v-for="v in sel.presencePenalty" :key="'pp' + v" :value="v"
+                       :label="paramLabel('presencePenalty', v)" />
           </el-select>
         </el-form-item>
-        <el-form-item label="词频惩罚 frequency_penalty（-2~2，抑制复读）">
-          <el-select v-model="modelDialog.form.frequencyPenalty" style="width: 100%">
-            <el-option v-for="v in sel.frequencyPenalty" :key="'fp' + v" :value="v" :label="String(v)" />
+        <el-form-item label="重复抑制（不干预 ←→ 强抑制）">
+          <el-select v-model="modelDialog.form.frequencyPenalty" :key="'fpSel'" style="width: 100%">
+            <el-option v-for="v in sel.frequencyPenalty" :key="'fp' + v" :value="v"
+                       :label="paramLabel('frequencyPenalty', v)" />
           </el-select>
         </el-form-item>
-        <el-form-item label="最大上下文长度（token）">
+        <el-form-item label="可记住的上下文（短 ←→ 长）">
           <el-select v-model="modelDialog.form.maxContext" style="width: 100%">
             <el-option v-for="v in sel.maxContext" :key="'mc' + v" :value="v"
-                       :label="v === 0 ? '0（不限制）' : String(v)" />
+                       :label="paramLabel('maxContext', v)" />
           </el-select>
+          <div style="color: var(--el-text-color-secondary); font-size: 12px">
+            技术参数 max_context。越大能记住越长的对话，但输入变长会明显变慢、也更贵。
+          </div>
         </el-form-item>
-        <el-form-item label="请求超时（秒）">
+        <el-form-item label="等待超时（快失败 ←→ 慢等待）">
           <el-select v-model="modelDialog.form.timeoutSeconds" style="width: 100%">
-            <el-option v-for="v in sel.timeoutSeconds" :key="'to' + v" :value="v" :label="v + ' 秒'" />
+            <el-option v-for="v in sel.timeoutSeconds" :key="'to' + v" :value="v"
+                       :label="paramLabel('timeoutSeconds', v)" />
           </el-select>
         </el-form-item>
         <el-form-item label="重试次数（含首次，仅对可重试错误生效）">
@@ -676,50 +691,39 @@ const historyDialog = reactive({
 })
 
 /* ---------------------------------------------------------------------------
- * 市面常用模型名（2026-11-27 扩充）：后端 PRESETS 给的是该账号实测可用的基础候选，
- * 这里再补一批各家公开常用的模型名，用户直接从下拉选，不必手输。
- * 与 H5 的 PROVIDER_CATALOG 同源：厂家上新时两处一起加一个名字即可，不用改后端代码。
- * 注：候选名不等于「该账号一定已开通」，最终以平台「校验」结果为准。
+ * 市面常用模型名：必须与 user-client/index.html 的 PROVIDER_CATALOG、后端
+ * ModelConfigService.PRESETS 三处同源。2026-12-08 前这里私自多写了
+ * deepseek-coder / deepseek-v3（DeepSeek 从不提供这两个名字）和已下线的
+ * doubao-seed-1.6 / doubao-pro-32k，用户照候选配必然 404。
+ * 注：候选存≠账号已开通，最终以「校验」或「一键拉取」结果为准；私有部署继续手输。
  * ------------------------------------------------------------------------- */
 const COMMON_MODELS: Record<string, string[]> = {
-  deepseek: ['deepseek-chat', 'deepseek-reasoner', 'deepseek-coder', 'deepseek-v3'],
-  dashscope: ['qwen-plus', 'qwen-max', 'qwen-turbo', 'qwen-long', 'qwen3-max',
-    'qwen-plus-latest', 'qwen-max-latest', 'qwq-plus', 'qwen2.5-72b-instruct',
-    'qwen3-235b-a22b', 'qwen-vl-max'],
+  deepseek: ['deepseek-chat', 'deepseek-reasoner'],
+  dashscope: ['qwen-plus', 'qwen-max', 'qwen-turbo', 'qwen-long', 'qwen3-max'],
   moonshot: ['kimi-k3', 'kimi-k3.1-pro'],
-  zhipu: ['glm-4.6', 'glm-4.5', 'glm-4-plus', 'glm-4-air', 'glm-4-flash',
-    'glm-4.5-air', 'glm-4.5-x', 'glm-z1-air'],
+  zhipu: ['glm-4.6', 'glm-4-plus', 'glm-4-air', 'glm-4-flash'],
   minimax: ['MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2.7-highspeed',
     'MiniMax-M2.5', 'MiniMax-M2.5-highspeed', 'MiniMax-M2.1', 'MiniMax-M2.1-highspeed', 'MiniMax-M2'],
-  // 火山方舟：候选名取自该 Key 的 /v3/models 真实返回（2026-11-27 实测），
-  // 不再是已下线的 doubao-seed-1.6 / doubao-pro-32k 这类旧预设名。
+  // 火山方舟：9 个均取自该 Key 的 /v3/models 真实返回（2026-11-27 实测）。
   ark: ['doubao-seed-2-1-pro-260915', 'doubao-seed-2-1-lite-260915',
     'doubao-seed-2-1-turbo-260628', 'doubao-seed-2-0-pro-260215',
     'doubao-seed-2-0-lite-260428', 'doubao-seed-2-0-mini-260428',
-    'doubao-seed-character-251128', 'doubao-seed-evolving', 'doubao-smart-router-250928',
-    'deepseek-v4-flash-ga-260731', 'glm-5-2-260617', 'kimi-k3-1-pro-261024',
-    'qwen3-32b-20250429', 'doubao-seed-1.6', 'doubao-pro-32k', 'doubao-lite-32k'],
-  hunyuan: ['hunyuan-turbos-latest', 'hunyuan-turbo', 'hunyuan-pro', 'hunyuan-standard',
-    'hunyuan-large', 'hunyuan-a13b', 'hunyuan-t1-latest'],
-  spark: ['4.0Ultra', 'generalv3.5', 'lite', 'max-32k', 'pro-128k'],
-  baichuan: ['Baichuan4-Turbo', 'Baichuan4', 'Baichuan3-Turbo', 'Baichuan2-Turbo'],
-  yi: ['yi-lightning', 'yi-large', 'yi-medium', 'yi-vision'],
-  stepfun: ['step-2-16k', 'step-1-256k', 'step-1-8k', 'step-2-mini'],
-  siliconflow: ['deepseek-ai/DeepSeek-V3', 'deepseek-ai/DeepSeek-R1',
-    'Qwen/Qwen2.5-72B-Instruct', 'Qwen/Qwen3-8B', 'Pro/Llama-3.3-70B-Instruct'],
-  openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-4.1-nano',
-    'o3-mini', 'o4-mini', 'gpt-5', 'gpt-5-mini'],
-  gemini: ['gemini-2.0-flash', 'gemini-2.5-pro', 'gemini-2.5-flash',
-    'gemini-2.5-flash-lite', 'gemini-1.5-pro', 'gemini-1.5-flash'],
-  openrouter: ['openai/gpt-4o-mini', 'anthropic/claude-3.5-sonnet', 'anthropic/claude-sonnet-4',
-    'google/gemini-2.0-flash-001', 'deepseek/deepseek-chat', 'qwen/qwen-2.5-72b-instruct'],
-  groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b', 'qwen/qwen3-32b'],
-  mistral: ['mistral-large-latest', 'mistral-small-latest', 'mistral-medium-latest', 'open-mistral-nemo'],
-  xai: ['grok-2-latest', 'grok-beta', 'grok-3', 'grok-3-mini', 'grok-4'],
-  vllm: ['Qwen2.5-7B-Instruct', 'Qwen2.5-14B-Instruct', 'Qwen2.5-32B-Instruct', 'Qwen2.5-72B-Instruct'],
-  ollama: ['qwen2.5:7b', 'qwen2.5:14b', 'qwen3:8b', 'llama3.1:8b', 'llama3.3:70b'],
-  custom: ['qwen-plus', 'deepseek-chat', 'gpt-4o-mini', 'glm-4-flash', 'kimi-k3',
-    'doubao-seed-2-1-pro-260915'],
+    'doubao-seed-character-251128', 'doubao-seed-evolving', 'doubao-smart-router-250928'],
+  hunyuan: ['hunyuan-turbos-latest', 'hunyuan-turbo', 'hunyuan-pro'],
+  spark: ['4.0Ultra', 'generalv3.5', 'lite'],
+  baichuan: ['Baichuan4-Turbo', 'Baichuan4', 'Baichuan3-Turbo'],
+  yi: ['yi-lightning', 'yi-large', 'yi-medium'],
+  stepfun: ['step-2-16k', 'step-1-256k', 'step-1-8k'],
+  siliconflow: ['deepseek-ai/DeepSeek-V3', 'Qwen/Qwen2.5-72B-Instruct', 'Pro/Llama-3.3-70B-Instruct'],
+  openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
+  gemini: ['gemini-2.0-flash', 'gemini-1.5-pro', 'gemini-1.5-flash'],
+  openrouter: ['openai/gpt-4o-mini', 'anthropic/claude-3.5-sonnet', 'google/gemini-2.0-flash-001'],
+  groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+  mistral: ['mistral-large-latest', 'mistral-small-latest'],
+  xai: ['grok-2-latest', 'grok-beta'],
+  vllm: ['Qwen2.5-7B-Instruct', 'Qwen2.5-14B-Instruct', 'Qwen2.5-32B-Instruct'],
+  ollama: ['qwen2.5:7b', 'qwen2.5:14b', 'llama3.1:8b'],
+  custom: ['qwen-plus', 'deepseek-chat', 'gpt-4o-mini', 'glm-4-flash', 'kimi-k3'],
 }
 
 /** 当前所选厂商的常用模型名候选：后端预设 + 前端常用名，去重后供下拉选择。 */
@@ -771,6 +775,62 @@ const sel = computed(() => ({
   maxContext: withCurrent(NUM_OPTIONS.maxContext, modelDialog.form.maxContext),
   timeoutSeconds: withCurrent(NUM_OPTIONS.timeoutSeconds, modelDialog.form.timeoutSeconds),
 }))
+
+/**
+ * 技术参数 → 人话档位（2026-12-08）：**只改展示 label，不改 value**。
+ * 管理员不必知道 temperature / top_p 是什么；保存、热更新、下发给 agent 的值原样不动。
+ * 老配置里不在预设档位的值（withCurrent 临时插到最前）回退成裸值，保证不丢。
+ */
+const PARAM_LABEL: Record<string, Record<string, string>> = {
+  temperature: {
+    '0': '0 · 极严谨（几乎逐字照资料）',
+    '0.1': '0.1 · 严谨',
+    '0.2': '0.2 · 偏严谨',
+    '0.3': '0.3 · 推荐 · 均衡（准确又自然）',
+    '0.5': '0.5 · 略灵活',
+    '0.7': '0.7 · 个性化（表达更放开）',
+    '1': '1.0 · 创造性强',
+    '1.3': '1.3 · 发散（容易跑题）',
+    '1.5': '1.5 · 很发散',
+    '2': '2.0 · 极发散（不建议用于查资料）',
+  },
+  topP: {
+    'null': '跟随供应商默认（推荐）',
+    '0.1': '0.1 · 极保守', '0.3': '0.3 · 保守', '0.5': '0.5 · 偏保守',
+    '0.7': '0.7 · 均衡偏稳', '0.8': '0.8 · 均衡', '0.9': '0.9 · 推荐 · 多样',
+    '0.95': '0.95 · 开放', '1': '1.0 · 全部候选',
+  },
+  maxTokens: {
+    '0': '0 · 不限制（推荐）', '512': '512 · 极简（一两句）', '1024': '1024 · 简短',
+    '2048': '2048 · 中等', '4096': '4096 · 标准回答', '8192': '8192 · 较长（报告/清单）',
+    '16384': '16384 · 长文', '32768': '32768 · 超长（更慢）', '65536': '65536 · 极长（最慢）',
+  },
+  presencePenalty: {
+    '-2': '-2 · 强聚焦（只谈已提到的）', '-1': '-1 · 偏聚焦', '-0.5': '-0.5 · 略聚焦',
+    '0': '0 · 不干预（推荐）', '0.5': '0.5 · 略拓展', '1': '1 · 偏拓展',
+    '2': '2 · 强拓展（容易跑题）',
+  },
+  frequencyPenalty: {
+    '-2': '-2 · 允许重复', '-1': '-1 · 略允许重复', '-0.5': '-0.5 · 轻微',
+    '0': '0 · 不干预（推荐）', '0.5': '0.5 · 轻度抑制复读',
+    '1': '1 · 中度抑制复读', '2': '2 · 强抑制复读',
+  },
+  maxContext: {
+    '0': '0 · 不限制（按模型上限）', '4096': '4096 · 很短（快）', '8192': '8192 · 短',
+    '16384': '16384 · 中等', '32768': '32768 · 推荐', '65536': '65536 · 长',
+    '131072': '131072 · 很长（更慢更贵）', '200000': '200000 · 超长',
+    '1000000': '1000000 · 极长（最慢最贵）',
+  },
+  timeoutSeconds: {
+    '15': '15 秒 · 快失败', '30': '30 秒 · 偏快', '60': '60 秒 · 推荐',
+    '90': '90 秒 · 偏慢', '120': '120 秒 · 复杂问题', '180': '180 秒 · 很慢',
+    '300': '300 秒 · 极慢', '600': '600 秒 · 排障用',
+  },
+}
+function paramLabel(kind: string, v: number | null): string {
+  const key = String(v)
+  return PARAM_LABEL[kind]?.[key] ?? key
+}
 
 /** 模型标识：只能从平台预设里选；老配置的自定义 key 也临时列出，避免编辑时显示空白。 */
 const providerKeyOptions = computed(() => {

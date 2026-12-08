@@ -433,6 +433,33 @@ def _describe_upstream(status: int, body: str, model: str | None = None) -> str:
     return f"{payload['message']}（HTTP {status}）：{payload['suggestion']}"
 
 
+def _describe_discover_error(exc: BaseException) -> str:
+    """模型拉取传输失败 → 人话 + 下一步；原始异常只进日志，不外发。
+
+    2026-12-08：旧版所有异常都回「请检查接入地址与网络是否正常，或稍后重试」，
+    DNS 错、连接拒绝、超时、代理拦截、非 JSON 返回全都同一句，管理员无从下手。
+    这里按 httpx 异常类型细分，并始终给「可直接手填模型名」这条兜底路径
+    （部分厂商根本不提供 OpenAI 兼容的 /models 端点）。
+    """
+    import httpx
+
+    if isinstance(exc, httpx.TimeoutException):
+        return ("厂商接入地址在 20 秒内未返回 /models（连接 8 秒）。"
+                "请确认地址正确、网络可达；若厂商不提供模型列表端点，可直接手填模型名。")
+    if isinstance(exc, httpx.ConnectError):
+        text = str(exc).lower()
+        if "resolution" in text or "dns" in text or "nodename" in text or "name or service" in text:
+            return "接入地址域名无法解析，请检查地址拼写与 DNS 配置。"
+        return "无法连接接入地址，请确认域名/端口正确、服务已启动且容器可出网。"
+    if isinstance(exc, httpx.ProxyError):
+        return "代理转发失败：请确认该接入地址不需要走代理，或检查代理配置。"
+    if isinstance(exc, httpx.UnsupportedProtocol):
+        return "接入地址协议不受支持，请使用 http:// 或 https:// 开头的地址。"
+    if isinstance(exc, (json.JSONDecodeError, ValueError)):
+        return "厂商返回的不是 JSON 模型列表（可能不是 OpenAI 兼容 /models 端点），可直接手填模型名。"
+    return f"拉取模型时发生传输错误（{type(exc).__name__}），请稍后重试或直接手填模型名。"
+
+
 @app.post("/internal/v1/models/discover")
 async def discover_models(payload: dict) -> dict:
     """管理端「一键拉取厂商模型」：用弹窗现填的 baseUrl / 密钥调厂商 `/models`。
@@ -455,7 +482,9 @@ async def discover_models(payload: dict) -> dict:
     env_name = str(payload.get("apiKeyEnv") or "").strip()
     if not api_key and env_name:
         api_key = os.environ.get(env_name, "").strip()
-    provider_key = str(payload.get("providerKey") or payload.get("key") or "").strip()
+    # Java 侧 discoverModels 传的是 providerType；三种别名都收，避免密钥兜底失效。
+    provider_key = str(payload.get("providerKey") or payload.get("providerType")
+                       or payload.get("key") or "").strip()
     if not api_key and provider_key:
         provider = get_provider(provider_key)
         if provider is not None:
@@ -465,17 +494,54 @@ async def discover_models(payload: dict) -> dict:
 
     started = time.time()
     try:
-        async with httpx.AsyncClient(timeout=15) as client_http:
+        # 2026-12-08：Java 侧 discover 超时 45s、这里 20s（连接 8s）。两侧不能同为 15s，
+        # 否则 Java 先断，agent 即使随后成功返回，用户也只看到「agent 不可达」。
+        def _secs(name: str, default: float) -> float:
+            try:
+                return max(1.0, float(os.environ.get(name, "") or default))
+            except ValueError:
+                return default
+
+        timeout_s = _secs("AIOS_MODEL_DISCOVER_TIMEOUT", 20)
+        connect_s = _secs("AIOS_MODEL_DISCOVER_CONNECT_TIMEOUT", 8)
+        # 本机/容器常带 HTTP_PROXY；httpx 默认 trust_env=True 会把厂商请求悄悄送进代理。
+        # 默认直连，仅显式打开时走系统代理（AIOS_MODEL_DISCOVER_TRUST_ENV=1）。
+        trust_env = os.environ.get("AIOS_MODEL_DISCOVER_TRUST_ENV", "").strip().lower() in (
+            "1", "true", "yes")
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(timeout_s, connect=connect_s), trust_env=trust_env,
+        ) as client_http:
             resp = await client_http.get(
                 base + "/models",
                 headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
             )
         cost = int((time.time() - started) * 1000)
+        if resp.status_code == 404:
+            # 部分厂商（含自建网关）只有 chat/completions，没有 /models。
+            # 这不是「配置失败」，不该让人以为 Key 或网络有问题。
+            return {"ok": False, "models": [], "latency_ms": cost,
+                    "message": "该地址不提供 OpenAI 兼容的 /models 端点（HTTP 404）；"
+                               "不影响配置，请在「后端模型名称」直接输入厂商控制台里的模型名。"}
         if resp.status_code != 200:
             return {"ok": False, "models": [], "latency_ms": cost,
                     "message": _describe_upstream(resp.status_code, resp.text or "")}
-        data = resp.json()
-        rows = data.get("data") or data.get("models") or [] if isinstance(data, dict) else []
+        try:
+            data = resp.json()
+        except ValueError:
+            return {"ok": False, "models": [], "latency_ms": cost,
+                    "message": "厂商返回的不是 JSON 模型列表（可能不是 OpenAI 兼容 /models 端点），"
+                               "可直接手填模型名。"}
+        if isinstance(data, dict):
+            rows = data.get("data") or data.get("models") or []
+            # 少数网关包一层 {"data": {"models": [...]}}
+            if isinstance(rows, dict):
+                rows = rows.get("models") or rows.get("data") or []
+        elif isinstance(data, list):
+            rows = data
+        else:
+            rows = []
+        if not isinstance(rows, list):
+            rows = []
         models: list[str] = []
         for row in rows:
             mid = row if isinstance(row, str) else (
@@ -485,13 +551,18 @@ async def discover_models(payload: dict) -> dict:
                 mid = str(mid).removeprefix("models/").strip()
                 if mid and mid not in models:
                     models.append(mid)
+        if not models:
+            return {"ok": True, "models": [], "latency_ms": cost,
+                    "message": "厂商 /models 返回空列表：该账号可能未开通模型，或返回格式不标准；"
+                               "可直接手填模型名。"}
         return {"ok": True, "models": models, "latency_ms": cost,
                 "message": f"已拉取 {len(models)} 个模型"}
     except Exception as exc:  # noqa: BLE001
         cost = int((time.time() - started) * 1000)
-        logger.warning("model discover failed: base=%s exc=%s", base, exc)
+        logger.warning("model discover failed: base=%s exc=%s", base,
+                       errors.mask_secrets(str(exc)[:300]))
         return {"ok": False, "models": [], "latency_ms": cost,
-                "message": "拉取失败：请检查接入地址与网络是否正常，或稍后重试"}
+                "message": _describe_discover_error(exc)}
 
 
 @app.post("/internal/v1/models/apply")

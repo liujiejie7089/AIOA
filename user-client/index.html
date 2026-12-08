@@ -13059,9 +13059,33 @@ var MF_NUM = {
 var MF_NUM_HINT = {
   temp: '跟随平台', topP: '不下发', maxTok: '不下发', timeout: '跟随平台', retry: '跟随平台'
 };
-function mfNumOptions(list, hint){
+/* 2026-12-08：技术参数 → 人话档位。**只改下拉文案，value 与保存/下发链路不变。**
+   老配置里不在档位里的值回退成裸值，不会丢。 */
+var MF_NUM_LABEL = {
+  temp: {'0':'0 · 极严谨（逐字照资料）','0.1':'0.1 · 严谨','0.2':'0.2 · 偏严谨',
+         '0.3':'0.3 · 推荐 · 均衡（准确又自然）','0.5':'0.5 · 略灵活',
+         '0.7':'0.7 · 个性化（表达更放开）','1':'1.0 · 创造性强',
+         '1.3':'1.3 · 发散（容易跑题）','1.5':'1.5 · 很发散',
+         '2':'2.0 · 极发散（不建议用于查资料）'},
+  topP: {'':'跟随平台','0.1':'0.1 · 极保守','0.3':'0.3 · 保守','0.5':'0.5 · 偏保守',
+         '0.7':'0.7 · 均衡偏稳','0.8':'0.8 · 均衡','0.9':'0.9 · 推荐 · 多样',
+         '0.95':'0.95 · 开放','1':'1.0 · 全部候选'},
+  maxTok: {'':'跟随平台','512':'512 · 极简（一两句）','1024':'1024 · 简短',
+           '2048':'2048 · 中等','4096':'4096 · 标准回答','8192':'8192 · 较长（报告/清单）',
+           '16384':'16384 · 长文','32768':'32768 · 超长（更慢）','65536':'65536 · 极长（最慢）'},
+  timeout: {'':'跟随平台','15':'15 秒 · 快失败','30':'30 秒 · 偏快','60':'60 秒 · 推荐',
+            '90':'90 秒 · 偏慢','120':'120 秒 · 复杂问题','180':'180 秒 · 很慢',
+            '300':'300 秒 · 极慢','600':'600 秒 · 排障用'},
+  retry: {'':'跟随平台','1':'1 次 · 不重试','2':'2 次','3':'3 次 · 推荐',
+          '4':'4 次','5':'5 次 · 失败要等很久'}
+};
+function mfNumOptions(list, hint, kind){
+  var labels = MF_NUM_LABEL[kind] || {};
   return list.map(function(v){
-    return '<option value="'+esc(v)+'">'+(v === '' ? '留空 = ' + (hint || '跟随平台') : v)+'</option>';
+    var k = String(v);
+    var text = Object.prototype.hasOwnProperty.call(labels, k)
+      ? labels[k] : (v === '' ? '留空 = ' + (hint || '跟随平台') : k);
+    return '<option value="'+esc(v)+'">'+esc(text)+'</option>';
   }).join('');
 }
 /* 自建/本地网关的常见地址：私网部署的用户没有公网域名，只给厂商云地址等于逼他手打 */
@@ -13124,11 +13148,11 @@ function modelCreateHtml(){
       '<div class="mod-adv-body">' +
         '<label>接口地址<select id="mfBase">'+mfBaseOptions(c0)+'</select></label>' +
         '<label>模型名<div id="mfModelWrap">'+mfModelField(Object.keys(PROVIDER_CATALOG)[0], c0)+'</div></label>' +
-        '<label>温度 temperature<select id="mfTemp">'+mfNumOptions(MF_NUM.temp, MF_NUM_HINT.temp)+'</select></label>' +
-        '<label>核采样 top_p<select id="mfTopP">'+mfNumOptions(MF_NUM.topP, MF_NUM_HINT.topP)+'</select></label>' +
-        '<label>单次输出上限 max_tokens<select id="mfMaxTok">'+mfNumOptions(MF_NUM.maxTok, MF_NUM_HINT.maxTok)+'</select></label>' +
-        '<label>请求超时（秒）<select id="mfTimeout">'+mfNumOptions(MF_NUM.timeout, MF_NUM_HINT.timeout)+'</select></label>' +
-        '<label>重试次数（含首次）<select id="mfRetry">'+mfNumOptions(MF_NUM.retry, MF_NUM_HINT.retry)+'</select></label>' +
+        '<label>回答风格（严谨 ←→ 个性化）<select id="mfTemp">'+mfNumOptions(MF_NUM.temp, MF_NUM_HINT.temp, 'temp')+'</select></label>' +
+        '<label>用词范围（保守 ←→ 多样）<select id="mfTopP">'+mfNumOptions(MF_NUM.topP, MF_NUM_HINT.topP, 'topP')+'</select></label>' +
+        '<label>回答长度（短答 ←→ 长文）<select id="mfMaxTok">'+mfNumOptions(MF_NUM.maxTok, MF_NUM_HINT.maxTok, 'maxTok')+'</select></label>' +
+        '<label>等待超时（快失败 ←→ 慢等待）<select id="mfTimeout">'+mfNumOptions(MF_NUM.timeout, MF_NUM_HINT.timeout, 'timeout')+'</select></label>' +
+        '<label>重试次数（含首次）<select id="mfRetry">'+mfNumOptions(MF_NUM.retry, MF_NUM_HINT.retry, 'retry')+'</select></label>' +
         '<label class="mod-switch"><input id="mfStream" type="checkbox" checked> 流式输出（关掉走非流式，兼容不支持的网关）</label>' +
       '</div>' +
     '</details>' +
