@@ -24,6 +24,7 @@ checkpointer 落盘，等 ``resume(run_id, answer)`` 取回后继续。
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -74,8 +75,16 @@ async def resume(run_id: str, answer: Any, seq_start: int = FIRST_SEQ) -> AsyncI
     # 赋值，传 None 时该赋值不执行，紧接着的 `if not writes and not resume_is_map` 抛
     # UnboundLocalError（MODEL_STREAM_ERROR，run 直接失败）。用户「关掉表单卡/不选」时
     # Java 侧透传的就是 null ⇒ 必须在此归一，否则一次放弃澄清就把整轮对话打成失败。
-    async for event in _stream(compiled, Command(resume=_RESUME_NO_ANSWER if answer is None else answer),
-                              config, seq_start, run_id):
+    #
+    # ★ 墙钟起点必须重置（2026-12-08 真机 run_20261208150511_609711）：
+    #   nodes._clock() 从 state["started_at"] 重建 WallClock，而 checkpointer 恢复的是
+    #   **首轮**的 started_at。于是「首轮推理耗时 + 用户看澄清卡思考的几十秒」全被计入同一
+    #   120s 预算，resume 可用的时间所剩无几，多跑两轮就撞 WALL_TIME_EXCEEDED。
+    #   墙钟护栏的语义应是「单次连续执行的机器时间」，不该把人类等待写进预算。
+    #   用 Command.update 把 started_at 覆盖成当前时刻，让续跑重新拿到完整预算。
+    resume_value = _RESUME_NO_ANSWER if answer is None else answer
+    resume_cmd = Command(resume=resume_value, update={"started_at": time.monotonic()})
+    async for event in _stream(compiled, resume_cmd, config, seq_start, run_id):
         yield event
 
 

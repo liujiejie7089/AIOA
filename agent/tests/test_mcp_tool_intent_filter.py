@@ -95,3 +95,33 @@ def test_cultural_eco_reserve_question_is_recognized_as_scfy():
     kept, hint = filter_mcp_tools_by_intent(tools, "四川有哪些文化生态保护区？")
     assert [t["function"]["name"] for t in kept] == ["mcp__scfy__eco_overview"]
     assert "eco" in hint
+
+
+def test_concrete_heritage_entities_narrow_tools(monkeypatch):
+    """2026-12-08（run_20261208150511_609711）：问「传承人是照片」「彩灯相关的」时
+    detect_mcp_intent 旧版返回空集 ⇒ 111 工具全量入模 + reasoner 多轮超时。
+    具体非遗实体词必须命中 scfy 域并按族二次收窄。
+    """
+    tools = [_tool("get_my_quota"),
+             _tool("mcp__scfy__inheritor_count_by_area"),
+             _tool("mcp__scfy__project_area_summary"),
+             _tool("mcp__scfy__shop_pie_and_stores"),
+             _tool("mcp__qq_mail__list_messages")]
+
+    # 传承人 → inheritor 族（不含「非遗」二字也要命中）
+    assert "scfy" in detect_mcp_intent("传承人是照片")
+    kept, hint = filter_mcp_tools_by_intent(tools, "传承人是照片")
+    names = [t["function"]["name"] for t in kept]
+    assert "mcp__scfy__inheritor_count_by_area" in names
+    assert "mcp__scfy__shop_pie_and_stores" not in names
+    assert "mcp__qq_mail__list_messages" not in names
+    assert "inheritor" in hint
+
+    # 彩灯/灯会 → project 族（澄清答案「彩灯相关的」同样要命中）
+    assert "scfy" in detect_mcp_intent("彩灯相关的")
+    kept, hint = filter_mcp_tools_by_intent(tools, "彩灯相关的")
+    names = [t["function"]["name"] for t in kept]
+    assert "mcp__scfy__project_area_summary" in names
+    assert "mcp__scfy__inheritor_count_by_area" not in names
+    assert "mcp__qq_mail__list_messages" not in names
+    assert "project" in hint

@@ -33,7 +33,15 @@ _RULES: dict[str, re.Pattern[str]] = {
     # 「文化生态保护区」同理（旧版只靠「非遗/文化遗产」兜不住）。
     "scfy": re.compile(
         r"非遗|scfy|文化遗产|四川省非遗|非遗工坊|工坊分布|工坊数量|工坊类别|工坊列表|"
-        r"文化生态保护区|生态保护区", re.IGNORECASE),
+        r"文化生态保护区|生态保护区|"
+        # 2026-12-08（run_20261208150511_609711）：本表原先只放「非遗/工坊」这类**域**词，
+        # 用户直接问具体非遗实体（如「传承人是照片」「彩灯相关的」「自贡灯会」）时不命中
+        # ⇒ 111 个工具全量入模 ⇒ reasoner 在海量工具里自选 web_search ⇒ 多轮深度思考 + 超时。
+        # 下面补的是**明确的非遗实体名词**（误命中概率低），命中后先收窄到 scfy 域，
+        # 再按 _SCFY_FAMILIES 的族正则做二次收窄（传承人→inheritor、彩灯→project）。
+        r"传承人|代表性传承人|传习所|传习基地|"
+        r"彩灯|灯会|灯组|自贡灯|"
+        r"抢救性记录|口述史|名录项目|国家级项目|省级项目", re.IGNORECASE),
     "qq_mail": re.compile(r"邮件|邮箱|收件箱|发信|写信|qq_mail", re.IGNORECASE),
     "wecom_cli": re.compile(r"企业微信|企微|通讯录|联系人|同事|打卡|wecom", re.IGNORECASE),
 }
@@ -50,7 +58,9 @@ _AGGREGATE = re.compile(r"总结|汇总|周报|汇报|本周|本月|近几天|�
 # 还说「未提供完整民族分布」（rescue_object_data 实际有 58 条民族数据）。
 # **族映射漏了新领域 = 新接口等于没接**，比不接更糟：模型会去联网编。
 _SCFY_FAMILIES: dict[str, re.Pattern[str]] = {
-    "project": re.compile(r"项目|非遗项目|批次|类型", re.IGNORECASE),
+    # 2026-12-08：补「彩灯/灯会/灯组」——自贡彩灯是非遗项目，用户常直接说「彩灯相关」
+    # 而不带「非遗」二字；不加则 scfy 域内 84 个工具仍全量入模。
+    "project": re.compile(r"项目|非遗项目|批次|类型|彩灯|灯会|灯组|自贡灯", re.IGNORECASE),
     "inheritor": re.compile(r"传承人|代表性传承人|传承", re.IGNORECASE),
     # 2026-12-07：「非遗工坊」的问题此前既不命中 shop 也不命中 facility，
     # 84 个 scfy 工具全量入模 ⇒ 模型挑错工具/漏维度；工坊店铺数据就在 shop_* 里。
