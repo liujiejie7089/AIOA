@@ -28,6 +28,7 @@ FILES = {
     "builder": "agent/aios_ai/prompt/builder.py",
     "nodes": "agent/aios_ai/graph/nodes.py",
     "config": "agent/aios_ai/config.py",
+    "sanitize": "agent/aios_ai/graph/answer_sanitize.py",
 }
 MUST = {
     "h5": (
@@ -60,6 +61,10 @@ MUST = {
         # 快速模式不得为短而省略关键限定
         "简短不等于不准确",
         "此问题开启思考可获得更完整分析",
+        # 结论先行：快速模式不许把预算花在标题/表格骨架上（真机截断后一个字答案都没有）
+        "第一句就必须给出核心答案",
+        # 禁大表格：表格最容易截成残表
+        "不要输出大表格",
     ),
     "nodes": (
         "fast_mode = think_mode is False",
@@ -71,10 +76,18 @@ MUST = {
         "if _tail and not fast_mode:",
         "if not fast_mode:",
         "if delivery_pending and fast_mode:",
+        # 截断时先剪掉写了一半的表格片段，再标注「回答已简化」
+        "trim_truncated_tail(",
     ),
     "config": (
         "AIOS_FAST_MAX_TOKENS",
         "AIOS_FAST_DEADLINE_SECONDS",
+    ),
+    "sanitize": (
+        "def trim_truncated_tail(",
+        # 只碰表格：按「无换行结尾」整行丢弃会删掉完整的结论句（单测抓到过）
+        "_is_table_separator(",
+        "_is_table_row(",
     ),
 }
 # 反向判据：这些写法一旦出现就是回退（思考关掉却还在发思考内容）

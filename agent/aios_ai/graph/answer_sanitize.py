@@ -505,3 +505,70 @@ class LiveTextSieve(ThinkJargonSieve):
     _BOUNDARY = "，,、；;。！？!?\n：:"
     _SOFT = "。！？!?\n"
     _HOLD_MAX = 400
+
+
+# —— 截断收口：去掉末尾写了一半的 Markdown 片段 ——
+
+def _is_table_separator(line: str) -> bool:
+    """是否为 Markdown 表格分隔行（``| --- | --- |`` / ``|---|---|``）。"""
+    s = line.strip()
+    return "|" in s and "-" in s and not s.strip("|-: \t")
+
+
+def _is_table_row(line: str) -> bool:
+    """是否为 Markdown 表格行（以 ``|`` 开头且至少两列）。"""
+    s = line.strip()
+    return s.startswith("|") and s.count("|") >= 2
+
+
+def trim_truncated_tail(text: str) -> str:
+    """快速模式到点截断时，把末尾「写了一半」的表格片段剪掉。
+
+    为什么需要（2026-12-08 真机）：8 秒墙钟在表格中间到点，用户看到的是
+
+        ### 四川国家级非遗中传统技艺类项目数量
+        |----------|------|----------------|
+        （回答已简化）
+
+    —— 只有表头分隔线、一行数据都没有。这比「不给答案」更误导：用户会以为
+    「该类没有项目」或者「表格渲染坏了」。同样地，末尾缺列的半行
+    （``| 传统技艺 | 12``）剪掉比留着更好，否则会渲染出一个怪表。
+
+    **只碰表格**：普通散文即使没有换行结尾（模型说到最后一句就被掐断）也必须保留 ——
+    那正是最有价值的结论句。早期版本按「无换行即半行」整行丢弃，把
+    「成都非遗工坊共有 58 家，其中传统技艺类 40 家」这种完整结论一起删了（单测抓到）。
+    """
+    if not text:
+        return text
+
+    lines = text.split("\n")
+    while lines and not lines[-1].strip():
+        lines.pop()
+
+    # 1) 末尾是缺列的半截表格行（以 | 开头但不以 | 收尾），或只剩一个孤零零的 |
+    if lines:
+        _last = lines[-1].strip()
+        if _last == "|" or (_is_table_row(_last) and not _last.endswith("|")):
+            lines.pop()
+            while lines and not lines[-1].strip():
+                lines.pop()
+
+    # 2) 尾部「表头 + 分隔线」但没有任何数据行 ⇒ 整块残表删掉
+    if (len(lines) >= 2 and _is_table_separator(lines[-1])
+            and _is_table_row(lines[-2])):
+        del lines[-2:]
+        while lines and not lines[-1].strip():
+            lines.pop()
+
+    # 3) 尾部表格块**缺表头**（块首就是分隔线）⇒ 整块删掉。
+    #    真机：截断后只剩 `|------|------|` 加一行数据，渲染出来是一张没有列名的怪表，
+    #    比直接给一行文字更难看懂。
+    i = len(lines)
+    while i > 0 and (_is_table_row(lines[i - 1]) or _is_table_separator(lines[i - 1])):
+        i -= 1
+    if i < len(lines) and _is_table_separator(lines[i]):
+        del lines[i:]
+        while lines and not lines[-1].strip():
+            lines.pop()
+
+    return "\n".join(lines)

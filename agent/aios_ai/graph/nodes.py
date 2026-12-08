@@ -30,7 +30,8 @@ from aios_ai.contracts import RunRequest
 from aios_ai.graph import delivery
 from aios_ai.graph.answer_sanitize import (
     LiveTextSieve, ThinkJargonSieve, scrub_think_text,
-    strip_internal_jargon, strip_internal_rules, strip_process_recap)
+    strip_internal_jargon, strip_internal_rules, strip_process_recap,
+    trim_truncated_tail)
 from aios_ai.graph.answer_quality import LiveQualitySieve, enforce, is_data_question
 from aios_ai.graph.dsml_sieve import DsmlThinkSieve, strip_dsml
 from aios_ai.guard import WallClock, check_text_len
@@ -1272,6 +1273,14 @@ async def agent(state: dict) -> dict:
             if fast_truncated:
                 # 截断必须**明说**：否则用户会把半截答案当成完整结论。
                 # 这是用户口径里「超时降级：截断并返回已生成内容，附一句『回答已简化』」。
+                # 先把末尾写了一半的片段剪掉再标注：真机截断在表格中间，
+                # 只留「表头 + 分隔线」的空表比不给答案更误导（用户会以为该类没有数据）。
+                # 剪尾对最终渲染有效——前端 onCompleted 用 message.completed.content 覆盖流式文本。
+                _trimmed = trim_truncated_tail("".join(round_parts))
+                if _trimmed != "".join(round_parts):
+                    logger.info("run %s: 快速模式截断，剪掉末尾未写完片段 %d 字符",
+                                req.run_id, len("".join(round_parts)) - len(_trimmed))
+                    round_parts = [_trimmed]
                 # 独立成段：直接粘在表格单元/句尾会破坏 Markdown（真机截断在表格中间，
                 # 结果最后一行变成 `| 曲艺 | 6 | 四川省非遗数据库（回答已简化）`）。
                 _note = "\n\n（回答已简化）"

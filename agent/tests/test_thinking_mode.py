@@ -262,3 +262,82 @@ def test_answer_cache_key_separates_thinking_modes(monkeypatch):
     deep = answer_cache.cache_key(_req(thinking=True))
     auto = answer_cache.cache_key(_req(thinking=None))
     assert len({fast, deep, auto}) == 3, "三种思考状态共用同一个缓存键"
+
+
+# ------------------------------------------------- 5. 截断收口：残表必须剪掉
+
+def test_trim_truncated_tail_drops_empty_table():
+    """真机：8 秒到点时模型正写表格，只留下「表头 + 分隔线」的空表。
+
+    用户看到「传统技艺类项目数量」标题下挂一张空表，会理解成「该类没有项目」
+    或「表格渲染坏了」—— 比不给答案更误导。截断时必须把残表整块剪掉。
+    """
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+
+    text = (
+        "### 四川国家级非遗中传统技艺类项目数量\n"
+        "| 类别 | 数量 | 来源 |\n"
+        "|----------|------|----------------|\n"
+        "|"
+    )
+    out = trim_truncated_tail(text)
+    assert "|" not in out, "残表（只有表头/分隔线）没有被剪掉：%r" % out
+    assert "传统技艺类项目数量" in out, "标题属于有效内容，不该被连带删掉"
+
+
+def test_trim_truncated_tail_drops_half_row():
+    """末尾没换行的半行（``| 传统技艺 | 12``）缺列，留着会渲染成怪表。"""
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+
+    text = (
+        "四川国家级非遗共 153 项。\n"
+        "| 类别 | 数量 |\n"
+        "|---|---|\n"
+        "| 传统技艺 | 12"
+    )
+    out = trim_truncated_tail(text)
+    assert out.endswith("四川国家级非遗共 153 项。"), "半行没剪干净：%r" % out
+    assert "传统技艺" not in out
+
+
+def test_trim_truncated_tail_keeps_complete_table():
+    """完整的表格（有数据行）是有效内容，不能误剪。"""
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+
+    text = (
+        "| 类别 | 数量 |\n"
+        "|---|---|\n"
+        "| 传统技艺 | 12 |\n"
+    )
+    out = trim_truncated_tail(text)
+    assert "传统技艺" in out, "完整表格被误剪：%r" % out
+    assert out.strip().endswith("| 传统技艺 | 12 |"), out
+
+
+def test_fast_rule_requires_answer_first():
+    """快速模式必须「结论先行」：禁止先搭标题/表格骨架。
+
+    真机缺陷：快速模式把预算花在标题和表头上，截断后用户一个字答案都没拿到。
+    这条约束必须写进提示词，运行时无法替模型决定「先说什么」。
+    """
+    rule = builder._FAST_ANSWER_RULE
+    assert "第一句" in rule and "核心答案" in rule
+    assert "表格骨架" in rule
+
+
+def test_trim_truncated_tail_drops_headerless_table_block():
+    """真机：截断后只剩「分隔线 + 一行数据」，没有表头。
+
+    渲染出来是一张没有列名的怪表（用户分不清 38 是数量还是占比），
+    必须整块删掉，只留前面的结论句。
+    """
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+
+    text = (
+        "四川省级及以上非遗项目共153项，按十大类别分布如下：\n"
+        "|------|------------|----------------|\n"
+        "| 传统技艺 | 38 | 占比24.8%（分母：153项） |\n"
+    )
+    out = trim_truncated_tail(text)
+    assert "|" not in out, "无表头的表块没被删掉：%r" % out
+    assert "共153项" in out, "前面的结论句不该被删"
