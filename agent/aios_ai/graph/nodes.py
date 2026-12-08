@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import time
+from dataclasses import replace as _dc_replace
 from typing import Any
 from urllib.parse import urlparse
 
@@ -773,6 +774,11 @@ async def prepare(state: dict) -> dict:
     # 否则「本次对话关了 scfy」仍会按有连接器的口径注入长段。默认 FULL，判不准不裁。
     system_profile = choose_system_profile(req)
     effective["systemPromptProfile"] = system_profile.name
+    # 对话级「思考」模式同样回传：真机验收要能一眼看出「这轮到底走的是深度还是快速」，
+    # 否则只能靠「答案短不短」猜，而短答案也可能只是问题简单。
+    _think = getattr(req, "thinking", None)
+    effective["thinkingMode"] = ("deep" if _think is True
+                                 else "fast" if _think is False else "auto")
     messages = build_messages(req, getattr(provider, "max_context", 0) or 0,
                               profile=profile, system_profile=system_profile)
 
@@ -1000,12 +1006,36 @@ async def agent(state: dict) -> dict:
     # 于是 delivery_pending 的 `not calls` 变假 ⇒ 补齐中断 ⇒ finalize 把工具清单当交付。
     # 故补齐轮强制不挂工具，且下拨的模型幻觉调用一律丢弃（见下方 calls 解析处）。
     continuation = bool(state.get("delivery_pending"))
-    allow_tools = rounds < MAX_TOOL_ROUNDS and not continuation
+    # 快速模式的工具轮上限更严（默认 1 轮）：工具轮会把 8 秒预算吃光，剩下的时间
+    # 只够写一个标题就被截断。需要多轮分析的复杂问题本来就该开思考。
+    _fast_rounds_cap = int(getattr(settings, "agent_fast_max_tool_rounds", MAX_TOOL_ROUNDS) or 0)
+    _rounds_cap = (_fast_rounds_cap if getattr(_req(state), "thinking", None) is False
+                   and _fast_rounds_cap > 0 else MAX_TOOL_ROUNDS)
+    allow_tools = rounds < _rounds_cap and not continuation
     provider = gateway.resolve(req.model_ref, credential=req.model_credential)
     api_key = provider.api_key()
     temperature = float(state.get("temperature") or 0.3)
     messages = list(state.get("messages") or [])
     use_tools = (state.get("tools") or None) if allow_tools else None
+
+    # —— 对话级「思考」开关（2026-12-08 用户口径）——
+    # 三态：True 深度思考 / False 快速响应 / None 未指定（旧前端）⇒ 一切与改造前一致。
+    # 快速模式的四件事必须**同时**做，缺一条就会「提示词说快、实际还是慢」：
+    #   ① 不外发 think 通道（不生成可折叠思考 = thinking_return=false 的展示侧等价）；
+    #   ② 收紧 max_tokens（长尾生成是慢的主因，提示词管不住）；
+    #   ③ 墙钟时限到点强制收口（不再开新工具轮，已生成正文截断并标注「回答已简化」）；
+    #   ④ 不触发补齐轮（补齐是「把话说完」，与快速模式的总时长承诺冲突）。
+    think_mode = getattr(req, "thinking", None)
+    fast_mode = think_mode is False
+    fast_deadline = 0.0
+    if fast_mode:
+        limit = float(getattr(settings, "agent_fast_deadline_seconds", 0) or 0)
+        fast_deadline = (clock.started + limit) if limit > 0 else 0.0
+        # 不支持「关掉思考」的推理模型：把推理档位压到最低（仅模型配置显式声明了
+        # reasoning_effort 时才下发，避免不认识的网关因未知字段 400）。
+        if getattr(provider, "reasoning_effort", ""):
+            provider = _dc_replace(provider, reasoning_effort="low")
+    fast_max_tokens = (int(getattr(settings, "agent_fast_max_tokens", 0) or 0) or None) if fast_mode else None
 
     # —— 联网搜索轮次上限（2026-12-05 用户要求：最多 3 轮，防无限循环搜索）——
     # 达到上限后**从工具表里摘掉联网搜索工具**（确定性闸，不靠提示词自觉），
@@ -1098,12 +1128,27 @@ async def agent(state: dict) -> dict:
                 "_assistant_message": {"role": "assistant", "content": None},
             }
 
+    # —— 快速模式：墙钟时限已到 ⇒ 本轮不再开工具，逼它直接给结论 ——
+    # 必须改 system 而不是追加 user 轮：追加 user 会与上一轮 user 相邻，
+    # 部分兼容网关直接 400（与联网搜索上限那段同款处理）。
+    if fast_mode and fast_deadline and clock.elapsed() >= settings.agent_fast_deadline_seconds:
+        if use_tools:
+            logger.info("run %s: 快速模式已达 %.0fs 时限 ⇒ 本轮撤掉全部工具，直接收口",
+                        req.run_id, clock.elapsed())
+        use_tools = None
+        _note = ("\n\n【快速模式已到时限】本轮不得再调用任何工具，"
+                 "请立刻用最简洁的语句给出当前已能确定的结论；"
+                 "无法确认的部分一句话说明「无法确认」，不要解释原因。")
+        if messages and messages[0].get("role") == "system" and _note not in str(messages[0].get("content")):
+            messages[0] = {**messages[0], "content": str(messages[0].get("content") or "") + _note}
+
     async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0)) as http:
         message: dict = {}
         u: dict = {}
         round_text = ""
         suppressed_body = False   # 本轮正文因「模型把调用写成正文」被抑制，不能直接算交付
         planning_suppressed = False  # 本轮正文开头是「我需要联网搜索…」过程独白，已压住
+        fast_truncated = False    # 快速模式被时限截断（收口处据此不触发补齐轮）
         if stream:
             round_parts: list[str] = []
             round_reason: list[str] = []   # 本轮思维链全文（仅供日志/排障，不外发聚合版）
@@ -1123,7 +1168,20 @@ async def agent(state: dict) -> dict:
             quality_clean = LiveQualitySieve(enabled=is_data_question(req.text))
             think_chunks = 0     # 上游给了多少片思维链（排障用：区分「上游没给」与「链路丢了」）
             think_visible = 0    # 过筛后真正外发多少字
-            async for item in _post_stream(http, provider, api_key, messages, use_tools, temperature):
+            # 只有快速模式才多传 max_tokens：非快速路径的调用签名与改造前**逐字一致**
+            # （既有哨兵用 6 参桩替换 _post_stream，多传一个参数会直接 TypeError）。
+            _fast_kw = {"max_tokens": fast_max_tokens} if fast_max_tokens else {}
+            async for item in _post_stream(http, provider, api_key, messages, use_tools,
+                                            temperature, **_fast_kw):
+                # 快速模式墙钟护栏：每片之前判一次，到点就停（已有正文则截断收口）。
+                # 放在循环顶部而不是 delta 分支末尾：分支里有多处 continue，
+                # 放末尾会被跳过 —— 那正是「时限形同虚设」的经典写法。
+                if (fast_mode and fast_deadline and round_parts
+                        and clock.elapsed() >= settings.agent_fast_deadline_seconds):
+                    fast_truncated = True
+                    logger.warning("run %s: 快速模式已到 %.1fs 时限 ⇒ 截断已生成正文并收口",
+                                   req.run_id, clock.elapsed())
+                    break
                 if item[0] == "think":
                     # 上游思维链供 H5「思考模式」展示。豆包/DeepSeek 把 DSML 工具调用块
                     # 塞进 reasoning_content，原样透传会在「思考过程」里显示 <|DSM|> 乱码
@@ -1134,7 +1192,7 @@ async def agent(state: dict) -> dict:
                     think_chunks += 1
                     if visible:
                         visible = think_clean.feed(visible)
-                    if visible:
+                    if visible and not fast_mode:
                         think_visible += len(visible)
                         _emit("think.delta", {"text": visible})
                     round_reason.append(item[1])
@@ -1200,7 +1258,7 @@ async def agent(state: dict) -> dict:
                 _tail = think_clean.feed(_tail)
             if not _tail:
                 _tail = think_clean.finish()
-            if _tail:
+            if _tail and not fast_mode:
                 think_visible += len(_tail)
                 _emit("think.delta", {"text": _tail})
             # 「深度思考」界面空着时，这条日志能直接区分两种原因：
@@ -1211,15 +1269,28 @@ async def agent(state: dict) -> dict:
                         getattr(provider, "key", "?"), req.model_ref,
                         "有" if req.model_credential else "无",
                         think_chunks, think_visible)
+            if fast_truncated:
+                # 截断必须**明说**：否则用户会把半截答案当成完整结论。
+                # 这是用户口径里「超时降级：截断并返回已生成内容，附一句『回答已简化』」。
+                # 独立成段：直接粘在表格单元/句尾会破坏 Markdown（真机截断在表格中间，
+                # 结果最后一行变成 `| 曲艺 | 6 | 四川省非遗数据库（回答已简化）`）。
+                _note = "\n\n（回答已简化）"
+                round_parts.append(_note)
+                _emit("message.delta", {"text": _note})
+                # 截断轮没有 tool_calls 语义：合成一条 assistant 消息，让后续
+                # _parse_tool_calls 拿到空表（否则 message 还是 {}，行为不确定）。
+                message = {"role": "assistant", "content": "".join(round_parts)}
             round_text = "".join(round_parts)
         else:
-            message, u = await _post_non_stream(http, provider, api_key, messages, use_tools, temperature)
+            _fast_kw2 = {"max_tokens": fast_max_tokens} if fast_max_tokens else {}
+            message, u = await _post_non_stream(http, provider, api_key, messages, use_tools,
+                                                temperature, **_fast_kw2)
             # 非流式路径同样把思维链透出（否则「关掉流式就没有思考过程」，两形态不一致）
             _reason = message.get("reasoning_content") or message.get("reasoning")
             if _reason:
                 # 非流式整段到手，直接过 DSML 筛 + 接口话术清洗（与流式同口径）
                 _clean_reason = scrub_think_text(strip_dsml(_reason))
-                if _clean_reason:
+                if _clean_reason and not fast_mode:
                     _emit("think.delta", {"text": _clean_reason})
 
     usage["prompt_tokens"] += int(u.get("prompt_tokens") or 0)
@@ -1308,7 +1379,9 @@ async def agent(state: dict) -> dict:
             #     界面会空着，所以置 suppressed_body 走既有补齐轮把它接着写完。
             if calls:
                 if round_text.strip():
-                    _emit("think.delta", {"text": round_text})
+                    # 快速模式不外发思考：连「转进思考过程」也不做，直接丢弃。
+                    if not fast_mode:
+                        _emit("think.delta", {"text": round_text})
                     dropped_mid_text.append(round_text)
                 logger.info("run %s: 中间轮过程独白已转进思考过程（%d 字），不进正文",
                             req.run_id, len(round_text))
@@ -1328,7 +1401,8 @@ async def agent(state: dict) -> dict:
             # 引用抽取、计费、上下文里的最终交付**不能带着它。所以只要本轮确实还要调工具
             # （calls 非空），本轮正文一律不算交付：转进思考过程、不进 content_parts。
             # 界面那部分残留靠提示词约束（禁止在调用轮写过程说明）从源头压掉。
-            _emit("think.delta", {"text": round_text})
+            if not fast_mode:
+                _emit("think.delta", {"text": round_text})
             dropped_mid_text.append(round_text)
             logger.info("run %s: 中间轮正文（%d 字）非交付内容，已转进思考过程、不进正文",
                         req.run_id, len(round_text))
@@ -1449,6 +1523,12 @@ async def agent(state: dict) -> dict:
     delivery_pending = (
         not calls and not complete and retries < delivery.MAX_DELIVERY_RETRIES
     )
+    if delivery_pending and fast_mode:
+        # 快速模式承诺「首字快 + 总时长短」，补齐轮会把时长翻倍，与该承诺直接冲突；
+        # 而且快速模式本来就允许「只给核心结论」（提示词已要求末尾标注「此问题开启思考
+        # 可获得更完整分析」）。故不补齐，如实保留已给出的简短答案。
+        logger.info("run %s: 快速模式不触发补齐轮（原因：%s）", req.run_id, reason or "未达标")
+        delivery_pending = False
     if delivery_pending:
         # 先把本轮 assistant 的导语并入上下文：模型要「接着写」就得看见自己上一句说了什么，
         # 否则只能看到「用户原话 + 继续完成」两条连续 user 消息（部分兼容网关会直接 400，

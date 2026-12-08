@@ -4415,6 +4415,11 @@ const API = {
       if(thinkRef) modelRef = thinkRef;
     }
     var body = {text, context: ctx, model_ref: modelRef};
+    /* ★ 对话级「思考」开关（2026-12-08）：把按钮状态**真的**下发到请求。
+       在此之前开关只影响前端显示（以及是否自动切推理模型），后端完全不知道用户关了思考，
+       于是「关闭思考」仍可能拿到一屏思考过程与长篇回答。三态契约：true 深度 / false 快速；
+       这里始终显式下发 true|false（不是 null），让后端能确定性地选模式。 */
+    body.thinking = thinkEnabled();
     if('kb_on' in ctx){ body.kb_on = ctx.kb_on; delete ctx.kb_on; }  // kb_on 提升到 body 顶层（两种前端共用，改一处两形态受益）
     /* 对话级连接器开关：同样提升到 body 顶层（后端 CreateRunRequest.disabled_connectors）。
        语义 = 「本次对话不调用这些连接器」，**不解绑、不改授权状态**。 */

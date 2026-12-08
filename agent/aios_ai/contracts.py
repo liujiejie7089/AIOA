@@ -125,6 +125,18 @@ class RunRequest(BaseModel):
     # 缺省（None/空表）= 不屏蔽任何连接器，工具清单与改动前逐字节一致。
     disabled_connectors: list[str] | None = None
 
+    # 对话级「思考」开关（2026-12-08 用户口径）：**三态**，None 必须与改造前逐字一致。
+    #
+    #   True  = 深度思考：先内部推理（走 think 通道，前端折叠展示），再给**独立可读**答案；
+    #           涉及数据先核对口径，信息不足要直说。
+    #   False = 快速响应：不生成/不展示任何思考过程，答案长度受控（简单 1 段、常规 ≤3 段），
+    #           运行时同时收紧 max_tokens 并设 8 秒收口时限，优先首字与总时长。
+    #   None  = 旧前端没传（或前端没做这个开关）⇒ 不注入任何模式段、不禁 think 通道，
+    #           行为与改造前逐字节一致（哨兵口径）。
+    #
+    # 键名与 Java CreateRunRequest.thinking / AgentRunRequest.thinking 一致。
+    thinking: bool | None = None
+
 
 class SubTaskSpec(BaseModel):
     """多任务协同中的一个子任务（POST /internal/v1/tasks）。

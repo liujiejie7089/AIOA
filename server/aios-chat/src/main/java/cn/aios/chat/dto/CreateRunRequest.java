@@ -33,6 +33,17 @@ public class CreateRunRequest {
     @JsonProperty("kb_on")
     private Boolean kbOn;
 
+    /**
+     * 对话级「思考」开关（2026-12-08）：{@code true} 深度思考、{@code false} 快速响应。
+     *
+     * <p>三态语义与 agent 侧 {@code RunRequest.thinking} 一致：<b>不传（null）必须保持旧行为</b>
+     * —— 旧 H5 没有这个开关，若不传就当成「快速」会把所有老用户降级成短答案。</p>
+     *
+     * <p>写进会话 context 快照（与 kb_on 同款），使同一会话后续每一轮都沿用同一模式。</p>
+     */
+    @JsonProperty("thinking")
+    private Boolean thinking;
+
     /** 页面上下文快照（SDK 上报格式）。 */
     private Map<String, Object> context;
 

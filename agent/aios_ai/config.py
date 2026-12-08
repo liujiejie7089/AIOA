@@ -62,6 +62,22 @@ class Settings(BaseModel):
     # 一轮内并发执行的上限（与编排器同义，防止一次把业务网关打满）
     agent_max_concurrency: int = Field(default=4, alias="AGENT_MAX_CONCURRENCY")
 
+    # —— 快速回答模式（thinking=false，2026-12-08 用户口径）——
+    # 关闭思考时用户要的是「首字快、总时长短」，光靠提示词不够（模型仍可能长篇输出），
+    # 运行时必须同时收口：限生成长度 + 设墙钟时限。
+    #
+    # 生成上限：常规问答 512~1024 tokens 足够给结论 + 两三条理由；
+    # 设 0 = 不额外限制（沿用模型配置），便于回滚。
+    agent_fast_max_tokens: int = Field(default=768, alias="AIOS_FAST_MAX_TOKENS")
+    # 墙钟时限（秒）：到点后不再发起工具轮，已生成正文直接收口并追加「（回答已简化）」。
+    # 8 秒是用户口径给出的默认值；设 0 = 关闭该护栏。
+    agent_fast_deadline_seconds: float = Field(default=8.0, alias="AIOS_FAST_DEADLINE_SECONDS")
+    # 快速模式最多允许几轮工具调用。默认 1：真机（2026-12-08）用「类别分布」这种多轮问题
+    # 实测，工具轮会把 8 秒预算吃光，最后只剩「# 标题 / ## 一、口径说明」就被截断 ——
+    # 用户拿到的是一个标题加一句「回答已简化」，比不给更难看。
+    # 一轮工具足够回答绝大多数「查一个事实」，需要多轮的复杂分析应该开思考。
+    agent_fast_max_tool_rounds: int = Field(default=1, alias="AIOS_FAST_MAX_TOOL_ROUNDS")
+
     # 数据库（M2+ 持久化会话/审批），M1 不连接
     pg_dsn: str = Field(default="", alias="PG_DSN")
 

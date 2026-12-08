@@ -62,6 +62,17 @@ public class AgentRunRequest {
     private Boolean kbOn;
 
     /**
+     * 对话级「思考」开关（2026-12-08）：顶层下发，键名必须与 agent 侧
+     * {@code RunRequest.thinking} 一致。
+     *
+     * <p>{@code true} = 深度思考（展示思考过程 + 独立可读答案）；
+     * {@code false} = 快速响应（不展示思考、答案简短、运行时收紧 max_tokens 与时限）；
+     * {@code null} = 旧前端未传，agent 侧按改造前行为处理。</p>
+     */
+    @JsonProperty("thinking")
+    private Boolean thinking;
+
+    /**
      * 对话级连接器开关：本次对话**不调用**哪些连接器（code 列表）。
      *
      * <p>键名 {@code disabled_connectors} 必须与此处 @JsonProperty 一致

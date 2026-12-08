@@ -1,0 +1,264 @@
+"""对话级「思考」开关：三态行为契约（2026-12-08 用户口径）。
+
+用户口径把「思考」做成随时可切的按钮，两种模式的行为**必须由代码保证**，
+不能只写在提示词里：
+
+  · 思考开（thinking=True）：深度思考 —— 先推理（think 通道，前端折叠展示），
+    再给**独立可读**的答案；数据题先核对口径，信息不足要直说。
+  · 思考关（thinking=False）：快速响应 —— 不生成/不外发任何思考过程，
+    限 max_tokens、8 秒墙钟收口（截断要标注「回答已简化」）、不触发补齐轮。
+  · 未传（None）：旧前端 ⇒ 一切与改造前逐字一致（哨兵口径）。
+
+这四件事必须同源：只改提示词会出现「提示词说快速、运行时还在等思考」。
+"""
+from __future__ import annotations
+
+import asyncio
+from unittest.mock import patch
+
+import pytest
+
+from aios_ai.config import settings
+from aios_ai.contracts import RunRequest, UserContext
+from aios_ai.llm import Provider
+from aios_ai.prompt import builder
+
+FAKE = Provider(key="fake", driver="openai_compatible", base_url="http://fake.invalid",
+                model="fake-1", api_key_env="AIOS_TEST_FAKE_KEY")
+
+ANSWER = "成都现有非遗工坊 58 家，其中传统技艺类 40 家，数据来自四川非遗数据库。"
+
+
+def _req(text: str = "成都非遗工坊有多少家", thinking=None) -> RunRequest:
+    return RunRequest(run_id="run_think_0001", conversation_id=1, text=text,
+                      model_ref="fake", thinking=thinking,
+                      user_context=UserContext(user_id=1, tenant_id=1))
+
+
+def _system(text: str, thinking) -> str:
+    return builder.build_messages(_req(text, thinking))[0]["content"]
+
+
+async def _collect(req: RunRequest):
+    from aios_ai import entry
+
+    out: list[tuple[int, str, dict]] = []
+    async for event in entry.run(req):
+        out.append((event.seq, event.type, event.data))
+    return out
+
+
+def _stub(stream_stub):
+    return [
+        patch("aios_ai.entry.resolve", return_value=FAKE),
+        patch("aios_ai.graph.nodes.gateway.resolve", return_value=FAKE),
+        patch("aios_ai.graph.nodes._post_stream", stream_stub),
+    ]
+
+
+# ---------------------------------------------------------------- 1. 提示词三态
+
+def test_thinking_true_injects_deep_mode_only():
+    deep = _system("成都非遗工坊有多少家", True)
+    fast = _system("成都非遗工坊有多少家", False)
+    legacy = _system("成都非遗工坊有多少家", None)
+    assert "【深度思考模式】" in deep and "【快速回答模式】" not in deep
+    assert "【快速回答模式】" in fast and "【深度思考模式】" not in fast
+    assert "【深度思考模式】" not in legacy and "【快速回答模式】" not in legacy, \
+        "旧前端（未传 thinking）不得被注入任何模式段"
+
+
+def test_deep_mode_requires_independent_answer():
+    deep = _system("四川非遗项目分布", True)
+    assert "独立可读" in deep
+    assert "如上所述" in deep, "必须显式禁止指代思考过程的表述"
+    assert "当前信息不足" in deep
+
+
+def test_fast_mode_forbids_thinking_and_keeps_caliber():
+    fast = _system("四川非遗项目分布", False)
+    assert "不得**输出任何思考过程" in fast
+    assert "简短不等于不准确" in fast, "快速模式不得为短而省略口径/级别/样本量"
+    assert "此问题开启思考可获得更完整分析" in fast
+    # 数据分析纪律不能被快速模式裁掉：准确性与简洁是两条独立约束
+    assert "【数据分析纪律 · 严谨口径】" in fast
+
+
+# ---------------------------------------------------------------- 2. think 通道
+
+def _stream_with_reason(seen: dict):
+    async def fake_stream(http, provider, api_key, messages, tools,
+                          temperature=0.3, max_tokens=None):
+        seen["max_tokens"] = max_tokens
+        yield ("think", "需要先核对统计范围，再看各类别数量。")
+        yield ("delta", ANSWER)
+        yield ("done", {"role": "assistant", "content": ANSWER},
+               {"prompt_tokens": 10, "completion_tokens": 20})
+    return fake_stream
+
+
+def test_thinking_off_emits_no_think_delta(monkeypatch):
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    seen: dict = {}
+    ctx = _stub(_stream_with_reason(seen))
+    for c in ctx:
+        c.start()
+    try:
+        events = asyncio.run(_collect(_req(thinking=False)))
+    finally:
+        for c in ctx:
+            c.stop()
+    types = [t for _, t, _ in events]
+    assert "think.delta" not in types, "关闭思考后不得再下发任何思考内容"
+    done = next(d for _, t, d in events if t == "message.completed")
+    assert "58 家" in done["content"]
+
+
+def test_thinking_on_still_emits_think_delta(monkeypatch):
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    seen: dict = {}
+    ctx = _stub(_stream_with_reason(seen))
+    for c in ctx:
+        c.start()
+    try:
+        events = asyncio.run(_collect(_req(thinking=True)))
+    finally:
+        for c in ctx:
+            c.stop()
+    think = "".join(d["text"] for _, t, d in events if t == "think.delta")
+    assert "统计范围" in think, "思考开启时必须把推理过程展示到 think 通道"
+
+
+def test_legacy_none_keeps_think_channel(monkeypatch):
+    """未传 thinking：上游给思维链就照旧展示（行为与改造前一致）。"""
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    seen: dict = {}
+    ctx = _stub(_stream_with_reason(seen))
+    for c in ctx:
+        c.start()
+    try:
+        events = asyncio.run(_collect(_req(thinking=None)))
+    finally:
+        for c in ctx:
+            c.stop()
+    assert any(t == "think.delta" for _, t, _ in events)
+
+
+# ---------------------------------------------------------------- 3. 限长与时限
+
+def test_fast_mode_caps_max_tokens(monkeypatch):
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    monkeypatch.setattr(settings, "agent_fast_max_tokens", 768, raising=False)
+    seen: dict = {}
+    ctx = _stub(_stream_with_reason(seen))
+    for c in ctx:
+        c.start()
+    try:
+        asyncio.run(_collect(_req(thinking=False)))
+    finally:
+        for c in ctx:
+            c.stop()
+    assert seen["max_tokens"] == 768, "快速模式必须收紧生成长度（长尾是慢的主因）"
+
+
+def test_normal_mode_passes_no_max_tokens(monkeypatch):
+    """非快速模式不得多传参数：既有哨兵桩只接受 6 个位置参数。"""
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    seen: dict = {}
+    ctx = _stub(_stream_with_reason(seen))
+    for c in ctx:
+        c.start()
+    try:
+        asyncio.run(_collect(_req(thinking=None)))
+    finally:
+        for c in ctx:
+            c.stop()
+    assert seen["max_tokens"] is None
+
+
+def test_fast_mode_truncates_and_labels_at_deadline(monkeypatch):
+    """8 秒时限：到点截断已生成正文，并明确标注「回答已简化」。"""
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    monkeypatch.setattr(settings, "agent_fast_deadline_seconds", 0.001, raising=False)
+    calls = {"n": 0}
+
+    async def fake_stream(http, provider, api_key, messages, tools,
+                          temperature=0.3, max_tokens=None):
+        calls["n"] += 1
+        yield ("delta", "成都非遗工坊共有 58 家，其中")
+        yield ("delta", "传统技艺类 40 家，其余为传统美术与民俗类。")
+        yield ("done", {"role": "assistant", "content": "x"}, {})
+
+    ctx = _stub(fake_stream)
+    for c in ctx:
+        c.start()
+    try:
+        events = asyncio.run(_collect(_req(thinking=False)))
+    finally:
+        for c in ctx:
+            c.stop()
+    done = next(d for _, t, d in events if t == "message.completed")
+    assert done["content"].endswith("（回答已简化）"), done["content"]
+    assert "58 家" in done["content"], "截断不能把已生成的正文丢掉"
+    assert calls["n"] == 1, "截断后不得再开新一轮（否则时限形同虚设）"
+
+
+def test_fast_mode_skips_delivery_continuation(monkeypatch):
+    """快速模式不触发补齐轮：补齐会把总时长翻倍，与「快速」承诺冲突。"""
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    calls = {"n": 0}
+
+    async def fake_stream(http, provider, api_key, messages, tools,
+                          temperature=0.3, max_tokens=None):
+        calls["n"] += 1
+        yield ("delta", "我先把本周的原始素材拉齐，再整理成周报。")
+        yield ("done", {"role": "assistant", "content": "我先把本周的原始素材拉齐，再整理成周报。"}, {})
+
+    ctx = _stub(fake_stream)
+    for c in ctx:
+        c.start()
+    try:
+        asyncio.run(_collect(_req("帮我写一份周报", thinking=False)))
+    finally:
+        for c in ctx:
+            c.stop()
+    assert calls["n"] == 1, "快速模式仍在补齐（会把时长翻倍）"
+
+
+def test_deep_mode_still_runs_continuation(monkeypatch):
+    """思考开启时补齐轮必须保留：深度模式宁可多花时间也要把话说完。"""
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    calls = {"n": 0}
+
+    async def fake_stream(http, provider, api_key, messages, tools,
+                          temperature=0.3, max_tokens=None):
+        calls["n"] += 1
+        yield ("delta", "我先把本周的原始素材拉齐，再整理成周报。")
+        yield ("done", {"role": "assistant", "content": "我先把本周的原始素材拉齐，再整理成周报。"}, {})
+
+    ctx = _stub(fake_stream)
+    for c in ctx:
+        c.start()
+    try:
+        asyncio.run(_collect(_req("帮我写一份周报", thinking=True)))
+    finally:
+        for c in ctx:
+            c.stop()
+    assert calls["n"] > 1, "深度模式被误关掉了补齐轮"
+
+
+# ---------------------------------------------------------------- 4. 缓存隔离
+
+def test_answer_cache_key_separates_thinking_modes(monkeypatch):
+    """思考开/关必须各自命中各自的答案（2026-12-08 真机）。
+
+    现场：先关思考问了一次（48 字结论进缓存），再开思考问同一句 ⇒ 0.1 秒回放了
+    那句短结论 —— 用户以为「开了思考也没用」。模式必须进缓存键。
+    """
+    from aios_ai import answer_cache
+
+    monkeypatch.setenv("AIOS_ANSWER_CACHE_TTL", "60")
+    fast = answer_cache.cache_key(_req(thinking=False))
+    deep = answer_cache.cache_key(_req(thinking=True))
+    auto = answer_cache.cache_key(_req(thinking=None))
+    assert len({fast, deep, auto}) == 3, "三种思考状态共用同一个缓存键"

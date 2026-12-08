@@ -136,7 +136,8 @@ public class ConversationController {
                 request == null ? null : request.getExpertKey(),
                 request == null ? null : request.getExpert(),
                 request == null ? null : request.getDisabledConnectors(),
-                request == null ? null : request.getCredentialId());
+                request == null ? null : request.getCredentialId(),
+                request == null ? null : request.getThinking());
         return ApiResponse.ok(new RunCreatedResponse(runId));
     }
 }

@@ -51,6 +51,10 @@ class Provider:
     max_tokens: int = 0
     presence_penalty: float = 0.0
     frequency_penalty: float = 0.0
+    # 推理档位（2026-12-08）：空串 = 不下发（供应商默认）。
+    # 只有模型配置显式声明了 reasoningEffort 才会带上 —— 不认识的网关收到未知字段
+    # 有直接 400 的风险，宁可默认不带。快速回答模式会把它压到 "low"（见 nodes.agent）。
+    reasoning_effort: str = ""
     # ---- 传输参数 ----
     timeout_seconds: int = 120  # 单次上游请求超时
     retry_attempts: int = 3     # 总尝试次数（含首次）；仅对可重试错误生效
@@ -220,6 +224,7 @@ def _build_provider(key: str) -> Provider:
         timeout_seconds=int(spec.get("timeout_seconds") or 120),
         retry_attempts=int(spec.get("retry_attempts") or 3),
         stream_enabled=bool(spec.get("stream_enabled", True)),
+        reasoning_effort=str(spec.get("reasoning_effort") or ""),
     )
 
 

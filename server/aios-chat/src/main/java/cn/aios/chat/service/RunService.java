@@ -189,7 +189,7 @@ public class RunService {
                         List<Long> attachments, String modelRef, Boolean kbOn,
                         String expertKey, String expert, List<String> disabledConnectorCodes) {
         return start(conversationId, text, context, attachments, modelRef, kbOn,
-                expertKey, expert, disabledConnectorCodes, null);
+                expertKey, expert, disabledConnectorCodes, null, null);
     }
 
     /**
@@ -204,6 +204,20 @@ public class RunService {
                         List<Long> attachments, String modelRef, Boolean kbOn,
                         String expertKey, String expert, List<String> disabledConnectorCodes,
                         Long credentialId) {
+        return start(conversationId, text, context, attachments, modelRef, kbOn,
+                expertKey, expert, disabledConnectorCodes, credentialId, null);
+    }
+
+    /**
+     * 发起一轮对话（带模型账号 + 对话级「思考」开关，2026-12-08）。
+     *
+     * <p>{@code thinking} 三态：true 深度思考 / false 快速响应 / null 未指定（旧前端）。
+     * null 必须原样下发为 null —— agent 侧据此保持改造前行为，不得补默认值。</p>
+     */
+    public String start(Long conversationId, String text, Map<String, Object> context,
+                        List<Long> attachments, String modelRef, Boolean kbOn,
+                        String expertKey, String expert, List<String> disabledConnectorCodes,
+                        Long credentialId, Boolean thinking) {
         AuthUser user = AuthUserContext.require();
         if (text == null || text.isBlank()) {
             throw BizException.badRequest("text 不能为空");
@@ -313,6 +327,23 @@ public class RunService {
                 context = new java.util.LinkedHashMap<>();
             }
             context.put("kb_on", kbOn);
+        }
+
+        // 对话级「思考」开关 thinking（2026-12-08）：与 kb_on 完全同构 ——
+        // 顶层优先、回落 context 快照，解析结果**保持 null 原样**（不补默认值）。
+        // ★ 不能把 null 补成 false：旧 H5 没有这个开关，补默认会把所有老用户
+        //   降级成「快速响应」（短答案、无思考），那是静默的行为变更。
+        if (thinking == null && context != null) {
+            Object raw = context.get("thinking");
+            if (raw instanceof Boolean b) {
+                thinking = b;
+            }
+        }
+        if (thinking != null) {
+            if (context == null) {
+                context = new java.util.LinkedHashMap<>();
+            }
+            context.put("thinking", thinking);
         }
 
         // 模型账号快照（2026-11-03，docs/71）：与 kb_on 同构 —— 合并进 context 快照，
@@ -1201,6 +1232,16 @@ public class RunService {
             }
         }
         request.setKbOn(kbOn);
+        // 对话级「思考」开关：与 kb_on 同款回落读取 context.thinking（start 阶段已合并），
+        // 保持 null 原样（不下发 = agent 侧按改造前行为，注入任何模式段都不做）。
+        Boolean thinking = null;
+        if (context != null) {
+            Object raw = context.get("thinking");
+            if (raw instanceof Boolean b) {
+                thinking = b;
+            }
+        }
+        request.setThinking(thinking);
         // 对话级连接器开关：回落读取 context.disabled_connectors（已在 start 阶段解析/合并），
         // 保持 null 原样（不下发 = 不屏蔽任何连接器，工具清单与改动前逐字节一致）。
         List<String> disabledConnectors = null;

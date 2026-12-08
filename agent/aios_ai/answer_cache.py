@@ -131,6 +131,11 @@ def cache_key(req: Any, *, data_version: str | None = None, scope_key: str = "")
     }
     disabled = sorted(str(c).strip() for c in (getattr(req, "disabled_connectors", None) or [])
                       if str(c).strip())
+    # 思考模式必须进键（2026-12-08 真机）：同一句「传统技艺类有多少项」，
+    # 关闭思考给的是 48 字结论、开启思考给的是带口径与局限的完整分析 ——
+    # 不进键就会出现「开了思考却拿到快速模式的短答案」（回放命中）。
+    think_mode = getattr(req, "thinking", None)
+    think_marker = "deep" if think_mode is True else "fast" if think_mode is False else "auto"
     forms = getattr(req, "available_forms", None) or []
     forms_marker = hashlib.sha256(
         json.dumps(forms, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
@@ -142,6 +147,7 @@ def cache_key(req: Any, *, data_version: str | None = None, scope_key: str = "")
         "cred": cred_marker,
         "forms": forms_marker,
         "disabled": disabled,
+        "think": think_marker,
         "data": current_data_version() if data_version is None else data_version,
         "scope": json.dumps(scope, sort_keys=True, ensure_ascii=False, default=str),
         "expert": json.dumps(expert, sort_keys=True, ensure_ascii=False, default=str),

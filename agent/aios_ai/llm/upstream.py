@@ -92,7 +92,8 @@ def _request_timeout(provider) -> float:
     return t if t > 0 else 120.0
 
 
-def _sampling_params(provider, temperature: float, max_tokens: int | None = None) -> dict:
+def _sampling_params(provider, temperature: float, max_tokens: int | None = None,
+                     reasoning_effort: str | None = None) -> dict:
     """组装采样参数：**只在配了值时才下发**。
 
     为什么「0 不下发」而不是「下发 0」：多数 OpenAI 兼容网关把 top_p=0 当非法参数
@@ -117,6 +118,10 @@ def _sampling_params(provider, temperature: float, max_tokens: int | None = None
     fp = float(getattr(provider, "frequency_penalty", 0) or 0)
     if fp:
         body["frequency_penalty"] = fp
+    # 推理档位：显式传参优先，否则用模型配置里的值；都没有就不下发。
+    effort = reasoning_effort if reasoning_effort is not None else getattr(provider, "reasoning_effort", "")
+    if effort:
+        body["reasoning_effort"] = str(effort)
     return body
 
 
@@ -266,7 +271,8 @@ class CircuitOpenError(UpstreamError):
 
 async def _stream_primary(client_http: httpx.AsyncClient, provider, api_key: str,
                           messages: list[dict], tools: list[dict] | None,
-                          temperature: float = 0.3) -> AsyncIterator[tuple]:
+                          temperature: float = 0.3,
+                          max_tokens: int | None = None) -> AsyncIterator[tuple]:
     """流式推理一轮，**带瞬时可重试**：先产出 ("delta", text) ×N，最后 ("done", message, usage)。
 
     为什么用流式替代「非流式取回后本地切片」：本地切片只是把等待时间挪到了第一个
@@ -305,7 +311,8 @@ async def _stream_primary(client_http: httpx.AsyncClient, provider, api_key: str
             emitted = False
             try:
                 async for item in _post_stream_once(client_http, provider, key,
-                                                    messages, tools, temperature):
+                                                    messages, tools, temperature,
+                                                    max_tokens):
                     if item[0] in ("delta", "think"):
                         emitted = True      # 已经吐过内容就不许重试（think 也算，否则会重复推理段）
                     yield item
@@ -344,7 +351,8 @@ async def _stream_primary(client_http: httpx.AsyncClient, provider, api_key: str
 
 async def _post_stream(client_http: httpx.AsyncClient, provider, api_key: str,
                        messages: list[dict], tools: list[dict] | None,
-                       temperature: float = 0.3) -> AsyncIterator[tuple]:
+                       temperature: float = 0.3,
+                       max_tokens: int | None = None) -> AsyncIterator[tuple]:
     """流式入口：熔断检查 → 主模型（多 Key + 有限重试）→ 失败按配置降级。
 
     「只影响本次任务」的落地点就在这一层：任何上游异常都在这里被收敛成
@@ -364,7 +372,7 @@ async def _post_stream(client_http: httpx.AsyncClient, provider, api_key: str,
         fb = None
         try:
             async for item in _stream_primary(client_http, provider, api_key,
-                                              messages, tools, temperature):
+                                              messages, tools, temperature, max_tokens):
                 if item[0] in ("delta", "think"):
                     emitted = True
                 yield item
@@ -379,7 +387,7 @@ async def _post_stream(client_http: httpx.AsyncClient, provider, api_key: str,
                            _pkey(provider), exc.error_code, _pkey(fb))
 
         async for item in _stream_primary(client_http, fb, fb.api_key(),
-                                          messages, tools, temperature):
+                                          messages, tools, temperature, max_tokens):
             yield item
     finally:
         BREAKER.end_probe(_pkey(provider))
@@ -387,11 +395,12 @@ async def _post_stream(client_http: httpx.AsyncClient, provider, api_key: str,
 
 async def _post_stream_once(client_http: httpx.AsyncClient, provider, api_key: str,
                             messages: list[dict], tools: list[dict] | None,
-                            temperature: float) -> AsyncIterator[tuple]:
+                            temperature: float,
+                            max_tokens: int | None = None) -> AsyncIterator[tuple]:
     """单次流式请求（不含重试）。"""
     body: dict = {"model": provider.model, "messages": messages, "stream": True,
                   "stream_options": {"include_usage": True}}
-    body.update(_sampling_params(provider, temperature))
+    body.update(_sampling_params(provider, temperature, max_tokens))
     if tools:
         body["tools"] = tools
     url = provider.base_url.rstrip("/") + "/chat/completions"
