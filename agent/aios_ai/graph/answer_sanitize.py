@@ -23,10 +23,27 @@ _TOOL_NAME_RE = re.compile(
     r"inheritor_count_by_area)"
 )
 
-# 内部参数字面量：level="country" / area='成都市' / `batch="1"` 等
+# 内部参数字面量：level="country" / area='成都市' / `batch="1"` / level=country
+# 最后一支（**不带引号**的裸值）是 2026-12-08 真机补的：模型写了
+# 「国家级非遗项目（level=country）」—— 带引号的规则一条都匹配不上，参数直接漏给用户。
 _PARAM_LITERAL_RE = re.compile(
     r"(?:[`'\"]?)(?P<key>level|area|batch|code|source|tool|type)\s*=\s*"
-    r"(?P<q>['\"])(?P<val>[^'\"]{1,40})(?P=q)(?:[`'\"]?)"
+    r"(?:(?P<q>['\"])(?P<val>[^'\"]{1,40})(?P=q)"
+    r"|(?P<bare>[A-Za-z0-9_\u4e00-\u9fa5]{1,20}))(?:[`'\"]?)"
+)
+
+# 数据字段名（2026-12-08 真机）：模型把接口返回结构直接抄进正文 ——
+# 「以上分类基于数据库返回的 `countAndCategory/pieChartList` 字段」。
+# 用户看到的是内部 schema，既看不懂也验证不了。
+#
+# 只认**英文标识符**形态，不碰正常英文：驼峰要求「小写起头 + 至少两个词峰」
+# （countAndCategory / pieChartList / hasMore），下划线要求至少一段
+# （project_name / project_base_id）。iPhone、macOS、eBay 这类
+# 「单小写字母 + 大写」不匹配；JavaScript 这类大写起头也不匹配。
+_FIELD_NAME_RE = re.compile(
+    r"`[A-Za-z_][A-Za-z0-9_]*(?:\s*/\s*[A-Za-z_][A-Za-z0-9_]*)?`"
+    r"|\b[a-z]{2,}(?:[A-Z][a-z]{2,}){1,}\b"
+    r"|\b[a-z]{2,}(?:_[a-z0-9]{2,}){1,}\b"
 )
 
 # 整句删除的「过程说明」模式（句首/独立分句）
@@ -135,7 +152,8 @@ def _strip_jargon_parens(text: str) -> str:
 
 
 def _has_internal_term(seg: str) -> bool:
-    return bool(_TOOL_NAME_RE.search(seg) or _PARAM_LITERAL_RE.search(seg))
+    return bool(_TOOL_NAME_RE.search(seg) or _PARAM_LITERAL_RE.search(seg)
+                or _FIELD_NAME_RE.search(seg))
 
 
 # 过程话术被删掉后常留下孤零零的连接词（「首先。」「然后，」），留着比删掉更像 bug
@@ -167,7 +185,8 @@ def _drop_jargon_clauses(text: str) -> str:
         if not seg:
             continue
         drop = bool(_API_WORD_RE.search(seg) or _PARTIAL_TALK_RE.search(seg)
-                    or _MONOLOGUE_RE.search(seg) or _ORPHAN_CONNECTIVE_RE.match(seg))
+                    or _MONOLOGUE_RE.search(seg) or _ORPHAN_CONNECTIVE_RE.match(seg)
+                    or _FIELD_NAME_RE.search(seg))
         if not drop and prev_dropped and _CONTINUATION_RE.match(seg):
             drop = True
         if drop:
@@ -333,7 +352,7 @@ def strip_internal_jargon(text: str) -> str:
     # 辩解句也进入清洗**——用户不能看见这类口径说明。
     if not (_TOOL_NAME_RE.search(text) or _PARAM_LITERAL_RE.search(text)
             or _API_WORD_RE.search(text) or _PARTIAL_TALK_RE.search(text)
-            or _MONOLOGUE_RE.search(text)):
+            or _MONOLOGUE_RE.search(text) or _FIELD_NAME_RE.search(text)):
         return text
 
     # 先整体处理「含接口话术的括号」，再分句 —— 顺序不能反（见 _strip_jargon_parens）

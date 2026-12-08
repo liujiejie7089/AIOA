@@ -18,9 +18,11 @@ scfy 的 69 个只读 MCP 工具是**单一维度**接口：``project_list_by_ar
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
+from types import SimpleNamespace
 from typing import Any, Callable
 
 from aios_ai.tools import web_search as web_search_tool
@@ -239,8 +241,21 @@ async def invoke(
     upstream_error = ""
     stats: dict = {}
 
-    for step in plan:
-        outcome = await invoke_fn(step["tool"], step["args"])
+    # 2026-12-08：并发执行**独立的** scfy 只读接口（最多 4 个），逐项结果仍按 plan 顺序
+    # 消费 —— 结果顺序、sources 顺序、warnings 去重口径与串行版逐字一致。
+    # 用 gather(return_exceptions=True) 让单个接口失败/抛异常不拖垮其余调用：
+    # 异常按「该类数据调用失败」记 warning，与 ok=false 同口径，绝不当成空集。
+    async def _one(step: dict) -> Any:
+        try:
+            return await invoke_fn(step["tool"], step["args"])
+        except Exception as exc:  # noqa: BLE001 - 单接口异常必须是局部降级
+            logger.warning("heritage step raised: tool=%s err=%s", step["tool"], str(exc)[:500])
+            return SimpleNamespace(ok=False, data=None,
+                                   error=f"{type(exc).__name__}: {exc}",
+                                   accessDenied=False)
+
+    outcomes = await asyncio.gather(*(_one(step) for step in plan))
+    for step, outcome in zip(plan, outcomes):
         # M3（2026-11-30）：接入受控改为结构化信号。旧实现靠错误文案关键词猜，
         #   payload 里 accessDenied=true 却只被记成 warning 时漏判 ⇒ 联网兜底绕过租户闸门。
         #   以 ToolOutcome.accessDenied（client.py 从载荷布尔字段透传）为准。
@@ -350,7 +365,7 @@ async def invoke(
 
     return {"ok": True, "tool": TOOL_NAME, "mode": "api", "query": filters,
             "results": results, "sources": sources, "stats": stats,
-            "warnings": warnings, "callCount": len(plan)}
+            "warnings": warnings, "callCount": len(plan), "concurrent": True}
 
 
 def _payload_failed(data: Any, warnings: list[str], tool: str) -> tuple[dict | None, bool]:

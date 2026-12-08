@@ -15,10 +15,13 @@ FAKE = Provider(key="fake", driver="openai_compatible", base_url="http://fake.in
                 model="fake-1", api_key_env="AIOS_TEST_FAKE_KEY")
 
 
-def _req(tenant: int = 1, text: str = "四川有多少项国家级非遗", model: str = "m1"):
+def _req(tenant: int = 1, text: str = "四川有多少项国家级非遗", model: str = "m1",
+         with_history: bool = False, forms: list | None = None):
     return RunRequest(
         run_id="r1", conversation_id=1, text=text, model_ref=model,
         user_context=UserContext(user_id=7, tenant_id=tenant, username="u"),
+        history=[{"role": "user", "content": "上一轮"}] if with_history else None,
+        available_forms=forms,
     )
 
 
@@ -139,12 +142,39 @@ def test_eligible_is_guarded(monkeypatch):
     ({"content": "共 6 项", "tool_calls": [
         {"name": "mcp__scfy__nmch_project_count", "ok": False}]},
      {"delivery_complete": True}, False),
+    ({"content": "共 6 项", "citations": [{"docId": 1, "source": "web"}], "tool_calls": [
+        {"name": "mcp__scfy__nmch_project_count", "ok": True}]},
+     {"delivery_complete": True}, False),
+    ({"content": "共 6 项", "citations": [{"docId": 1, "source": "knowledge_base"}],
+      "tool_calls": [{"name": "mcp__scfy__nmch_project_count", "ok": True}]},
+     {"delivery_complete": True}, False),
+    # 非遗数据源引用必须放行，否则唯一可缓存题类永远写不进缓存（2026-12-08 真机）
+    ({"content": "共 6 项", "citations": [
+        {"docId": 7, "title": "蜀锦织造技艺", "source": "scfy"}],
+      "tool_calls": [{"name": "mcp__scfy__nmch_project_search", "ok": True}]},
+     {"delivery_complete": True}, True),
+    # 无 source 字段的引用按「来源不明」拦掉，宁可少命中
     ({"content": "共 6 项", "citations": [{"docId": 1}], "tool_calls": [
         {"name": "mcp__scfy__nmch_project_count", "ok": True}]},
      {"delivery_complete": True}, False),
     ({"content": "本轮回答不完整【本轮回答不完整】", "tool_calls": [
         {"name": "mcp__scfy__nmch_project_count", "ok": True}]},
      {"delivery_complete": True}, False),
+    # 回退兜底产出的半句碎片不许固化（2026-12-08 真机：14 字独白尾巴进了缓存）
+    ({"content": "特别是按十大类别的详细统计。", "tool_calls": [
+        {"name": "mcp__scfy__nmch_project_count", "ok": True}]},
+     {"delivery_complete": True}, False),
+    ({"content": "另外还有 3 个", "tool_calls": [
+        {"name": "mcp__scfy__nmch_project_count", "ok": True}]},
+     {"delivery_complete": True}, False),
+    # 工具清单兜底（模型跑满轮次仍没写正文）不是答案，不许固化
+    ({"content": "已完成的工具查询结果：\n· mcp__scfy__project_type_data：成功", "tool_calls": [
+        {"name": "mcp__scfy__project_type_data", "ok": True}]},
+     {"delivery_complete": True}, False),
+    # 短但有数字的答案照常缓存（「共 6 项」是合法短答，不能按长度一刀切）
+    ({"content": "共 6 项", "tool_calls": [
+        {"name": "mcp__scfy__nmch_project_count", "ok": True}]},
+     {"delivery_complete": True}, True),
 ])
 def test_storeable_guard(completed, run_completed, expected):
     assert answer_cache.storeable(completed, run_completed) is expected
@@ -199,3 +229,61 @@ def test_entry_stores_only_successful_completion(monkeypatch):
         events = asyncio.run(_run_events(req))
     assert [e.type for e in events] == ["run.started", "message.completed", "run.completed"]
     assert answer_cache.get(answer_cache.cache_key(req)) == {"content": "共 6 项", "citations": []}
+
+
+def test_entry_keeps_scfy_citations_on_replay(monkeypatch):
+    """非遗引用要随答案一起固化并在命中时回放，否则用户看到的答案没有来源。"""
+    monkeypatch.setenv("AIOS_ANSWER_CACHE_TTL", "60")
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    answer_cache.clear()
+    req = _req(text="蜀锦织造技艺是哪个类别的非遗项目？", model="fake")
+    cites = [{"docId": 7, "title": "蜀锦织造技艺", "source": "scfy",
+              "label": "四川非遗数据库", "action": "数据查询"}]
+
+    async def fake_graph(req, seq_start=1):
+        yield SseEvent(seq=1, type="run.started", data={"model": "fake-1"})
+        yield SseEvent(seq=2, type="message.completed", data={
+            "content": "蜀锦织造技艺属于传统技艺类。", "citations": cites,
+            "tool_calls": [{"name": "mcp__scfy__nmch_project_search", "ok": True}]})
+        yield SseEvent(seq=3, type="run.completed",
+                       data={"status": "SUCCEEDED", "delivery_complete": True})
+
+    with patch("aios_ai.entry.resolve", return_value=FAKE), \
+         patch("aios_ai.graph.facade.run", fake_graph):
+        asyncio.run(_run_events(req))
+
+    stored = answer_cache.get(answer_cache.cache_key(req))
+    assert stored is not None and stored["citations"] == cites
+
+    async def forbidden(*a, **kw):
+        raise AssertionError("命中缓存时不得再跑图")
+
+    with patch("aios_ai.entry.resolve", return_value=FAKE), \
+         patch("aios_ai.graph.facade.run", forbidden):
+        events = asyncio.run(_run_events(req))
+    done = next(e for e in events if e.type == "message.completed")
+    assert done.data["citations"] == cites
+    assert events[-1].data.get("answer_cache_hit") is True
+
+
+def test_ineligible_reason_reports_first_blocker(monkeypatch):
+    monkeypatch.setenv("AIOS_ANSWER_CACHE_TTL", "60")
+    answer_cache.clear()
+    assert answer_cache.ineligible_reason(_req()) == ""
+    assert answer_cache.ineligible_reason(_req(with_history=True)) == "has_history"
+    assert answer_cache.ineligible_reason(_req(text="你好")) == "not_fact_question"
+    monkeypatch.setenv("AIOS_ANSWER_CACHE_TTL", "0")
+    assert answer_cache.ineligible_reason(_req()) == "cache_disabled"
+
+
+def test_available_forms_do_not_block_cache_but_are_in_key(monkeypatch):
+    """Java 每个 run 都下发 available_forms；不能因此让缓存永不命中。"""
+    monkeypatch.setenv("AIOS_ANSWER_CACHE_TTL", "60")
+    answer_cache.clear()
+    forms_a = [{"code": "LEAVE", "name": "请假"}]
+    forms_b = [{"code": "EXPENSE", "name": "报销"}]
+    a = _req(forms=forms_a)
+    b = _req(forms=forms_b)
+    assert answer_cache.eligible(a) is True
+    assert answer_cache.cache_key(a) != answer_cache.cache_key(b)
+    assert answer_cache.ineligible_reason(a) == ""

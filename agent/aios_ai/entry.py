@@ -85,6 +85,10 @@ async def run(req: RunRequest, seq_start: int = FIRST_SEQ) -> AsyncIterator[SseE
             async for event in _replay_cached(req, hit, provider, seq_start):
                 yield event
             return
+    else:
+        reason = answer_cache.ineligible_reason(req)
+        if reason != "cache_disabled":
+            logger.info("run %s answer cache SKIP reason=%s", req.run_id, reason)
 
     # 延迟导入：把 langgraph 的加载推迟到真正走图运行时的那一刻
     from aios_ai.graph import facade
@@ -98,11 +102,13 @@ async def run(req: RunRequest, seq_start: int = FIRST_SEQ) -> AsyncIterator[SseE
             run_payload = dict(event.data or {})
         yield event
 
-    # 后置写入：只在成功收口、全部工具成功、无引用/个人数据时固化。
+    # 后置写入：只在成功收口、全部工具成功、引用来自稳定库时固化。
     # 放流末而非流首，保证失败/中断的回答永远不会污染缓存。
+    # 引用要原样存下来：非遗答案的「来源区」就是这些条目，命中时若清空，
+    # 用户会看到一个没有依据的答案（2026-12-08 真机修复）。
     if key and answer_cache.storeable(completed_payload, run_payload):
         payload = {"content": str((completed_payload or {}).get("content") or ""),
-                   "citations": []}
+                   "citations": list((completed_payload or {}).get("citations") or [])}
         if answer_cache.put(key, payload):
             logger.info("run %s answer cache PUT key=%s", req.run_id, key[:12])
 

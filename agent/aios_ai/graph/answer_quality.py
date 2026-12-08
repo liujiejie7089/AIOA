@@ -1,0 +1,157 @@
+# -*- coding: utf-8 -*-
+"""回答出口的确定性质量校验与保守修正（2026-12-08）。
+
+为什么需要：提示词已经写明「占比必须与分母同句写明」「数据问题先定口径、标来源」，
+但真机第 1 轮仍出现「占比45.9%」这类没有分母的百分比。提示词是软约束，
+这里在交付前做一次**确定性**检查与修正，不额外调用模型（避免把延迟翻倍）。
+
+纪律：
+  1. 只做**保守修正**：删掉没有分母的百分比、追加诚实的「未披露口径/来源」说明；
+     绝不编造分母、来源或数字。
+  2. 只针对「分布 / 类别 / 数量结构」类问句；普通问答不做这些检查。
+  3. 校验结果写进 effective_params，便于真机复查（不能只看代码改了）。
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+# 百分数本身，以及「占比 X% / 合计占 X% / 占总数 X%」这类完整短语。
+_PCT_RE = re.compile(r"(?<![\d.])\d+(?:\.\d+)?\s*%")
+_PCT_PHRASE_RE = re.compile(
+    r"(?:占比|合计占|占总数(?:的)?|占)\s*(?:总数(?:的)?)?\s*\d+(?:\.\d+)?\s*%"
+)
+# 分母判据：必须本分句里出现这些明确措辞，标题/上一行的总数不算。
+_DENOM_RE = re.compile(r"分母|占比分母|已归类|总数(?:为|共)?\s*\d+|共\s*\d+\s*(?:项|条|个|人|家|件)")
+# 分句粒度与 answer_sanitize 保持一致（表格竖线也算边界）。
+_CLAUSE_SPLIT_RE = re.compile(r"(?<=[，,。；;！？!?\n|])")
+
+# 只认「分布 / 类别 / 结构 / 占比 / 统计」这类口径型问句。
+# **不能**收「多少 / 几个」：那是通用疑问词，「我还有多少额度」会被误判成数据分析题，
+# 出口会硬塞一条与本问题无关的口径说明（2026-12-08 test_graph_tool_round 实测）。
+_DATA_Q_RE = re.compile(r"分布|类别|数量结构|占比|统计|排名|总量|品类|门类|构成|结构")
+_PERSONAL_RE = re.compile(r"我的|我们|额度|余额|待办|审批|权限|工资|考勤|打卡|通讯录|联系人")
+_PLACEHOLDER_RE = re.compile(r"TODO|TBD|待补充|（略）|\(略\)|暂略")
+# 来源标注的宽松判据：除了「来源」二字，业务里常见的来源列/机构名也算已披露，
+# 否则「四川省非遗数据库」这种真实来源会被误判成没写来源，硬塞一条无关说明。
+_SOURCE_HINT_RE = re.compile(
+    r"来源|数据库|官网|公报|白皮书|年鉴|统计表|数据表|名录库|L[1-4]\s*[（(]|https?://|]\(http"
+)
+
+_CALIBER_NOTE = "说明：本回答未完整披露统计口径或来源，相关数字仅供局部参考，不能据此作整体判断。"
+
+
+def is_data_question(text: str | None) -> bool:
+    if not text or _PERSONAL_RE.search(str(text)):
+        return False
+    return bool(_DATA_Q_RE.search(str(text)))
+
+
+def audit(content: str, *, data_question: bool) -> dict[str, Any]:
+    """返回违规项；无违规时 violations 为空列表。"""
+    violations: list[dict[str, str]] = []
+    if not content:
+        return {"violations": violations, "data_question": bool(data_question)}
+    # 表格里分母常写在表头（「占比（分母=207项）」），数值在数据行；
+    # 分句按竖线切开后数据行看不到表头，故表格行只要全篇有分母就不误判。
+    table_has_denominator = bool(_DENOM_RE.search(content))
+    for clause in _CLAUSE_SPLIT_RE.split(content):
+        if not data_question:
+            break
+        if _PCT_RE.search(clause) and not _DENOM_RE.search(clause) \
+                and not ("|" in clause and table_has_denominator):
+            violations.append({"kind": "pct_without_denominator", "clause": clause.strip()[:120]})
+    if data_question and re.search(r"\d", content):
+        if "口径" not in content:
+            violations.append({"kind": "missing_caliber", "clause": ""})
+        if not _SOURCE_HINT_RE.search(content):
+            violations.append({"kind": "missing_source", "clause": ""})
+    for m in _PLACEHOLDER_RE.finditer(content):
+        violations.append({"kind": "placeholder", "clause": m.group(0)})
+    return {"violations": violations, "data_question": bool(data_question)}
+
+
+def repair_clause(clause: str) -> str:
+    """分句级保守修正：删掉本分句里没有分母的百分比，其余原样返回。"""
+    if not clause or not _PCT_RE.search(clause) or _DENOM_RE.search(clause):
+        return clause
+    out = _PCT_PHRASE_RE.sub("", clause)
+    out = _PCT_RE.sub("", out)
+    # 删完百分比会留下空壳，必须一并清掉 —— 真机（2026-12-08）出现
+    # 「传统技艺类占比最高（），传统医药类占比最低（）」，用户看到的是残缺句子。
+    out = re.sub(r"[（(]\s*[)）]", "", out)
+    out = re.sub(r"[（(]\s*[，,、；;]\s*[)）]", "", out)
+    out = re.sub(r"[，,、；;]{2,}", "，", out)
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    return out
+
+
+class LiveQualitySieve:
+    """正文流式质量筛：按完整分句收口后再判断分母，避免逐片漏判。
+
+    与 answer_sanitize.LiveTextSieve 串联使用（在其之后），只做百分比这一条确定性修正；
+    口径/来源说明是整篇级判据，只在收口时由 :func:`enforce` 追加。
+    """
+
+    # 刻意不含竖线/换行：表格里分母写在表头、百分比写在数据行，
+    # 按行切会把两者拆开误删。整张表留到句号收口再判定。
+    _BOUNDARY = "，,、；;。！？!?"
+
+    def __init__(self, enabled: bool = True) -> None:
+        self._buf = ""
+        self.enabled = bool(enabled)
+
+    def feed(self, piece: str) -> str:
+        if not piece:
+            return ""
+        self._buf += piece
+        cut = 0
+        for i in range(len(self._buf) - 1, -1, -1):
+            if self._buf[i] in self._BOUNDARY:
+                cut = i + 1
+                break
+        if cut <= 0:
+            return ""
+        seg, self._buf = self._buf[:cut], self._buf[cut:]
+        return repair_clause(seg) if self.enabled else seg
+
+    def finish(self) -> str:
+        seg, self._buf = self._buf, ""
+        if not seg:
+            return ""
+        return repair_clause(seg) if self.enabled else seg
+
+
+def repair(content: str, report: dict[str, Any]) -> tuple[str, list[str]]:
+    """保守修正；返回（新正文, 已执行的修正列表）。不做任何数字/来源补写。"""
+    if not content or not report.get("violations"):
+        return content, []
+    out = content
+    applied: list[str] = []
+    for v in report["violations"]:
+        if v["kind"] != "pct_without_denominator":
+            continue
+        clause = v.get("clause") or ""
+        if not clause or clause not in out:
+            continue
+        # 整句里有多个百分比时一起处理；只删百分比短语，保留项目名与数量。
+        repaired = _PCT_PHRASE_RE.sub("", clause)
+        repaired = _PCT_RE.sub("", repaired)
+        repaired = re.sub(r"[ \t]{2,}", " ", repaired)
+        if repaired.strip():
+            out = out.replace(clause, repaired)
+            applied.append("pct_without_denominator")
+    kinds = {v["kind"] for v in report["violations"]}
+    if (kinds & {"missing_caliber", "missing_source"}) and _CALIBER_NOTE not in out:
+        out = out.rstrip() + "\n\n" + _CALIBER_NOTE
+        applied.extend(sorted(kinds & {"missing_caliber", "missing_source"}))
+    return out.strip(), applied
+
+
+def enforce(content: str, *, data_question: bool) -> tuple[str, dict[str, Any]]:
+    """一次校验 + 保守修正；返回值可直接用于交付与观测。"""
+    report = audit(content, data_question=data_question)
+    fixed, applied = repair(content, report)
+    report["applied"] = applied
+    report["changed"] = fixed != content
+    return fixed, report

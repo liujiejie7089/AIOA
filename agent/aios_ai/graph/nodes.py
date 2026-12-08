@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import time
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -29,6 +30,7 @@ from aios_ai.graph import delivery
 from aios_ai.graph.answer_sanitize import (
     LiveTextSieve, ThinkJargonSieve, scrub_think_text,
     strip_internal_jargon, strip_internal_rules, strip_process_recap)
+from aios_ai.graph.answer_quality import LiveQualitySieve, enforce, is_data_question
 from aios_ai.graph.dsml_sieve import DsmlThinkSieve, strip_dsml
 from aios_ai.guard import WallClock, check_text_len
 from aios_ai.intent import intake as worker_intake
@@ -38,7 +40,7 @@ from aios_ai.knowledge.kb import _citations_from_tool
 from aios_ai.llm import gateway
 from aios_ai.llm.upstream import UpstreamError, _post_non_stream, _post_stream
 from aios_ai.prompt.builder import build_messages
-from aios_ai.prompt.routing import choose_profile
+from aios_ai.prompt.routing import choose_profile, choose_system_profile
 from aios_ai.tools import ask_user as ask_user_tool
 from aios_ai.tools import entity_clarify as entity_clarify_tool
 from aios_ai.tools import request_confirm as request_confirm_tool
@@ -516,6 +518,30 @@ def _looks_like_planning(text: str) -> bool:
     return bool(_PLANNING_SIG_RE.search(head))
 
 
+# 回退被剔除的中间轮正文时，多短算「碎片」：一句完整的中文结论一般 ≥ 20 字，
+# 而「我需要获取更全面的数据」（12 字）、「特别是按十大类别的详细统计。」（14 字）
+# 都落在这条线以下。取 20 是为了尽量少丢真答案，同时挡住这两类碎片。
+_RESCUE_MIN_CHARS = 20
+# 悬空连词开头：说明前面那句（多半是过程独白）被剥掉了，剩下的半句不能独立成答。
+_RESCUE_DANGLING_RE = re.compile(
+    r"^\s*(?:特别是|尤其是|另外|此外|同时|并且|而且|但是|不过|因此|所以|其中|综上|"
+    r"总之|也就是说|换句话说|这样|然后|接着|其次|最后|以及|还有)")
+
+
+def _rescuable(text: str) -> bool:
+    """被剔除的中间轮正文能否当作「答案」回退。
+
+    三条同时成立才算：够长、开头不是过程独白、不以悬空连词起头。
+    全不满足时宁可走「未完成」兜底，也不要给用户一句看起来像答案的碎片。
+    """
+    s = str(text or "").strip()
+    if len(s) < _RESCUE_MIN_CHARS:
+        return False
+    if _looks_like_planning(s):
+        return False
+    return not _RESCUE_DANGLING_RE.match(s)
+
+
 # 流式期间先攒够这么多字符再决定发不发（够看出是不是调用文本，又不至于让用户等太久）
 _STREAM_HOLD = 40
 # 正文开头**可能是**调用表达式的前缀：只有这种开头才暂扣，普通中文/英文照常逐片下发。
@@ -703,7 +729,6 @@ async def prepare(state: dict) -> dict:
     # profile 名字进 effective_params，便于从运行日志解释本次输入词元为何变小。
     profile = choose_profile(req)
     effective["promptProfile"] = profile.name
-    messages = build_messages(req, getattr(provider, "max_context", 0) or 0, profile=profile)
     tool_client = ToolClient.from_request(req.user_token)
     tools = await tool_client.list_tools()
 
@@ -743,6 +768,13 @@ async def prepare(state: dict) -> dict:
         str(((t.get("function") or {}).get("name") or "")).startswith("mcp__scfy__")
         for t in mcp_tools if isinstance(t, dict)
     )
+
+    # 系统提示按需注入：必须在工具清单/连接器开关都确定之后才能判档，
+    # 否则「本次对话关了 scfy」仍会按有连接器的口径注入长段。默认 FULL，判不准不裁。
+    system_profile = choose_system_profile(req)
+    effective["systemPromptProfile"] = system_profile.name
+    messages = build_messages(req, getattr(provider, "max_context", 0) or 0,
+                              profile=profile, system_profile=system_profile)
 
     mcp_degraded = bool(settings.mcp_hub_enabled and tool_client.enabled and tool_client.mcp_error)
     if mcp_degraded:
@@ -1087,6 +1119,8 @@ async def agent(state: dict) -> dict:
             # 正文流式清洗：`message.delta` 是边生成边推的，收口处再洗已经来不及
             # —— 用户盯屏时看到的「我需要查询…接口没返回数据」就是这条通道漏的。
             live_clean = LiveTextSieve()
+            # 出口质量筛：按完整分句删掉没有分母的百分比，流式与落库口径同源。
+            quality_clean = LiveQualitySieve(enabled=is_data_question(req.text))
             think_chunks = 0     # 上游给了多少片思维链（排障用：区分「上游没给」与「链路丢了」）
             think_visible = 0    # 过筛后真正外发多少字
             async for item in _post_stream(http, provider, api_key, messages, use_tools, temperature):
@@ -1150,6 +1184,7 @@ async def agent(state: dict) -> dict:
                         pending = pending[:cut]
                     if pending:
                         chunk = strip_dsml(live_clean.feed(pending))
+                        chunk = quality_clean.feed(chunk)
                         if chunk:
                             _emit("message.delta", {"text": chunk})
                         emitted += len(pending)
@@ -1157,6 +1192,7 @@ async def agent(state: dict) -> dict:
                     message, u = item[1], item[2]
             # 流结束：把筛里残余（未闭合 DSML 块会被丢弃）放出，避免末尾丢字
             _live_tail = live_clean.finish()
+            _live_tail = quality_clean.finish() or _live_tail
             if _live_tail and not suppress:
                 _emit("message.delta", {"text": strip_dsml(_live_tail)})
             _tail = think_sieve.finish()
@@ -1203,9 +1239,16 @@ async def agent(state: dict) -> dict:
     # 「工具查询结果汇总」这种中间态当成最终交付还记 SUCCEEDED。这里一律丢弃。
     # 丢弃后必须补一条纯文本 assistant 消息：否则 messages 里会留下没有 tool 消息回应的
     # 孤儿 tool_calls（上游直接 400），或出现连续两条 user 消息。
-    if continuation and calls:
-        logger.warning("run %s: 补齐轮模型仍返回 %d 个 tool_calls，已丢弃（本轮只写正文）：%s",
-                       req.run_id, len(calls), [c.get("name") for c in calls])
+    #
+    # 同一处理必须覆盖「工具轮用尽」（2026-12-08 真机）：`rounds >= MAX_TOOL_ROUNDS` 时
+    # 本轮**没有下发工具表**，模型却仍编出 tool_calls（日志 4 个真实调用之外的第五轮），
+    # 于是本轮正文被判为「中间轮内容」丢进 dropped_mid_text ⇒ content_parts 空 ⇒
+    # 用户拿到「已完成的工具查询结果：· xxx 成功」的工具清单，一句答案都没有。
+    # 判据是「本轮有没有给工具」而不是「是不是补齐轮」：没给工具就一定是幻觉调用。
+    if calls and (continuation or not allow_tools):
+        logger.warning("run %s: %s 模型仍返回 %d 个 tool_calls，已丢弃（本轮只写正文）：%s",
+                       req.run_id, "补齐轮" if continuation else "工具轮已用尽",
+                       len(calls), [c.get("name") for c in calls])
         calls = []
         assistant_calls = None
         messages.append({"role": "assistant",
@@ -1228,6 +1271,7 @@ async def agent(state: dict) -> dict:
                              "arguments": json.dumps(c["arguments"], ensure_ascii=False)},
             } for c in rescued]
 
+    quality_report: dict[str, Any] = {}
     if stream:
         # 流式分支的正文统一在这里收口：清理掉调用文本，再把「还没发出去的部分」补发。
         # 这样界面看到的、落库的、以及后续上下文里的正文三者同源。
@@ -1246,6 +1290,12 @@ async def agent(state: dict) -> dict:
         if not calls:
             cleaned = strip_internal_rules(cleaned)
             cleaned = strip_process_recap(cleaned)
+            # 出口质量硬校验：数据类问句若出现无分母百分比/缺口径来源，做保守修正。
+            # 不额外调模型（避免延迟翻倍）；只删无依据的百分比并追加诚实说明。
+            cleaned, quality_report = enforce(cleaned, data_question=is_data_question(req.text))
+            if quality_report["violations"]:
+                logger.info("run %s: answer quality %s", req.run_id,
+                            {k: quality_report[k] for k in ("violations", "applied", "changed")})
         if cleaned != round_text:
             round_text = cleaned
         if planning_suppressed:
@@ -1297,6 +1347,10 @@ async def agent(state: dict) -> dict:
         # 写进正文时，非流式路径裸透传同样会让用户看到一屏乱码。
         content = str(message.get("content") or "")
         content = strip_dsml(_drop_dsml_blocks(_strip_call_text(content)))
+        content, quality_report = enforce(content, data_question=is_data_question(req.text))
+        if quality_report["violations"]:
+            logger.info("run %s: answer quality %s", req.run_id,
+                        {k: quality_report[k] for k in ("violations", "applied", "changed")})
         for ch in content:
             clock.check()
             _emit("message.delta", {"text": ch})
@@ -1423,6 +1477,8 @@ async def agent(state: dict) -> dict:
         "delivery_reason": "" if complete else reason,
         # 记下本轮 assistant 原始消息（调试用；上下文注入已在上面的 messages 里完成）
         "_assistant_message": message,
+        # 出口质量校验结果（ violations/applied/changed），供运行日志与真机验收复查
+        "answerQuality": quality_report,
     }
 
 
@@ -1783,13 +1839,21 @@ async def finalize(state: dict) -> dict:
         # 宁可回退到被剔除的正文（已清过内部术语），也不要落「工具查询结果清单」——
         # 那是 2026-12-05 真机实测的退化：用户拿到一份 web_search 成功/失败清单 + 未完成标注，
         # 一个字的答案都没有。取最后一段（最接近收尾的那轮）。
-        rescued = [t for t in (state.get("dropped_mid_text") or []) if str(t).strip()]
+        #
+        # 但**不是每段都值得回退**（2026-12-08 真机）：模型连查 5 轮，每轮正文都是
+        # 「我需要获取更全面的非遗项目类别分布」这类宣告，回退出来就是一句独白碎片
+        # （真机落库正文 = 「特别是按十大类别的详细统计。」14 字），比不给更误导。
+        # 故只回退「像答案」的段：够长、不是过程独白、不以悬空连词开头。
+        rescued = [t for t in (state.get("dropped_mid_text") or []) if _rescuable(t)]
         if rescued:
             content = str(rescued[-1]).strip()
-            logger.warning("零正文但有 %d 段被剔除的中间轮正文 ⇒ 回退到最后一段（%d 字）",
+            logger.warning("零正文但有 %d 段可回退的中间轮正文 ⇒ 回退到最后一段（%d 字）",
                            len(rescued), len(content))
             for ch in content:
                 _emit("message.delta", {"text": ch})
+        elif state.get("dropped_mid_text"):
+            logger.warning("零正文且被剔除的 %d 段全是过程独白/碎片 ⇒ 不回退，按未完成如实标注",
+                           len(state.get("dropped_mid_text") or []))
     if not content and tool_calls_log:
         # 工具轮数用尽仍未产出正文：汇总已获取的数据（保留信息量，但不许冒充成稿）
         fallback_only = True

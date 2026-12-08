@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import time
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -42,6 +43,7 @@ def frames_of(resp_text: str):
 
 
 def main() -> int:
+    started = time.monotonic()
     model_ref = sys.argv[1] if len(sys.argv) > 1 else None
     s = requests.Session()
     s.trust_env = False
@@ -88,6 +90,22 @@ def main() -> int:
             print("FAIL 未收到 message.completed；帧类型:", [e for e, _ in frames][:30])
             return 1
         content = completed.get("content") or ""
+        cache_hit = False
+        for ev, payload in frames:
+            if ev == "run.completed":
+                try:
+                    cache_hit = bool(json.loads(payload.replace("\n", "")).get("answer_cache_hit"))
+                except Exception:
+                    pass
+        print("elapsed_seconds=%.1f cache_hit=%s tool_calls=%s citations=%s" % (
+            time.monotonic() - started, cache_hit,
+            len(completed.get("tool_calls") or []),
+            len(completed.get("citations") or [])))
+        # 工具名要打出来：本轮「模型连查 5 轮仍不给正文」的排障完全依赖它
+        # （只看到次数无法判断是查错工具还是查同一个工具反复重试）。
+        for c in (completed.get("tool_calls") or []):
+            if isinstance(c, dict):
+                print("  tool %s ok=%s" % (c.get("name"), c.get("ok")))
         print("\n===== 回答正文 =====\n%s\n=================\n" % content[:4000])
 
         markers = ["口径", "总量", "分布", "类别", "局限", "结论"]

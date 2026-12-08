@@ -247,3 +247,43 @@ def test_dispatch_through_tool_client(monkeypatch):
     tc._token = None
     out = asyncio.run(tc.invoke(hq.TOOL_NAME, {"projectName": "蜀锦"}))
     assert out.ok and out.data["mode"] == "api"
+
+
+# ------------------------------------------------------------------ 并发编排
+def test_plan_steps_run_concurrently():
+    """4 个独立只读接口必须真的并发：用 Barrier 卡住，串行实现会超时。"""
+    filters = {"projectName": "蜀锦", "level": "country", "category": "传统技艺"}
+    plan = hq.build_plan(filters)
+    assert len(plan) >= 2
+
+    async def scenario():
+        barrier = asyncio.Barrier(len(plan))
+
+        async def invoke_fn(name: str, args: dict) -> Outcome:
+            await asyncio.wait_for(barrier.wait(), timeout=1.0)
+            return Outcome(True, PROJECT_PAYLOAD if "project_list" in name else EMPTY_PAYLOAD)
+
+        return await hq.invoke(filters, invoke_fn=invoke_fn)
+
+    out = asyncio.run(scenario())
+    assert out["ok"] is True
+    assert out["concurrent"] is True
+    assert out["callCount"] == len(plan)
+
+
+def test_one_step_exception_does_not_kill_other_results():
+    filters = {"projectName": "蜀锦", "level": "country"}
+    count = 0
+
+    async def invoke_fn(name: str, args: dict) -> Outcome:
+        nonlocal count
+        count += 1
+        if "count" in name:
+            raise RuntimeError("upstream boom")
+        return Outcome(True, PROJECT_PAYLOAD)
+
+    out = asyncio.run(hq.invoke(filters, invoke_fn=invoke_fn))
+    assert out["ok"] is True, out
+    assert count == 2
+    assert any("调用失败" in w for w in out["warnings"])
+    assert any("蜀锦织造技艺" in str(r) for r in out["results"])

@@ -83,6 +83,44 @@ def test_planning_hold_is_short_enough():
     assert N._PLANNING_HOLD < N._STREAM_HOLD
 
 
+# ---------- 2b. 零正文时的回退：只回退「像答案」的段（2026-12-08 真机） ----------
+
+RESCUABLE_CASES = [
+    "蜀锦织造技艺属于传统技艺类，2006 年列入第一批国家级非物质文化遗产名录。",
+    "四川省共有国家级非遗代表性项目 153 项，省级项目 1000 余项。",
+]
+
+NOT_RESCUABLE_CASES = [
+    # 14 字独白尾巴：真机落库原文，比不给更误导
+    "特别是按十大类别的详细统计。",
+    # 过程独白（宣告即将检索）
+    "我需要获取更全面的非遗项目类别分布。",
+    # 悬空连词开头的半句
+    "另外还有 3 个国家级项目未归类。",
+    # 太短
+    "共 6 项",
+]
+
+
+@pytest.mark.parametrize("text", RESCUABLE_CASES)
+def test_rescuable_accepts_real_answers(text):
+    assert N._rescuable(text), f"应允许回退：{text!r}"
+
+
+@pytest.mark.parametrize("text", NOT_RESCUABLE_CASES)
+def test_rescuable_rejects_fragments(text):
+    assert not N._rescuable(text), f"不应回退成答案：{text!r}"
+
+
+def test_zero_body_rescue_uses_rescuable_filter():
+    """回退必须过 `_rescuable` 筛，不能直接取最后一段。"""
+    src = _src()
+    idx = src.find('if not content and state.get("dropped_mid_text")')
+    assert idx > 0, "回退分支被改没了"
+    seg = src[idx:idx + 900]
+    assert "_rescuable" in seg, "回退未过滤碎片：模型连查多轮时会把独白尾巴当答案落库"
+
+
 # ---------- 3/4. 收口行为（源码级判据，避免起真图） ----------
 
 def _src() -> str:

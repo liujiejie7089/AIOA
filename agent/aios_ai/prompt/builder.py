@@ -265,7 +265,8 @@ def build_kb_reference_block(rows: list) -> str:
     return _KB_REFERENCE_INSTRUCTION + "\n\n" + "\n\n".join(blocks)
 
 
-def build_messages(req: RunRequest, max_context: int = 0, profile=None) -> list[dict]:
+def build_messages(req: RunRequest, max_context: int = 0, profile=None,
+                   system_profile=None) -> list[dict]:
     """构造带系统提示（职责范围 / 页面 / 用户上下文）与多轮历史的消息列表。
 
     页面上下文让模型具备「所在业务页面 / 选中实体」的态势感知，对应设计中的
@@ -586,7 +587,9 @@ def build_messages(req: RunRequest, max_context: int = 0, profile=None) -> list[
     # 数字人回「我未能找到关于就业政策的邮件」并提议起草邮件 —— 因为它把「内部没有」当成了
     # 「网上没有」，而当时系统压根没有联网工具。工具已补（web_search / web_fetch），
     # 但**工具存在 ≠ 模型会用**：必须把「什么话必须联网」「联网失败怎么说」写死在提示词里。
-    sys_parts.append(
+    # 2026-12-08：这段是常驻提示里最大的一块（约 5k 字符）。只在问句可能需要外部世界信息时注入；
+    # scfy 单一域问句由下面的非遗段自带联网兜底纪律，本地/寒暄问句根本不会联网。
+    _web_rules = (
         "【联网检索】当用户说「在网上查/搜/找」「上网找」「查一下最新的」「外部资料/政策/新闻/行情/报道」"
         "或明确表示不要在内部资料里找时，**必须**先调用 web_search 真实联网检索，再基于返回的标题/链接/摘要"
         "作答，并注明来源；需要细节就对结果里的链接调用 web_fetch 读正文。"
@@ -730,12 +733,15 @@ def build_messages(req: RunRequest, max_context: int = 0, profile=None) -> list[
         "· 图片写成 Markdown `![说明](图片地址)` 独占一行，放在它对应的那段内容之后，"
         "并在下一行用小字标出处（来源站点名）；一次回答最多 3 张，避免把版面撑乱；\n"
         "· 用户没要图时不要为了凑版面硬塞图片。\n"
-        "任何情况下都不得输出后端接口地址、内部工具名、原始 JSON 或报错堆栈。")
+        "任何情况下都不得输出后端接口地址、内部工具名、原始 JSON 或报错堆栈。"
+    )
+    if system_profile is None or not getattr(system_profile, "drop_web", False):
+        sys_parts.append(_web_rules)
     # 非遗多维查询（2026-11-29）：69 个 scfy 工具都是单维接口，level 实测只有 country
     # 生效、错参静默空集。必须写死「走编排工具 + 空集不等于没有 + 兜底要标来源」。
     # 2026-12-07 补工坊分支：工坊问题走 heritage_workshop_query，不让模型在 84 个
     # shop_/project_/... schema 里自行挑工具（真实接口 50–130ms，慢的是编排不是数据源）。
-    sys_parts.append(
+    _heritage_rules = (
         "【四川非遗查询】用户问四川非遗的项目/地区/门类/级别/传承人/年份时，"
         "优先调用 heritage_query，把用户提到的维度原样填进参数；地区用市州正式名"
         "（如 成都市 / 泸州市 / 甘孜州；用户说「泸州」时内部会自动归一为「泸州市」），"
@@ -771,10 +777,14 @@ def build_messages(req: RunRequest, max_context: int = 0, profile=None) -> list[
         "摘要没有完整清单时不要把零散信息凑成完整数字；"
         "检索不到、口径不一致或无法核实的部分明确指出「无法确认」，不得凭记忆补答或编造；"
         "不得把联网公开资料说成非遗数据库官方数据。"
-        "严禁把接口空集说成「四川没有这个非遗」，也严禁编造项目名称、传承人姓名、级别或年份。")
+        "严禁把接口空集说成「四川没有这个非遗」，也严禁编造项目名称、传承人姓名、级别或年份。"
+    )
+    if system_profile is None or not getattr(system_profile, "drop_heritage", False):
+        sys_parts.append(_heritage_rules)
     # 2026-12-08 用户明确要求：把「严谨数据分析助理」整套口径写进系统提示词。
     # 放在非遗查询段之后、工具调用纪律之前，保证对知识库/联网/上传表格同样生效。
-    sys_parts.append(_DATA_ANALYSIS_RULE)
+    if system_profile is None or not getattr(system_profile, "drop_data", False):
+        sys_parts.append(_DATA_ANALYSIS_RULE)
     # 工具调用通道纪律（全局，与是否开 MCP 无关）：MiniMax 系列偶尔不把调用放进
     # `tool_calls` 字段，而是当正文写出来（```typescript functions.xxx({...}) ```），
     # 后端只能当普通文本处理 ⇒ 工具没执行、模型却已经说了「请稍等，我正在为您查询」，

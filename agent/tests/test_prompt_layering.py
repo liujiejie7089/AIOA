@@ -107,9 +107,10 @@ def test_prepare_passes_selected_profile_to_builder(monkeypatch):
     seen: dict = {}
     original = nodes.build_messages
 
-    def spy(req, max_context=0, profile=None):
+    def spy(req, max_context=0, profile=None, system_profile=None):
         seen["profile"] = profile
-        return original(req, max_context, profile)
+        seen["system_profile"] = system_profile
+        return original(req, max_context, profile, system_profile)
 
     async def fake_stream(http, provider, api_key, messages, tools, temperature=0.3):
         yield ("delta", "好")

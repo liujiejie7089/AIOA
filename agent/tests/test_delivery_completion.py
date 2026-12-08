@@ -244,6 +244,22 @@ def test_continuation_round_drops_hallucinated_tool_calls(monkeypatch):
                for a, b in zip(roles, roles[1:])), f"消息序列不合法：{roles}"
 
 
+def test_tool_round_exhausted_also_drops_hallucinated_calls():
+    """工具轮用尽那一轮同样要丢弃幻觉调用（2026-12-08 真机）。
+
+    现象：`rounds >= MAX_TOOL_ROUNDS` 时本轮**没下发工具表**，模型仍编出 tool_calls，
+    正文因此被判成「中间轮内容」丢进 dropped_mid_text ⇒ 用户拿到工具清单、没有答案。
+    判据必须是「本轮有没有给工具」，只写 `continuation` 会漏掉这一条。
+    """
+    import inspect
+
+    from aios_ai.graph import nodes as N
+
+    src = inspect.getsource(N.agent)
+    assert "if calls and (continuation or not allow_tools):" in src, \
+        "工具轮用尽时的幻觉调用没有被丢弃，正文会被当中间轮内容丢掉"
+
+
 def test_finalize_fallback_never_masquerades_as_delivery(monkeypatch):
     """零正文 + 一堆工具结果：finalize 的兜底清单不许被当成成稿，也不许静默记成功。
 
