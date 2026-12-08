@@ -10,6 +10,7 @@ import cn.aios.security.AuthUser;
 import cn.aios.security.AuthUserContext;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -50,11 +51,13 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/v1/connectors")
 @RequiredArgsConstructor
+@Slf4j
 public class ConnectorController {
 
     private final ConnectorCatalogService catalogService;
     private final ConnectorConnectionService connectionService;
     private final WeComCliGateway weComCliGateway;
+    private final cn.aios.resource.connector.mcp.service.McpRegistryService mcpRegistry;
 
     @GetMapping
     public ApiResponse<List<ConnectorCatalogService.ConnectorItem>> list() {
@@ -80,8 +83,12 @@ public class ConnectorController {
             // QR 没有可跳转的授权地址：前端据 mode 打开二维码弹层，再调 /qr 取图。
             return ApiResponse.ok(new ConnectorCatalogService.ConnectorStart("QR", null, List.of()));
         }
-        // 没有第三种授权形态了（OAUTH2 随 wechat_work 一起下线）。宁可明确报错，
-        // 也不要静默回一个前端无法处理的空 mode。
+        if (ConnectorDef.AUTH_MODE_TRUST.equals(def.getAuthMode())) {
+            // 免凭据：前端据 mode 直接调 /connect/trust，不弹任何表单。
+            return ApiResponse.ok(new ConnectorCatalogService.ConnectorStart("TRUST", null, List.of()));
+        }
+        // OAUTH2 / API_KEY 已随 wechat_work 一起下线，不再有可处理的前端形态。
+        // 宁可明确报错，也不要静默回一个前端无法处理的空 mode。
         throw BizException.badRequest("该连接器暂不支持网页授权，请联系管理员：" + code);
     }
 
@@ -148,6 +155,31 @@ public class ConnectorController {
         AuthUser user = AuthUserContext.require();
         Map<String, String> values = (body == null || body.values() == null) ? Map.of() : body.values();
         return ApiResponse.ok(connectionService.connectWithCredential(user, code, values));
+    }
+
+    /**
+     * 免凭据直连（TRUST，2026-12-08）：点「连接」即显式授权本账号使用，不弹表单。
+     *
+     * <p>必须先落连接态、再自动信任内置 MCP（顺序与 hub 回写通道一致）：manifest 与执行闸门
+     * 都只认 trusted=1，只置 CONNECTED 会让界面显示「已连接」而 AI 仍拿不到工具。
+     * 信任失败不阻断连接态（探测抖动不该让授权白做），与 InternalConnectorController 同口径。</p>
+     */
+    @PostMapping("/{code}/connect/trust")
+    public ApiResponse<ConnectorConnectionService.ConnectResult> connectTrust(@PathVariable String code) {
+        AuthUser user = AuthUserContext.require();
+        ConnectorConnectionService.ConnectResult result = connectionService.connectWithTrust(user, code);
+        try {
+            cn.aios.resource.connector.mcp.service.McpRegistryService.TrustResult tr =
+                    mcpRegistry.trustBuiltinByConnector(code);
+            if (!tr.ok()) {
+                log.warn("连接器 {} 免凭据连接成功，但内置 MCP 自动信任未通过：{}", code, tr.error());
+            } else {
+                log.info("连接器 {} 免凭据连接并信任，工具 {} 个", code, tr.toolCount());
+            }
+        } catch (Exception e) {
+            log.warn("连接器 {} 免凭据连接后自动信任异常（不影响连接态）：{}", code, e.toString());
+        }
+        return ApiResponse.ok(result);
     }
 
     @PostMapping("/{code}/verify")

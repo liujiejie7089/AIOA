@@ -109,6 +109,24 @@ public class ConnectorConnectionService {
         return new ConnectResult(ConnectorConnection.STATUS_CONNECTED, email);
     }
 
+    /**
+     * 免凭据直连（TRUST，2026-12-08）：数据源本身无需任何凭据，用户点「连接」= 显式授权本账号使用。
+     *
+     * <p>与 {@link #upsertConnectedByUser} 的区别：那条是 hub 用服务令牌回写的内部通道，
+     * 这里走前端用户身份，因此直接用 {@code AuthUser} 而不接受外部传 tenant/user（防越权）。
+     * accountLabel 用连接器显示名，credential 恒为 null —— TRUST 模式根本没有凭据可存。</p>
+     *
+     * <p>复用 upsert 的幂等语义：重复点连接只刷新 connectedAt，不产生第二行。</p>
+     */
+    public ConnectResult connectWithTrust(AuthUser user, String code) {
+        ConnectorDef def = catalogService.requireDef(code);
+        if (!ConnectorDef.AUTH_MODE_TRUST.equals(def.getAuthMode())) {
+            throw BizException.badRequest("该连接器不支持免凭据连接：" + code);
+        }
+        upsertConnectedByUser(user.getTenantId(), user.getUserId(), code, def.getName(), null);
+        return new ConnectResult(ConnectorConnection.STATUS_CONNECTED, def.getName());
+    }
+
     /** 断开：置 NEED_AUTH + 清凭据（不物理删行，留痕）。 */
     public void disconnect(AuthUser user, String code) {
         ConnectorConnection c = find(user.getTenantId(), user.getUserId(), code);

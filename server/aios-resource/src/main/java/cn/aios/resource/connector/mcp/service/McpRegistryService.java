@@ -155,6 +155,12 @@ public class McpRegistryService {
             return true;
         }
         String authMode = catalogService.authMode(code);
+        // TRUST（免凭据直连）：用户点过「连接」即 CONNECTED，天然就绪，不再看 configReady
+        // （config_keys=[] 的连接器 configReady 恒 true，但语义上不该把它当 API_KEY 应用凭据）。
+        if (ConnectorDef.AUTH_MODE_TRUST.equalsIgnoreCase(authMode)) {
+            return ConnectorConnection.STATUS_CONNECTED.equals(
+                    connectionService.statusOf(tenantId, user.getUserId(), code));
+        }
         return ConnectorDef.AUTH_MODE_API_KEY.equalsIgnoreCase(authMode)
                 && catalogService.configReady(code, tenantId).ready();
     }

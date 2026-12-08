@@ -17,6 +17,17 @@ public class ConnectorDef {
 
     public static final String AUTH_MODE_CREDENTIAL = "CREDENTIAL";
     /**
+     * 免凭据直连（2026-12-08）：数据源本身无需任何应用/用户凭据（如四川非遗 /show/* 免登录），
+     * 用户点「连接」只是显式授权「本账号要用这个连接器」，Java 直接置 CONNECTED 并自动信任
+     * 内置 MCP 服务器。**不需要**弹凭据表单，也不需要扫码。
+     *
+     * <p>为什么不能继续借用 {@link #AUTH_MODE_API_KEY}：API_KEY 语义是「管理员填应用 key」，
+     * 前端据此弹凭据表单、后端 {@code connect/credential} 强校验 key；scfy 没有 key，
+     * 于是「关闭再打开 → 点连接」必然报「不支持凭据连接方式」（2026-12-08 现场）。
+     * 用独立模式把「无凭据」和「有应用凭据」彻底分开。</p>
+     */
+    public static final String AUTH_MODE_TRUST = "TRUST";
+    /**
      * 历史值：自建应用网页授权（企业微信 {@code wechat_work} 曾用）。该连接器已于 2026-10-30
      * 下线并物理删除（docs/64 §9.7），库里仍可能留有 {@code status=DISABLED} 的行，
      * 但没有任何 ACTIVE 连接器使用本形态，Java 侧也不再实现 OAUTH2 分支。

@@ -4465,6 +4465,7 @@ const API = {
   connectorDisable(code){ return this.req('/v1/connectors/'+encodeURIComponent(code)+'/disable',{method:'POST'}); },
   connectorEnable(code){ return this.req('/v1/connectors/'+encodeURIComponent(code)+'/enable',{method:'POST'}); },
   connectorConnectCredential(code, values){ return this.req('/v1/connectors/'+encodeURIComponent(code)+'/connect/credential',{method:'POST',body:JSON.stringify({values:values||{}})}); },
+  connectorConnectTrust(code){ return this.req('/v1/connectors/'+encodeURIComponent(code)+'/connect/trust',{method:'POST'}); },
   connectorVerify(code){ return this.req('/v1/connectors/'+encodeURIComponent(code)+'/verify',{method:'POST'}); },
   /* 扫码授权（auth_mode=QR，企业微信 CLI 连接器）：出图 / 轮询 / 确认绑定 */
   connectorQr(code){ return this.req('/v1/connectors/'+encodeURIComponent(code)+'/qr',{method:'POST'}); },
@@ -14670,6 +14671,17 @@ function connCardHtml(c){
 function openConnector(code){
   API.connectorDetail(code).then(function(d){
     if(d && d.mode === 'QR') openQrModal(code, d);
+    else if(d && d.mode === 'TRUST'){
+      /* 免凭据直连（2026-12-08 scfy）：数据源无需任何凭据，点「连接」= 显式授权本账号使用。
+         旧版 scfy 的 auth_mode 误写 API_KEY ⇒ 落进凭据弹层 ⇒ 提交报「不支持凭据连接方式」。
+         这里直接调 /connect/trust 一步到位，不弹表单、不问 key。 */
+      API.connectorConnectTrust(code).then(function(){
+        toast('已连接');
+        if(typeof refreshConnectors === 'function') refreshConnectors();
+      }).catch(function(err){
+        toast(err.message || '连接失败');
+      });
+    }
     else openCredentialModal(code, d || {});
   }).catch(function(err){
     toast(err.message || '读取连接详情失败');
