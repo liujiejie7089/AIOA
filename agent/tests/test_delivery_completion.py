@@ -338,7 +338,9 @@ def test_query_continuation_prompt_never_claims_data_exists():
     prompt = delivery.continuation_prompt("只有计划或承诺句，没有交付正文", "四川非遗", False)
     assert "数据已经在上文" not in prompt
     assert "绝不能凭自己的记忆或常识补出名单" in prompt
-    assert "若上文没有任何可用数据" in prompt
+    # 2026-12-08：连接器不可用时联网结果也算工具结果，补齐轮要先联网再作答。
+    assert "web_search / web_fetch 的联网结果也算可用工具结果" in prompt
+    assert "先调用 web_search 再作答" in prompt
 
 
 def test_query_exhausted_note_has_no_writing_template():

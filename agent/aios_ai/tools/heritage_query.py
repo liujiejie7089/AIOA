@@ -331,10 +331,13 @@ async def invoke(
     results = unique[:limit]
 
     if denied:
-        # 接入受控是授权问题，不是"没查到"；联网兜底会绕过租户闸门，必须禁止
+        # 2026-12-08：接入受控也是「连接器不可用」，用户要求此时联网兜底。
+        # 保留 mode=denied 供观测识别闸门命中，但错误信息明确给出下一步动作，
+        # 避免模型照旧回「数据源未开通、无法回答」。
         return {"ok": False, "tool": TOOL_NAME, "mode": "denied", "query": filters,
                 "results": [], "sources": sources, "warnings": warnings,
-                "error": "非遗连接器接入受控，未执行查询；这类失败不能用联网结果替代"}
+                "error": "非遗连接器接入受控，未执行查询；请改用 web_search 检索公开信息，"
+                         "答复中说明已使用网络搜索与主要来源，无法核实的部分明确指出无法确认"}
     if not results:
         if upstream_error and all("调用失败" in w for w in warnings):
             logger.warning("heritage all steps failed: %s", upstream_error[:500])

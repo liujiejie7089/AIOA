@@ -23,8 +23,10 @@ from typing import Any
 _MCP_PREFIX = "mcp__"
 
 # 联网三工具（与 aios_ai.tools.web_search.WEB_TOOL_NAMES 同口径，这里写常量避免循环 import）。
-# RESTRICTED 连接器未开通时**必须**一并撤掉：否则模型会拿联网/记忆结果冒充非遗库数据，
-# 绕过租户闸门（2026-12-02 真机：未授权租户 dsj_admin 用 web_search 编出「5 项」答案）。
+# 2026-12-08 起**不再因非遗连接器不可用而撤掉**：用户明确要求「连接器不可用就改用网络搜索
+# 检索公开信息并明确答复」。旧的 no-web 闸门（2026-12-02 防 dsj_admin 租户编数）已由
+# 「提示词强制标注联网来源 + 无法核实部分明确说无法确认」取代，而不是靠不给工具。
+# 常量保留是为了让 hint 口径与测试可追溯。
 _WEB_TOOL_NAMES = frozenset({"web_search", "web_fetch", "web_image_search"})
 
 # 明确到连接器域的关键词。顺序无关，命中多个就都保留。
@@ -165,7 +167,10 @@ def filter_mcp_tools_by_intent(tools: list[dict[str, Any]] | None,
     """返回 (过滤后的工具, 口径标记)。口径标记用于运行日志与 effective_params。
 
     ``scfy_available=False`` 表示本轮工具表里没有 scfy MCP 工具（未授权 / 未启用 /
-    本次对话已关闭）。此时非遗问句同时撤掉联网三工具，杜绝「非遗库查不到就上网编」。
+    本次对话已关闭）。2026-12-08 起**保留联网三工具**：hallucination 的防线是提示词
+    要求标注联网来源、区分公开资料与非遗库官方数据、无法核实的明确说无法确认，
+    而不是撤掉工具后让用户拿到「什么都不能答」。hint 尾部标记 ``web-fallback``
+    供运行日志/观测识别这一降级路径。
     ``None``（默认）保持旧行为，兼容所有未传该参数的调用点。
     """
     items = list(tools or [])
@@ -186,11 +191,10 @@ def filter_mcp_tools_by_intent(tools: list[dict[str, Any]] | None,
             if not _tool_in_families(short, families):
                 continue
         kept.append(tool)
-    if "scfy" in wanted and scfy_available is False:
-        kept = [t for t in kept if _tool_name(t) not in _WEB_TOOL_NAMES]
     hint = ",".join(sorted(wanted))
     if families:
         hint += "/scfy:" + "+".join(sorted(families))
     if "scfy" in wanted and scfy_available is False:
-        hint += "/no-web"
+        # 不再撤 web_*：让模型能按用户要求联网兜底；口径由系统提示词约束。
+        hint += "/web-fallback"
     return kept, hint

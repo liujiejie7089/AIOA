@@ -149,4 +149,5 @@ def test_prompt_routes_workshop_question_to_orchestrator():
     assert "heritage_workshop_query" in system
     assert "不要用 heritage_query 冒充工坊查询" in system
     assert "shop_pie_and_stores" in system and "shop_category_sum" in system
-    assert "不得调用 web_search 或用联网资料/记忆补答非遗项目、工坊" in system
+    assert "必须调用 web_search 检索与问题相关的最新公开信息" in system
+    assert "已使用网络搜索" in system and "无法确认" in system
