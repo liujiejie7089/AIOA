@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -62,6 +63,173 @@ logger = logging.getLogger("aios.ai.graph")
 # 截断后不足 10 字 ⇒ 兜底成「本次生成被时限中断，没有产出可用内容」（真机 3/3）。
 # 60 字≈一句完整结论 + 一个数字，够用户拿到他要的东西；再多就交给硬上限兜底。
 _FAST_MIN_ANSWER_CHARS = 60
+
+# 用户明确要图时的确定性兜底（2026-12-09 真机 run_20261209221444_119446）：
+# 图片工具已经拿到 image_url，但快速模式墙钟截断时模型只写下名录，图一个没写。
+# 提示词只能降低概率，收口处按「有图就贴」补一次，最多 4 张，避免刷屏。
+_IMAGE_INTENT_RE = re.compile(r"图片|照片|配图|图像|贴图|看看长什么样|找几张图")
+_MD_IMG_URL_RE = re.compile(r"!\[[^\]\n]*\]\(\s*(https?://[^\s)]+|/[^\s)]+)\s*\)")
+
+
+def _collect_image_items(value: Any, out: list[dict] | None = None) -> list[dict]:
+    """收集「图片地址 + 所属名称」，供补图时写有意义的 alt（`![锅庄舞](url)`）。
+
+    只认 image_url/imageUrl；同一字典里的 `name` 作为该图名称（连接器载荷
+    `image_data[*] = {image_url, name, id, type}`）。JSON 文本先解析再递归 ——
+    见 `_collect_image_urls` 的真机根因说明。
+    """
+    out = out if out is not None else []
+    if isinstance(value, str):
+        s = value.strip()
+        if s[:1] in ("{", "["):
+            try:
+                _collect_image_items(json.loads(s), out)
+            except Exception:       # noqa: BLE001
+                return out
+        return out
+    if isinstance(value, dict):
+        url = None
+        for key in ("image_url", "imageUrl"):
+            val = value.get(key)
+            if isinstance(val, str) and val.startswith(("http://", "https://", "/")):
+                url = val
+                break
+        if url:
+            # 上游 `name` 有脏数据（如 ",羌族水磨漆艺"），前导标点会让 alt 显示成「，羌族…」
+            name = str(value.get("name") or value.get("title") or "").lstrip(" ,，、;；:：")
+            if all(x["url"] != url for x in out):
+                out.append({"url": url, "name": name.strip()[:40]})
+        for val in value.values():
+            if isinstance(val, (dict, list)):
+                _collect_image_items(val, out)
+    elif isinstance(value, list):
+        for val in value:
+            _collect_image_items(val, out)
+    return out
+
+
+def _collect_field(value: Any, field: str, out: list[str] | None = None,
+                   limit: int = 12) -> list[str]:
+    """递归收集某个字段的字符串值（JSON 文本先解析）。用于取工具返回的保护区名称。"""
+    out = out if out is not None else []
+    if len(out) >= limit:
+        return out
+    if isinstance(value, str):
+        s = value.strip()
+        if s[:1] in ("{", "["):
+            try:
+                _collect_field(json.loads(s), field, out, limit)
+            except Exception:       # noqa: BLE001
+                return out
+        return out
+    if isinstance(value, dict):
+        val = value.get(field)
+        if isinstance(val, str) and val.strip() and val.strip() not in out:
+            out.append(val.strip())
+        for v in value.values():
+            if isinstance(v, (dict, list)):
+                _collect_field(v, field, out, limit)
+    elif isinstance(value, list):
+        for v in value:
+            _collect_field(v, field, out, limit)
+    return out
+
+
+def _collect_image_urls(value: Any, out: list[str] | None = None) -> list[str]:
+    """从工具结果里递归收集真实图片地址（只认 image_url/imageUrl，不碰普通 url）。
+
+    ★ 2026-12-09 真机根因（run_20261209232927_280139）：MCP 连接器把结构化结果
+    **序列化成 JSON 文本**交给 ToolClient（`outcome.data` 是 str，形如
+    `{"ok":true,"data":{"imageList":[...]}}`），而这里只递归 dict/list ⇒ 永远收集到
+    0 张图，收口补图等于没接线。真机「四川有哪些文化生态保护区？给出图片」整轮
+    拿到 4 个 image_url 却一张没贴，就是这条。故：JSON 文本先解析再递归。
+    """
+    out = out if out is not None else []
+    for item in _collect_image_items(value):
+        if item["url"] not in out:
+            out.append(item["url"])
+    return out
+
+
+async def _alive_image_urls(urls: list[str] | None, limit: int = 4,
+                            timeout: float = 2.5) -> list[str]:
+    """并发探活图片地址，只留下真能打开的（HEAD 不行就退回 Range GET）。
+
+    ★ 2026-12-09 真机（run_20261209234505_175833）：连接器返回的 4 个 image_url
+    全部 404 `NoSuchKey`（上游 OSS 对象已不存在，不是防盗链，也不是前缀写错）。
+    直接贴进正文 = 用户看到 4 张破图，比不贴更糟。故收口前探一次：
+    能打开的照常贴，全部打不开就如实说明，绝不把死链当成交付。
+    """
+    picks = [u for u in (urls or []) if isinstance(u, str) and u.startswith(("http://", "https://"))][:limit]
+    if not picks:
+        return []
+
+    async def probe(url: str) -> str | None:
+        try:
+            async with httpx.AsyncClient(timeout=timeout, trust_env=False,
+                                         follow_redirects=True) as client:
+                r = await client.head(url)
+                if r.status_code >= 400:
+                    r = await client.get(url, headers={"Range": "bytes=0-0"})
+                ctype = (r.headers.get("content-type") or "").lower()
+                if r.status_code < 400 and (not ctype or ctype.startswith("image/")):
+                    return url
+                return None
+        except Exception:       # noqa: BLE001 —— 探活失败只影响这一张图
+            return None
+
+    got = await asyncio.gather(*[probe(u) for u in picks], return_exceptions=True)
+    return [u for u in got if isinstance(u, str) and u]
+
+
+def _compose_area_lead(body: str, user_text: str, names: list[str] | None,
+                       limit: int = 12) -> str:
+    """正文被时限截空时，用工具返回的真实名录补一句「有哪些」（纯函数，便于断言）。
+
+    触发条件（全部满足才补，避免覆盖正常回答）：
+      · 用户明确要图；
+      · 工具确实返回了名称；
+      · 正文为空、只剩引导语、或极短（不超过 12 字）。
+    只罗列工具给的名称，不写数量、不补工具未返回的条目 —— 不编事实。
+    """
+    names = [n for n in (names or []) if n]
+    if not names or not _IMAGE_INTENT_RE.search(user_text or ""):
+        return body
+    text = (body or "").strip()
+    if text and text != "已取到以下相关图片：" and len(text) > 12:
+        return body
+    return ("以下为工具检索到的文化生态保护区：" + "、".join(names[:limit]) + "。\n\n"
+            "相关图片如下：")
+
+
+def _append_tool_images(content: str, user_text: str, urls: list[str] | None,
+                        emit=None, items: list[dict] | None = None) -> str:
+    """明确要图的问句：若正文还没有 Markdown 图，把工具返回的图片补进去。
+
+    `items` 有名称时用名称做 alt（`![锅庄舞](url)`），否则退回 `![配图 N](url)`：
+    真机上「配图 1/2/3」看不出每张是什么，名称能让用户知道图对应哪个项目。
+    """
+    if not urls or not _IMAGE_INTENT_RE.search(user_text or ""):
+        return content
+    have = set(_MD_IMG_URL_RE.findall(content or ""))
+    picks: list[tuple[str, str]] = []      # (url, alt)
+    name_of = {it.get("url"): (it.get("name") or "") for it in (items or [])}
+    for url in urls:
+        if url in have or any(u == url for u, _ in picks):
+            continue
+        picks.append((url, name_of.get(url) or ""))
+        if len(picks) >= 4:
+            break
+    if not picks:
+        return content
+    block = "\n\n" + "\n\n".join(
+        (f"![{alt}]({url})" if alt else f"![配图 {i}]({url})")
+        for i, (url, alt) in enumerate(picks, 1))
+    new_content = (content or "").rstrip() + block
+    if emit is not None:
+        emit(block)
+    logger.info("run 图片兜底：补入 %d 张工具返回的图片（用户明确要图且正文无图）", len(picks))
+    return new_content
 
 # 「有动作意图」的轮次下必须对模型隐藏的写操作工具。名称与 Java 侧
 # `PermissionGrantToolHandler.TOOL_APPLY` 保持一致（该工具是 V36 需求①「用户通过 AI 提交申请」的入口）。
@@ -1069,6 +1237,13 @@ async def agent(state: dict) -> dict:
     # 快速模式的工具轮上限更严（默认 1 轮）：工具轮会把 8 秒预算吃光，剩下的时间
     # 只够写一个标题就被截断。需要多轮分析的复杂问题本来就该开思考。
     _fast_rounds_cap = int(getattr(settings, "agent_fast_max_tool_rounds", MAX_TOOL_ROUNDS) or 0)
+    # ★ 2026-12-09 真机：用户问「四川有哪些文化生态保护区？给出图片」，数据源的图片接口
+    # 需要先从列表拿 ecologicalarea_id 再查 image_url，天然是两步；快速模式默认 1 轮
+    # ⇒ 模型只能拿到名录、永远拿不到图片。仅在明确要图片时放宽到 2 轮，
+    # 普通事实问句仍保持 1 轮，不做全局放宽（避免把快速模式拖慢一倍）。
+    if (_fast_rounds_cap == 1
+            and _IMAGE_INTENT_RE.search(req.text or "")):
+        _fast_rounds_cap = 2
     _rounds_cap = (_fast_rounds_cap if getattr(_req(state), "thinking", None) is False
                    and _fast_rounds_cap > 0 else MAX_TOOL_ROUNDS)
     allow_tools = rounds < _rounds_cap and not continuation
@@ -1371,7 +1546,15 @@ async def agent(state: dict) -> dict:
                 # ★ 不用 continue：外层是轮次循环，continue 会再进一轮又立刻截断。
                 _kept = "".join(round_parts).strip()
                 if not _kept or (len(_kept) < 10 and _kept[-1] not in "。！？!?."):
-                    _fallback = "本次生成被时限中断，没有产出可用内容。请重试，或打开「思考」以获取完整回答。"
+                    # ★ 2026-12-09 真机：明确要图且工具已拿到 image_url 时，正文被时限截成
+                    #   两三个字，若仍说「没有产出可用内容」，收口又把图片补在下面 ——
+                    #   用户会看到「什么都没生成」+ 四张图，自相矛盾。此时如实说「已取到图片」。
+                    _has_imgs = bool(state.get("tool_image_urls")) and bool(
+                        _IMAGE_INTENT_RE.search(req.text or ""))
+                    if _has_imgs:
+                        _fallback = "已取到以下相关图片："
+                    else:
+                        _fallback = "本次生成被时限中断，没有产出可用内容。请重试，或打开「思考」以获取完整回答。"
                     round_parts = [_fallback]
                     _emit("message.delta", {"text": _fallback})
                 else:
@@ -1662,10 +1845,14 @@ async def agent(state: dict) -> dict:
     delivery_pending = (
         not calls and not complete and retries < delivery.MAX_DELIVERY_RETRIES
     )
-    if delivery_pending and fast_mode:
-        # 快速模式承诺「首字快 + 总时长短」，补齐轮会把时长翻倍，与该承诺直接冲突；
-        # 而且快速模式本来就允许「只给核心结论」（提示词已要求末尾标注「此问题开启思考
-        # 可获得更完整分析」）。故不补齐，如实保留已给出的简短答案。
+    # ★ 2026-12-09 第二轮真机（run_20261209221056_590723）：上一次只修了
+    # `suppressed_body=True`，但两轮工具跑完后模型**一个字都没吐**（reason=「本轮没有正文」），
+    # 快速模式仍按「保留简短答案」跳过补齐 ⇒ finalize 只能把「已完成的工具查询结果：…」
+    # 塞给用户，图片 URL 就在上文也写不出来。空白回答和「正文被抑制」是同一个产品故障的
+    # 两种形态：**都没有可见正文**。故这里以 `full_text` 是否为空为唯一补闸条件：
+    # 有正文但不完整才保留快速模式的短答案；本轮零正文（含 suppressed）必须补一轮。
+    # 另外保留 `suppressed_body` 的显式判断，避免日后有人把 full_text 误算进中间态文本。
+    if delivery_pending and fast_mode and not suppressed_body and full_text:
         logger.info("run %s: 快速模式不触发补齐轮（原因：%s）", req.run_id, reason or "未达标")
         delivery_pending = False
     if delivery_pending:
@@ -1756,6 +1943,10 @@ async def tools(state: dict) -> dict:
     search_params = (top_k, threshold, retrieval_mode, kb_scope)
     tool_calls_log = list(state.get("tool_calls_log") or [])
     citations = list(state.get("citations") or [])
+    # 文档/图片富文本兜底：把工具结果里的 image_url 单独留一份，收口时按用户诉求决定是否贴出。
+    tool_image_urls = list(state.get("tool_image_urls") or [])
+    tool_image_items = list(state.get("tool_image_items") or [])
+    tool_area_names = list(state.get("tool_area_names") or [])
     internal_web_used = 0   # docs/126 §3：heritage_query 内部联网，按 1 轮计入预算
 
     outcomes: list[ToolOutcome] = []
@@ -1769,6 +1960,14 @@ async def tools(state: dict) -> dict:
     for call, outcome in zip(calls, outcomes):
         tool_calls_log.append({"name": outcome.name, "arguments": outcome.arguments, "ok": outcome.ok,
                                "digest": _tool_digest(outcome.data)})
+        if outcome.ok:
+            for it in _collect_image_items(outcome.data):
+                if it["url"] not in tool_image_urls:
+                    tool_image_urls.append(it["url"])
+                    tool_image_items.append(it)
+            for name in _collect_field(outcome.data, "area_name"):
+                if name not in tool_area_names:
+                    tool_area_names.append(name)
         # —— 联网检索评估日志（2026-12-05 用户要求「分开打印」）——
         # 检索词 / 每条结果相关性打分 / 判定理由三类信息各自独立成条，既进运行日志
         # （排障「为什么判定无结果」），也作为独立事件 search.eval 下发（前端可选用展示，
@@ -1852,6 +2051,9 @@ async def tools(state: dict) -> dict:
 
     return {"messages": messages, "tool_calls_log": tool_calls_log,
             "citations": citations, "pending_calls": [], "mcp_breakers": mcp_breakers,
+            "tool_image_urls": tool_image_urls,
+            "tool_image_items": tool_image_items,
+            "tool_area_names": tool_area_names,
             "search_rounds": search_rounds_before
                              + (1 if searched_this_round or internal_web_used else 0)}
 
@@ -2138,6 +2340,38 @@ async def finalize(state: dict) -> dict:
                    "或把问题说得更具体一些（例如对象、时间范围、想要的结果形式）。")
         for ch in content:
             _emit("message.delta", {"text": ch})
+
+    # ★ docs/126 §4 确定性图片兜底：显式要图 + 工具已给 image_url + 正文没写图片 ⇒ 补上。
+    # 快速模式被墙钟截断时模型常常只写完名录就收口，此时不能因为正文「看起来完整」就丢图，
+    # 用户的问题有相当一部分正是「给出图片」。图片与正文同帧下发，H5 的补图收口还能去重。
+    try:
+        _final_user_text = _req(state).text or ""
+    except Exception:                       # noqa: BLE001 —— 状态缺 req 时不影响收口
+        _final_user_text = ""
+    # ★ 2026-12-09 真机：reasoner 把墙钟吃光，正文只剩「已取到以下相关图片：」一句，
+    #   用户问的「有哪些」没人回答。工具已返回真实名录（area_name），据此如实补一句，
+    #   不编数字、不补工具没给的条目。只在正文确实为空/仅剩引导语时生效。
+    _composed = _compose_area_lead(content, _final_user_text,
+                                   state.get("tool_area_names") or [])
+    if _composed != content:
+        content = _composed
+        _emit("message.delta", {"text": content})
+    # 贴图前先探活：连接器给的地址可能已失效（上游 OSS 对象被删），死链一律不贴。
+    _img_urls = list(state.get("tool_image_urls") or [])
+    _alive_urls: list[str] = []
+    if _img_urls and _IMAGE_INTENT_RE.search(_final_user_text or ""):
+        _alive_urls = await _alive_image_urls(_img_urls, 4)
+        if not _alive_urls:
+            logger.warning("run %s: 工具返回的 %d 个图片地址全部打不开（上游文件不存在），"
+                           "不贴死链，改为如实说明", _req(state).run_id, len(_img_urls))
+            content = content.replace("相关图片如下：", "").rstrip()
+            _dead_note = "\n\n数据源返回的图片链接已失效（文件不存在），本轮无法展示图片。"
+            content += _dead_note
+            _emit("message.delta", {"text": _dead_note})
+    content = _append_tool_images(
+        content, _final_user_text, _alive_urls,
+        emit=lambda text: _emit("message.delta", {"text": text}),
+        items=state.get("tool_image_items") or [])
 
     # —— 完成判定收口（2026-11-06，docs/86）——
     # 补齐次数用尽仍未达标：绝不把半成品包装成「已完成」。

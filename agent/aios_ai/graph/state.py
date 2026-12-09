@@ -55,6 +55,17 @@ class RunState(TypedDict, total=False):
     # 留着它，finalize 在零正文时回退到最后一段（已清过内部术语），比工具清单有价值得多。
     dropped_mid_text: list[str]
     tool_calls_log: list[dict]   # 工具调用日志（回传前端）
+    # 工具结果里出现过的真实图片地址（image_url），按出现顺序去重。
+    # ★ 必须在 schema 里声明：LangGraph 只保留已声明的键，未声明的写回会被静默丢弃。
+    #   2026-12-09 真机「四川有哪些文化生态保护区？给出图片」图片一直不展示，
+    #   根因之一就是 tools 节点已经收集到 image_url，但状态里没有这个通道，
+    #   收口补图永远读到空列表。
+    tool_image_urls: list[str]
+    # 与上面一一对应的 {url, name}：名称用于补图时写有用的 alt（`![锅庄舞](url)`）。
+    tool_image_items: list[dict]
+    # 工具返回的实体名称（如保护区名 `area_name`）：正文被时限截空时，
+    # 用它如实回答「有哪些」，不编数字、不补名录。
+    tool_area_names: list[str]
     mcp_breakers: dict           # MCP 连接器熔断态：{server: {consecutive_failures, tripped}}
                                  # 一次 run 内跨轮累计；连续失败达阈值后同 server 调用直接短路
                                  # （docs/89 §8.2）。只放原始类型，checkpointer 可序列化。

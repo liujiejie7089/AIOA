@@ -118,6 +118,127 @@ def test_format_rules_injected_into_system_prompt():
     assert "![名称](地址)" in system
 
 
+# ---------------------------------------------------------------- 确定性图片兜底（2026-12-09）
+
+def test_collect_image_urls_only_recognizes_real_image_fields():
+    """只收 image_url/imageUrl，不把普通链接（来源页/接口地址）误当图片。"""
+    from aios_ai.graph.nodes import _collect_image_urls
+
+    payload = {
+        "ok": True,
+        "data": {"imageList": [
+            {"image_data": [
+                {"image_url": "https://img.example/a.jpg", "sourceUrl": "https://page.example/a"},
+                {"imageUrl": "https://img.example/b.webp"},
+            ]}
+        ]},
+    }
+    assert _collect_image_urls(payload) == [
+        "https://img.example/a.jpg",
+        "https://img.example/b.webp",
+    ]
+
+
+def test_image_items_keep_name_for_alt_and_area_names_from_tool():
+    """图片名称进 alt、保护区名录取自工具（都是 JSON 文本要走同一解析路径）。"""
+    import json
+
+    from aios_ai.graph.nodes import _collect_field, _collect_image_items
+
+    payload = json.dumps({
+        "ok": True,
+        "data": {
+            "areasTopFewList": [{"area_name": "羌族文化生态保护区"},
+                                {"area_name": "嘉绒藏族文化生态保护区"}],
+            "imageList": [{"image_data": [
+                {"image_url": "https://img.example/a.jpg", "name": "锅庄舞（马奈锅庄）"}],
+                "area_short_name": "金川县"}],
+        },
+    }, ensure_ascii=False)
+    assert _collect_image_items(payload) == [
+        {"url": "https://img.example/a.jpg", "name": "锅庄舞（马奈锅庄）"}]
+    assert _collect_field(payload, "area_name") == [
+        "羌族文化生态保护区", "嘉绒藏族文化生态保护区"]
+
+
+def test_compose_area_lead_only_fills_empty_body_with_explicit_image_intent():
+    """名录补句只在「明确要图 + 正文几乎为空」时生效，不覆盖正常回答。"""
+    from aios_ai.graph.nodes import _compose_area_lead
+
+    names = ["羌族文化生态保护区", "嘉绒藏族文化生态保护区"]
+    out = _compose_area_lead("已取到以下相关图片：", "四川有哪些文化生态保护区？给出图片", names)
+    assert out.startswith("以下为工具检索到的文化生态保护区：羌族文化生态保护区、嘉绒藏族文化生态保护区。")
+    # 正常回答不覆盖
+    body = "四川现有 7 个国家级文化生态保护区，分布在阿坝、甘孜等地。"
+    assert _compose_area_lead(body, "给出图片", names) == body
+    # 没明确要图不补
+    assert _compose_area_lead("", "保护区有多少个", names) == ""
+    # 没名称不补（不编名录）
+    assert _compose_area_lead("", "给出图片", []) == ""
+
+
+def test_alive_image_urls_drops_unreachable_links():
+    """死链不贴：连不上的地址必须被过滤掉（真机上游 OSS 对象已删，返回 404）。"""
+    import asyncio
+
+    from aios_ai.graph.nodes import _alive_image_urls
+
+    assert asyncio.run(_alive_image_urls([])) == []
+    dead = ["http://127.0.0.1:1/none.jpg"]
+    assert asyncio.run(_alive_image_urls(dead, timeout=1.0)) == []
+    # 非 http(s) 地址不参与探活（避免 file:// / data: 之类被当图片）
+    assert asyncio.run(_alive_image_urls(["data:image/png;base64,AAA"])) == []
+
+
+def test_run_state_declares_tool_image_urls():
+    """★ 真机回归：LangGraph 只保留 schema 声明过的键，未声明的写回会被静默丢弃。
+    `tool_image_urls` 曾漏声明 ⇒ 收口补图永远读到空列表（图片一直不展示）。"""
+    from aios_ai.graph.state import RunState
+
+    assert "tool_image_urls" in RunState.__annotations__
+
+
+def test_collect_image_urls_parses_json_text_payload():
+    """★ 真机回归（run_20261209232927_280139）：MCP 连接器把结果序列化成 JSON 文本，
+    `outcome.data` 是 str ⇒ 只递归 dict/list 会永远收 0 张图，收口补图等于没接线。"""
+    import json
+
+    from aios_ai.graph.nodes import _collect_image_urls
+
+    payload = {
+        "ok": True,
+        "data": {"imageList": [
+            {"image_data": [{"image_url": "https://img.example/a.jpg", "name": "锅庄舞"}],
+             "area_short_name": "金川县"},
+            {"image_data": [], "area_short_name": "理县"},
+        ]},
+    }
+    assert _collect_image_urls(json.dumps(payload, ensure_ascii=False)) == [
+        "https://img.example/a.jpg"]
+    # 非 JSON 文本不能抛错，也不能凭正则瞎猜出图片地址
+    assert _collect_image_urls("接口暂时不可用，请稍后再试") == []
+
+
+def test_append_tool_images_is_explicit_intent_only_and_dedupes():
+    """显式要图才补；已有同一 URL 不重复；最多 4 张，避免刷屏。"""
+    from aios_ai.graph.nodes import _append_tool_images
+
+    urls = [f"https://img.example/{i}.jpg" for i in range(6)]
+    plain = "四川现有文化生态保护区 7 个。"
+    assert _append_tool_images(plain, "保护区有多少个", urls) == plain
+
+    out = _append_tool_images(plain, "四川有哪些文化生态保护区？给出图片", urls)
+    assert out.startswith(plain)
+    assert "![配图 1](https://img.example/0.jpg)" in out
+    assert "![配图 4](https://img.example/3.jpg)" in out
+    assert "https://img.example/4.jpg" not in out
+
+    already = plain + "\n\n![已有](https://img.example/0.jpg)"
+    out2 = _append_tool_images(already, "给出图片", urls)
+    assert out2.count("https://img.example/0.jpg") == 1
+    assert "![配图 1](https://img.example/1.jpg)" in out2
+
+
 def test_prompt_source_level_unified_to_four():
     """联网检索段的来源权重必须与通用规范同为 L1–L4，不能两套 L4 打架。"""
     req = RunRequest(

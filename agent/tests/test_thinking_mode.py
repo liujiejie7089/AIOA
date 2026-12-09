@@ -75,6 +75,15 @@ def test_deep_mode_requires_independent_answer():
     assert "当前信息不足" in deep
 
 
+def test_fast_mode_image_question_prefers_native_image_tool():
+    """用户明确要图片且有库内专属图片工具时，提示词必须给出两步取图纪律（2026-12-09）。"""
+    fast = _system("四川有哪些文化生态保护区？给出图片", False)
+    assert "eco_all_image" in fast
+    assert "image_url" in fast
+    assert "原样写成 `![名称](地址)`" in fast
+    assert "绝不用记忆编造图片链接" in fast
+
+
 def test_fast_mode_forbids_thinking_and_keeps_caliber():
     fast = _system("四川非遗项目分布", False)
     assert "不得**输出任何思考过程" in fast
@@ -223,6 +232,76 @@ def test_fast_mode_skips_delivery_continuation(monkeypatch):
         for c in ctx:
             c.stop()
     assert calls["n"] == 1, "快速模式仍在补齐（会把时长翻倍）"
+
+
+def test_fast_mode_still_completes_when_body_was_suppressed(monkeypatch):
+    """快速模式遇「正文被整段抑制」必须补齐，否则界面一个字都没有（2026-12-09）。
+
+    真机 run_20261209220135_374116：推理模型余额不足降级到 deepseek，
+    它把工具调用写成正文被 suppress，快速模式又跳过补齐 ⇒ completed 只有 '\\n\\n'。
+    用户问「给出图片」时连正文都没有，图片自然无从展示。
+    """
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    calls = {"n": 0}
+
+    async def fake_stream(http, provider, api_key, messages, tools,
+                          temperature=0.3, max_tokens=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            text = 'mcp__scfy__eco_all_image({"ecologicalAreaId":"abc"})'
+        else:
+            text = ANSWER
+        yield ("delta", text)
+        yield ("done", {"role": "assistant", "content": text}, {})
+
+    ctx = _stub(fake_stream)
+    for c in ctx:
+        c.start()
+    try:
+        events = asyncio.run(_collect(_req("四川有哪些文化生态保护区？给出图片",
+                                           thinking=False)))
+    finally:
+        for c in ctx:
+            c.stop()
+    completed = next(d for _, t, d in events if t == "message.completed")
+    assert calls["n"] == 2, "正文被抑制后快速模式也必须补一轮，不能留空回答"
+    assert ANSWER in completed["content"], completed["content"]
+
+
+def test_fast_mode_empty_body_image_question_gets_continuation_with_image_rule(monkeypatch):
+    """工具轮跑完后零正文也必须补齐，且补齐指令要钉住 Markdown 图片写法。
+
+    真机 run_20261209221056_590723：图片工具已拿到 image_url，但两轮工具跑完后
+    模型一个字都没吐；快速模式跳过补齐 ⇒ 用户只收到工具状态清单，图片自然不展示。
+    """
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    calls = {"n": 0}
+    user_prompts: list[str] = []
+    img_md = "![羌族文化生态保护区](https://wl-file.tsichuan.com/x.jpg)"
+
+    async def fake_stream(http, provider, api_key, messages, tools,
+                          temperature=0.3, max_tokens=None):
+        calls["n"] += 1
+        user_prompts.append("\n".join(str(m.get("content") or "")
+                                      for m in messages if m.get("role") == "user"))
+        text = "" if calls["n"] == 1 else img_md
+        if text:
+            yield ("delta", text)
+        yield ("done", {"role": "assistant", "content": text}, {})
+
+    ctx = _stub(fake_stream)
+    for c in ctx:
+        c.start()
+    try:
+        events = asyncio.run(_collect(_req("四川有哪些文化生态保护区？给出图片",
+                                           thinking=False)))
+    finally:
+        for c in ctx:
+            c.stop()
+    completed = next(d for _, t, d in events if t == "message.completed")
+    assert calls["n"] == 2, "零正文和正文被抑制一样，快速模式都必须补一轮"
+    assert img_md in completed["content"], completed["content"]
+    assert "**原样**写成 `![名称](地址)`" in user_prompts[1], user_prompts[1]
 
 
 def test_deep_mode_still_runs_continuation(monkeypatch):

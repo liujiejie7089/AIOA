@@ -228,6 +228,16 @@ def continuation_prompt(reason: str, user_text: str | None, delivery: bool = Tru
     if doc is None:
         doc = delivery
     goal = (user_text or "").strip()[:120]
+    # ★ 2026-12-09 真机（run_20261209221056_590723）：用户要图片时，补齐轮 allow_tools=False，
+    # 模型只能把上文工具结果里的 image_url 写成 Markdown。系统提示词的图片纪律在补齐轮
+    # 容易被「继续回答」指令盖过去，故在补齐指令里再钉一次，且只针对明确要图片的请求。
+    image_rule = ""
+    if re.search(r"图片|照片|配图|图像|贴图|看看长什么样|找几张图", goal):
+        image_rule = (
+            "6. 用户明确要图片：若上文工具结果里有 `image_url`/图片地址，必须把实际拿到的"
+            "地址**原样**写成 `![名称](地址)` 独占一行；多张就逐行写；拿不到才如实说"
+            "未取得，绝不能用记忆编造图片链接；\n"
+        )
     if not delivery:
         return (
             "【继续回答 · 不得结束】\n"
@@ -246,7 +256,8 @@ def continuation_prompt(reason: str, user_text: str | None, delivery: bool = Tru
             "4. 末尾只需列出实际用到的数据来源，不要写完成状态、覆盖清单、依据清单"
             "这类成文模板，也不要输出任何「未完成说明」模板；\n"
             "5. 禁止用「待续」「稍后补充」「剩余部分自行处理」收尾。\n"
-            "这一轮就是最终回答，系统不会再替你补后半段。"
+            + image_rule
+            + "这一轮就是最终回答，系统不会再替你补后半段。"
         )
     if not doc:
         return (

@@ -2953,3 +2953,28 @@ think 只有 29~52 字，稳定 FAIL —— 但那是上游没给推理链，与
 
 正确做法：思考通道单独一条 `_THINK_INTERNAL_WORD_RE` + `_drop_think_internal_clauses`，
 正文词表不动。
+
+## 183. 工具结果的 `data` 可能是 JSON **文本**，结构化收集会静默收 0 条（2026-12-09）
+
+MCP 连接器把结构化结果序列化成 JSON 文本交给 `ToolClient`，`outcome.data` 是 `str`
+（不是 dict）。任何「递归 dict/list 找字段」的收集器都会得到空列表，而且**不报错**。
+真机：`_collect_image_urls` 因此永远收 0 张图，收口补图等于没接线，「给出图片」一张不出。
+
+判据：先用 `type(outcome.data)` 打一次，别假设它是 dict；收集器里遇到 `str` 且以 `{`/`[`
+开头就先 `json.loads` 再递归，解析失败当普通文本跳过（不要用正则猜）。
+
+## 184. 节点写回的状态键**必须**在 `RunState` 里声明，否则被静默丢弃（2026-12-09）
+
+LangGraph 只保留 schema 声明过的 channel。tools 节点算出了 `tool_image_urls` 并 return，
+但 `RunState` 没这个字段 ⇒ finalize 里 `state.get(...)` 永远是 `None`，看起来像「没收集到」。
+同类坑：任何新增跨节点字段，先改 `graph/state.py`，再写业务；测试里加一条
+`assert "字段名" in RunState.__annotations__` 防回退。
+
+## 185. 贴外部图片前先探活：死链比没图更糟（2026-12-09）
+
+数据源返回的 image_url 可能指向已被删除的对象。真机 4/4 全部 `404 NoSuchKey`
+（bucket 在、对象不在；带 Referer 仍 404、桶根 AccessDenied ⇒ 不是防盗链）。
+不探活就贴 = 用户看到一排破图。
+做法：并发 HEAD（失败退 `Range: bytes=0-0`）+ 校验 `content-type: image/*`，
+只贴真能打开的；全部失效就如实说明，并用工具返回的真实名录补一句正文（不编数字）。
+注意：**探活失败 ≠ 数据源故障**，文案里不要写成「接口挂了」。
