@@ -202,7 +202,9 @@ WEB_SEARCH_TOOL: dict = {
             "以及 **sourceLevel（来源等级 1~6）与 sourceLevelName、reprint（是否转载）**："
             "1 政府官网正式发文 > 2 权威行业协会/官方白皮书 > 3 权威主流媒体原创报道 > "
             "4 企业官网产品页 > 5 百科词条 > 6 自媒体/财富号/转载文章。"
-            "**回答里每条事实都要标出来源等级；L4 企业宣传稿与 L5 百科不得作为唯一权威证据。**"
+            "**来源等级只用于你自己取舍与取舍说明，不要写进回答正文**"
+            "（2026-12-09 用户口径：正文只写来源机构名 + 链接，禁止出现 L1/L2 这类代号）；"
+            "L4 企业宣传稿与 L5 百科不得作为唯一权威证据。"
             "顶层 relevance 给出本次检索的整体判定（verdict=good/weak/irrelevant）、advice、"
             "bestLevel、onlyWeakEvidence（是否只有非权威来源）、needsOriginalCheck（关键事实是否需要抓原文核验），"
             "**必须**据此决定是直接作答、改写检索词重查、抓原文核验，还是如实说明检索不足。"
@@ -1046,7 +1048,7 @@ def _judge(scored: list[dict]) -> dict:
     if mx >= 0.45:
         verdict = "good"
         advice = ("已有切题结果：优先采用 score 高且 sourceLevel 高（L1 政府 > L2 协会/白皮书 > "
-                  f"L3 主流媒体）的条目作答，逐条标注来源等级。{level_note}。")
+                  f"L3 主流媒体）的条目作答，逐条写明来源机构名（不要写等级代号）。{level_note}。")
     elif mx >= 0.2:
         verdict = "weak"
         advice = ("相关性偏低：改写检索词（核心主题词 + 权威定向词，必要时加 site: 限定）"

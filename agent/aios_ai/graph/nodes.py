@@ -30,8 +30,9 @@ from aios_ai.contracts import RunRequest
 from aios_ai.graph import delivery
 from aios_ai.graph.answer_sanitize import (
     LiveTextSieve, ThinkJargonSieve, scrub_think_text,
-    strip_internal_jargon, strip_internal_rules, strip_process_recap,
-    trim_truncated_tail)
+    fix_headerless_tables, restore_markdown_structure,
+    strip_internal_jargon, strip_internal_rules, strip_leading_narration,
+    strip_process_recap, trim_truncated_tail)
 from aios_ai.graph.answer_quality import LiveQualitySieve, enforce, is_data_question
 from aios_ai.graph.dsml_sieve import DsmlThinkSieve, strip_dsml
 from aios_ai.guard import WallClock, check_text_len
@@ -1388,6 +1389,9 @@ async def agent(state: dict) -> dict:
         if not calls:
             cleaned = strip_internal_rules(cleaned)
             cleaned = strip_process_recap(cleaned)
+            # 开头「让我去查一下…」的自述句（2026-12-09 真机）：用户要答案，不是
+            # 模型的自言自语。只删开头、只删不含数字的句子，见函数注释。
+            cleaned = strip_leading_narration(cleaned)
             # 出口质量硬校验：数据类问句若出现无分母百分比/缺口径来源，做保守修正。
             # 不额外调模型（避免延迟翻倍）；只删无依据的百分比并追加诚实说明。
             cleaned, quality_report = enforce(cleaned, data_question=is_data_question(req.text))
@@ -1929,6 +1933,36 @@ async def finalize(state: dict) -> dict:
     tool_calls_log = list(state.get("tool_calls_log") or [])
     usage = dict(state.get("usage") or {})
 
+    # —— 出口最后一道形态检查（2026-12-09 用户两次反馈「格式又乱了」）——
+    # ① 正文是工具返回的原始 JSON 报文（真机 3785：整条回答以
+    #    `"latitude": "30.634606", "longitude": …` 开头）⇒ 这既不是答案，也把
+    #    内部字段直接摊给了用户。当成「没有正文」交给下面的兜底链路，
+    #    让它要么补齐一轮、要么给一句可行动的说明。
+    bad_payload = False
+    if content and delivery.looks_like_json_dump(content):
+        logger.warning("run 收口时正文是原始 JSON 报文（%d 字）⇒ 不当交付，转兜底",
+                       len(content))
+        content = ""
+        # 记下来：这种情况**不要**退回「已完成的工具查询结果：· xxx 成功」清单
+        # （那是另一个「把内部状态当答案」的老毛病），直接给一句可行动的说明。
+        bad_payload = True
+    # ② 整篇 0 换行却带着 `###` / `|---|` / `- ` 等结构标记（真机 3787：2298 字
+    #    全挤成一行）⇒ 按标记把换行补回去。根因已在 strip_internal_jargon 修掉，
+    #    这里兜住其它可能的压平路径。
+    if content:
+        _restored = restore_markdown_structure(content)
+        if _restored != content:
+            logger.warning("run 收口时正文 0 换行但有 Markdown 结构 ⇒ 已补回 %d 个换行",
+                           _restored.count("\n") - content.count("\n"))
+            content = _restored
+        # ③ 表格缺表头（真机 3/3 次）：模型只写 `|---|` 分隔线就上数据行，
+        #    GFM 不认 ⇒ 整块渲染成带竖线的纯文本。列名补不出来，降级成列表。
+        _fixed = fix_headerless_tables(content)
+        if _fixed != content:
+            logger.warning("run 收口时表格缺表头 ⇒ 已降级为列表（%d 行）",
+                           len(content.split("\n")) - len(_fixed.split("\n")) + 1)
+            content = _fixed
+
     # 可观测性：一次工具都没调、却给出「正在查询」的承诺 —— 用户那边表现就是界面停住。
     # 兜底已在 agent 节点（_rescue_textual_calls），这里只负责在漏网时留下可查的日志，
     # 不去改写答案（改写会把模型真说的话换掉，比留个可疑句子更难排查）。
@@ -1961,7 +1995,7 @@ async def finalize(state: dict) -> dict:
         elif state.get("dropped_mid_text"):
             logger.warning("零正文且被剔除的 %d 段全是过程独白/碎片 ⇒ 不回退，按未完成如实标注",
                            len(state.get("dropped_mid_text") or []))
-    if not content and tool_calls_log:
+    if not content and tool_calls_log and not bad_payload:
         # 工具轮数用尽仍未产出正文：汇总已获取的数据（保留信息量，但不许冒充成稿）
         fallback_only = True
         content = "已完成的工具查询结果：\n" + "\n".join(

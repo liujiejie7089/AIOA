@@ -101,6 +101,9 @@ def _drop_bare_source_sentences(text: str) -> str:
     out: list[str] = []
     for part in re.split(r"(?<=[。；\n])", text):
         if "数据来源" in part and not re.search(r"\d", part):
+            # ★ 删句子但**留下它占的行**（2026-12-09）：整段 continue 会把它携带的
+            #   换行一起删掉，表格/标题之间的空行因此消失，整篇被压成一行。
+            out.append("\n" * part.count("\n"))
             continue
         out.append(part)
     return "".join(out)
@@ -209,11 +212,24 @@ _INTERNAL_RULE_RE = re.compile(
     r"|根据(?:系统)?规则[，,]?"
     r"|\bMAX_SEARCH_ROUNDS\b|\bMAX_TOOL_ROUNDS\b|\bsearch\.eval\b|\brelevance\.verdict\b"
     r"|\bsite:[A-Za-z0-9._-]+"
-    # 证据分级标签：**不再清洗 L1-L4**（2026-12-07 全系统审查 M3）。
-    # 【通用输出与排版规范】明确要求回答标注 L1-L4 来源等级，而这里旧正则把
-    # 「（来源：人社部文件（L1 政府官网））」的等级删成空括号，与提示词直接对撞，
-    # 且只删部分组合（L2 白皮书/L3 主流媒体不在正则里）⇒ 标注时有时无。
-    # 等级是用户可见的业务信息，不是内部规则，必须保留。
+    # 证据分级标签 L1–L4：2026-12-07 曾**刻意保留**（当时的判断是「等级是用户可见的
+    # 业务信息」），提示词也要求「每条事实都标出等级」。2026-12-09 用户明确否掉了这个
+    # 判断 —— 回答里出现「（L1｜政府官网）」「（L2 协会白皮书）」「L1级权威」这类
+    # **内部分级代号**，对普通用户既看不懂也无法验证，属于「不便于展示的内容」。
+    # 处置改为「两头一起改」：提示词不再要求标等级（builder.py），出口确定性地把
+    # 等级括注删掉、只留来源主体中文名与链接。两处必须同步，否则又会互相对撞。
+)
+
+# 分级标签（2026-12-09 用户口径）：整段删掉「等级 + 等级说明」的括注，**保留来源主体**。
+#   「[四川省文旅厅官网](url)（L1｜政府官网）」 → 「[四川省文旅厅官网](url)」
+#   「来源：人社部文件（L1 政府官网）」        → 「来源：人社部文件」
+#   「（来源均为政府官网，L1级权威）」        → 「（来源均为政府官网）」
+# 刻意只认 L1–L4 这四个代号，不碰「A级景区」「一级资质」这类正常业务表述。
+_GRADE_LABEL_RE = re.compile(
+    r"[（(]\s*L[1-4]\s*(?:级)?\s*(?:[｜|、／/\-–—]\s*|[ ,，]+\s*)"
+    r"[^（()）]{0,14}?[)）]"
+    r"|[（(]\s*L[1-4]\s*(?:级)?\s*[)）]"
+    r"|(?<![A-Za-z0-9])L[1-4]\s*级(?:权威|可信|官方|来源|资料|平台)?"
 )
 
 # 检索过程复述段落（2026-12-05 真机）：正文开头是「虽然第三次检索命中了…但返回结果仍以
@@ -255,14 +271,31 @@ def strip_process_recap(text: str) -> str:
     return out or text
 
 
+# 「与数据库返回完全一致」这类**内部取数自证**（2026-12-09 真机 3787）：
+# 用户既看不到数据库也无法核对，这句话对他没有任何信息量，只暴露了内部实现。
+# 只删这半句，前面的业务结论（「7 个均在官网名录中可查」）保留。
+# 刻意只认「数据库 / 接口 / 工具 / 数据源」做主语 —— 「与官方口径完全一致」是正常表述。
+_INTERNAL_ECHO_RE = re.compile(
+    r"[，,；;]?\s*与\s*(?:数据库|接口|工具|数据源|MCP)\s*(?:返回|查询|返回结果|查询结果)?"
+    r"(?:结果)?\s*(?:完全|基本|高度|逐条)?\s*一致"
+)
+
+
 def strip_internal_rules(text: str) -> str:
     """去掉系统提示词的规则名与内部机制标识（词级，不动业务内容）。"""
     if not text:
         return text
     out = _INTERNAL_RULE_RE.sub("", text)
+    # 证据分级标签（L1–L4）：只删「等级括注」，来源主体与链接原样保留。
+    # 必须先于下面的空括号清理跑，否则「（L1｜政府官网）」删完会剩一个空括号。
+    out = _GRADE_LABEL_RE.sub("", out)
+    # 内部取数自证（「与数据库返回完全一致」）
+    out = _INTERNAL_ECHO_RE.sub("", out)
     # 删掉分级标签后常留下「（来源：）」「，）」这类空壳，顺手合掉
     out = re.sub(r"[（(]\s*来源[：:]\s*[）)]", "", out)
     out = re.sub(r"[，,、；;]\s*([）)])", r"\1", out)
+    out = re.sub(r"（\s*）|\(\s*\)", "", out)
+    out = re.sub(r"[，,]\s*([。！？!?])", r"\1", out)
     out = re.sub(r"(?m)^[：:]\s*", "", out)     # 整块删掉后留下的行首冒号
     return out
 
@@ -363,20 +396,35 @@ def strip_internal_jargon(text: str) -> str:
     for part in parts:
         seg = part.strip()
         if not seg:
+            # ★★ 2026-12-09 根因修复：纯换行/空白段是 Markdown 的**结构**
+            #   （空行分隔标题、表格、列表），不是「内容」。原来这里 `continue`
+            #   直接丢掉，等于把整篇压成一行 —— 实测
+            #     "第一段。\n\n第二段。\n\n本数据由接口返回。"
+            #   → "第一段。第二段。"（4 个换行全没）。真机表现是
+            #   「### 一、口径说明 | 表头 | 含义 ||---||---|| 数据 |」这种
+            #   标题、表格、分隔线全糊在一行的「格式混乱」，用户两次反馈。
+            #   只要本函数被触发（正文出现「接口 / 数据源 / 只返回了 N 条 /
+            #   让我先查询」等），整篇换行就会被吃光 —— 这就是「时好时坏」的原因。
+            kept.append(part)
             continue
         # 过程说明句：含「调用/使用/通过 + 接口/工具」或「接口直接返回」等，整段删
         if _PROC_SENTENCE_RE.search(seg) and _has_internal_term(seg):
+            kept.append("\n" * part.count("\n"))
             continue
         if "接口直接返回" in seg or "数据皆为接口" in seg or "均为接口返回" in seg:
+            kept.append("\n" * part.count("\n"))
             continue
         # 先按**分句**丢接口话术，再做词级清洗：顺序不能反 —— 词级清洗会先把
         # 「数据源」等词删掉，导致分句判据失效、只剩半句过程话术留在正文里。
         cleaned = _drop_jargon_clauses(part)
         if not cleaned.strip():
+            kept.append("\n" * part.count("\n"))
             continue
         cleaned = _word_level_clean(cleaned)
         if cleaned.strip():
             kept.append(cleaned)
+        else:
+            kept.append("\n" * part.count("\n"))
     out = "".join(kept)
     if not out.strip():
         # 整段都是过程话术 ⇒ **交空正文**。空正文会走「补齐 / 未完成标注」链路
@@ -625,3 +673,138 @@ def trim_truncated_tail(text: str) -> str:
             lines[-1] = _s[:-1].rstrip()
 
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# 兜底：整篇被压成一行时把 Markdown 结构补回来
+# ---------------------------------------------------------------------------
+# 真机（2026-12-09，回答 2298 字）：落库正文的 `\n` 数为 0，而 `###`、`|---|`、
+# `- ` 全都在 —— 等于把标题、表格、列表糊成一行，用户看到的就是「格式又混乱了」。
+# 主因已在 `strip_internal_jargon` 修掉（那里会丢掉纯换行段），但线上可能还有
+# 别的压平路径，所以在收口处再加一道**确定性兜底**。
+#
+# 判据刻意收窄：**完全没有换行** 且 至少两类结构标记 —— 正常的散文、短回答、
+# 纯表格（有换行的）一律不碰，不会把「A|B 两种口径」这类正文改坏。
+_STRUCT_MARK_RE = re.compile(r"#{2,4}\s|\|--|\|\||- \*\*")
+
+
+def _looks_flattened(text: str) -> bool:
+    if not text or "\n" in text:
+        return False
+    # ★ 用正则数「几类结构」，不用子串：`### ` 天然包含 `## `，用 `in` 会把
+    #   一句「你可以用 ### 写三级标题」数成两个标记，然后强行断行。
+    #   `#{2,4}\s` 是贪婪的，`### ` 只算一次。
+    return len(_STRUCT_MARK_RE.findall(text)) >= 2
+
+
+def restore_markdown_structure(text: str) -> str:
+    """把「0 换行但带 Markdown 结构标记」的正文按标记补回换行。"""
+    if not _looks_flattened(text):
+        return text
+    s = text
+    # 1) 水平线紧跟标题：`。---### 一、` → `。\\n\\n---\\n\\n### 一、`
+    s = re.sub(r"-{3,}\s*(?=#{1,4}\s)", "\n\n---\n\n", s)
+    # 2) 标题：`说明### 二、` → `说明\\n\\n### 二、`
+    #    ★ 必须「整串 `#` 一起匹配、只看后面有没有空白」：写成 `(#{1,4}\s)` 会在
+    #      `### ` 的**第三个 `#`** 上匹配（它后面正好是空格），把 `###` 劈成
+    #      `##` + `#`，渲染出两个空标题（本轮实测）。
+    s = re.sub(r"(?<![#\n])(#{1,4})(?=\s)", r"\n\n\1", s)
+    # 3) 表格行：拍平后行间分隔符从 `|\\n|` 变成 `||`
+    s = re.sub(r"\|\|", "|\n|", s)
+    # 4) 标题行尾巴挂着表格表头：`### 一、口径说明 | 列1 | 列2 |` → 表头另起一段
+    s = re.sub(r"(?m)^(#{1,4}\s[^\n|]*?)\s\|", r"\1\n\n|", s)
+    # 5) 无序列表项紧贴在上一句后面（`[ \t]*` 而不是 `\s*`：后者会把刚补出来的
+    #    空行再吃掉，标题与列表之间就没有分隔了）
+    s = re.sub(r"(?<=[^\n])[ \t]*- \*\*", "\n- **", s)
+    s = re.sub(r"(?<=[。：:；;）)])[ \t]*(?=- [\u4e00-\u9fa5])", "\n", s)
+    s = re.sub(r"(?<=[\u4e00-\u9fa5）)])[ \t]*-(?= [\u4e00-\u9fa5])", "\n-", s)
+    # 6) 引用块 / 风险提示块紧贴在上一句后面
+    s = re.sub(r"(?<=[\u4e00-\u9fa5）)])\s*(?=>\s)", "\n\n", s)
+    return s
+
+
+# ---------------------------------------------------------------------------
+# 开头的「我要去查…」自述
+# ---------------------------------------------------------------------------
+# 真机（2026-12-09）：最终回答的第一句是
+#   「让我访问四川省统计局的官方网站，那里应该有最新的官方统计数据。」
+# 后面才是真正的表格。用户要的是答案，不是模型的自言自语 —— 这是
+# 「不便于给用户展示的内容」，确定性删掉。
+#
+# 三条硬约束，防止误删业务句：
+#   1. 只删**开头连续的**句子（最多两句），正文中间的引用一律不动；
+#   2. 只删**不含数字**的句子 —— 「我需要查询四川非遗项目，共 153 项。」是结论，不能删；
+#   3. 删完剩余内容必须仍然够长，否则宁可原样返回（绝不删成空答案）。
+_LEADING_NARRATION_RE = re.compile(
+    r"^\s*(?:好的?[，,]?\s*)?(?:让我|我们|下面我|我)"
+    r"(?:需要|先|将|会|来|去|马上)?[^。！？!?\n]{0,30}?"
+    r"(?:查找|搜索|检索|查询|调阅|翻查|统计|核对|比对|汇总|调取|获取|拉取|访问|"
+    r"看看|查一下|确认)"
+    r"[^。！？!?\n]{0,80}[。！？!?]\s*"
+)
+
+
+def strip_leading_narration(text: str) -> str:
+    """删掉开头「让我去查一下…」这类自述句（最多两句，不含数字才删）。"""
+    if not text:
+        return text
+    out = text
+    for _ in range(2):
+        m = _LEADING_NARRATION_RE.match(out)
+        if not m:
+            break
+        head = m.group(0)
+        if re.search(r"\d", head):
+            break
+        rest = out[m.end():]
+        if len(rest.strip()) < 40:
+            break
+        out = rest
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 表格缺表头 ⇒ 降级成列表
+# ---------------------------------------------------------------------------
+# 真机（2026-12-09，3/3 次复现）：模型直接写
+#     |------|------|------------------|--------------|
+#     | 成都市 | 川A、川G | 2093.8 | 来源：… |
+# **没有表头行** ⇒ GFM 不认这是表格，整块渲染成一行行带 `|` 的纯文本 ——
+# 用户看到的就是「格式乱了」。列名无法凭空补（补错比不补更误导），
+# 所以确定性**降级为列表**：数据一行不少，排版一定正常。
+def _is_table_sep_line(line: str) -> bool:
+    t = (line or "").strip()
+    return "|" in t and "-" in t and not t.strip("|-: \t")
+
+
+def fix_headerless_tables(text: str) -> str:
+    if not text or "|" not in text:
+        return text
+    lines = text.split("\n")
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if _is_table_sep_line(line):
+            prev = out[-1].strip() if out else ""
+            if not (prev.startswith("|") and prev.count("|") >= 2):
+                # 分隔线前面没有表头 ⇒ 本块是残表，降级成列表
+                j = i + 1
+                rows: list[str] = []
+                while j < len(lines) and lines[j].strip().startswith("|"):
+                    rows.append(lines[j].strip())
+                    j += 1
+                if rows:
+                    for r in rows:
+                        cells = [c.strip() for c in r.strip("|").split("|")]
+                        cells = [c for c in cells if c]
+                        if cells:
+                            out.append("- " + " ｜ ".join(cells))
+                    i = j
+                    continue
+            out.append(line)
+            i += 1
+            continue
+        out.append(line)
+        i += 1
+    return "\n".join(out)

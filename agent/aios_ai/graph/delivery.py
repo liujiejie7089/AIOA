@@ -80,6 +80,60 @@ MIN_DELIVERY_CHARS = 140
 # 「短句且只有计划」的长度上限：超过这个长度默认已有正文，避免误伤「我先说结论，再展开」。
 MAX_PLAN_ONLY_CHARS = 90
 
+# —— 整篇只有「我要去查」的自述（2026-12-09 真机，两次）——
+# 现场落库正文就是这两句，没有数据、没有结论：
+#   「让我查找四川省统计局发布的2025年统计公报，因为2026年的数据可能尚未发布。根据常规…」
+#   「让我搜索第七次全国人口普查的详细数据表。」
+# 为什么旧闸门全漏：PLAN_ONLY_RE 只认「我先/我会/正在/请稍等」，且要求「短 + 至多一个
+# 句末标点」；这两句用的是「让我…」，句子还更多（3 个句号），于是被判成「已有正文」。
+# 用户拿到的是一句自言自语 —— 属于「不便于展示的内容」，必须回一轮把答案补出来。
+_NARRATION_START_RE = re.compile(
+    r"^\s*(?:好的?[，,]?\s*)?(?:让我|我们|下面我|我)"
+    r"(?:需要|先|将|会|来|去|马上|们)?"
+    r"[^。！？!?\n]{0,24}?"
+    r"(?:查找|搜索|检索|查询|调阅|翻查|统计|核对|比对|汇总|调取|获取|拉取|看看|查一下|确认)"
+)
+# 命中即说明「已经在给内容」，不再按纯自述处理。
+_CONTENT_SIGNAL_RE = re.compile(
+    r"(?m)^\s*(?:#{1,4}\s|[-*•]\s|\d+[.、)]\s|\|)|"
+    r"共有|共计|分别为|如下表|如下：|清单如下|结论"
+)
+
+
+def _looks_like_narration_only(t: str) -> bool:
+    """整段是不是「我要去查…」的自述（没有任何可交付内容）。"""
+    if not t or len(t) >= 160:
+        return False
+    if not _NARRATION_START_RE.match(t):
+        return False
+    if "\n" in t.strip():                 # 已经分段 ⇒ 在展开，不是在自言自语
+        return False
+    return not _CONTENT_SIGNAL_RE.search(t)
+
+
+# —— 正文是原始 JSON / 工具报文（2026-12-09 真机 3785）——
+# 落库正文以 `"latitude": "30.634606", "longitude": "104.049637", …` 开头，
+# 是一整段工具返回的 POI 报文 —— 模型把工具结果原样当成了回答。
+# 这不是「格式差一点」，而是**把内部数据报文展示给用户**，必须在收口处挡掉。
+_JSON_PAIR_RE = re.compile(r'"\s*[A-Za-z_][A-Za-z0-9_]*\s*"\s*:')
+
+
+def _looks_like_json_dump(t: str) -> bool:
+    """正文是不是一段原始 JSON / 键值报文（不是自然语言回答）。"""
+    if not t:
+        return False
+    pairs = len(_JSON_PAIR_RE.findall(t))
+    if pairs < 4:
+        return False
+    head = t.lstrip()[:1]
+    braces = t.count("{") + t.count("[") + t.count("}")
+    return head in "{[" or pairs >= 8 or braces >= 2
+
+
+# 对外名字：nodes.finalize 也要用同一条判据（正文是报文就不当交付）。
+looks_like_json_dump = _looks_like_json_dump
+looks_like_narration_only = _looks_like_narration_only
+
 
 def is_delivery_request(text: str | None, aggregated: bool = False) -> bool:
     """这一轮是不是「要一份成稿」的任务。
@@ -101,8 +155,13 @@ def assess_delivery(content: str | None, delivery: bool) -> tuple[bool, str]:
     t = (content or "").strip()
     if not t:
         return False, "本轮没有正文"
+    if _looks_like_json_dump(t):
+        # 把工具报文原样当回答：既不是答案，也把内部字段暴露给了用户。
+        return False, "正文是工具返回的原始 JSON 报文，不是可交付的回答"
     if UNFINISHED_RE.search(t):
         return False, "命中「待续 / 稍后补充 / 剩余部分自行处理」类未完收尾"
+    if _looks_like_narration_only(t):
+        return False, "整篇只有「我要去查…」的自述，没有任何结论或数据"
     # 2026-11-20 真机纠正：assess 收到的是**累计文本**（导语 + 后续正文）。
     # 补齐轮已经给出数据后，开头的「我先把…调出来。」仍留在累计文本里；
     # 旧条件「短 + 命中计划句」会一直判红，把模型逼去写「未完成说明」。
