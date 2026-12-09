@@ -19,6 +19,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -216,8 +217,21 @@ async def invoke(
     denied = False
     upstream_error = ""
 
-    for step in plan:
-        outcome = await invoke_fn(step["tool"], step["args"])
+    # docs/126 §2：四步并发（对齐 heritage_query 的 4× 编排）。
+    # 四步之间无数据依赖——清单/数量/分布/类别各自独立 GET。旧实现串行 await，
+    # 实测 1.24s；并发后约 0.31s。gather 保持 plan 顺序，结果分桶与告警顺序
+    # 与串行版一致；异常转成失败 outcome，不让一步抖动作废整轮。
+    raw_outcomes = await asyncio.gather(
+        *[invoke_fn(step["tool"], step["args"]) for step in plan],
+        return_exceptions=True)
+
+    for step, outcome in zip(plan, raw_outcomes):
+        if isinstance(outcome, BaseException):
+            logger.warning("workshop step raised: tool=%s err=%s",
+                           step["tool"], str(outcome)[:500])
+            warnings.append(f"{_PURPOSE_LABELS[step['purpose']]}调用失败，本次结果可能不完整")
+            upstream_error = upstream_error or str(outcome)
+            continue
         if getattr(outcome, "accessDenied", False):
             denied = True
         if not getattr(outcome, "ok", False):

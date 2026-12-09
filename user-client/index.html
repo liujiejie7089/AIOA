@@ -8384,12 +8384,16 @@ async function send(){
          （2026-10-30 用户现场）。这里用完成帧兜底，界面与落库口径对齐。
          2026-12-03：完成帧 content 还是清洗后的版本（agent 出口删内部工具名/参数/
          「接口直接返回」话术），故有 content 就覆盖 delta 累积值，避免流式已发出的泄漏词留屏。 */
-      const sc = p && (p.content || (p.data && p.data.content));
+      const scRaw = p && (p.content || (p.data && p.data.content));
+      /* docs/126 §4：流式期已经显示的图片不许被完成帧冲掉。只补缺失图片，
+         合并发生在完成帧内容上，其余收口口径逐字不变。 */
+      const sc = scRaw ? mergeMissingAnswerImages(text, scRaw) : scRaw;
       if(sc && sc !== text){
         text = sc;
         /* ★ 不能用 tx.textContent（会抹掉思考过程块），走 setAnswerContent。
-           已排版过（bubble 带 ans）时不重排，避免把已渲染内容打回裸符号。 */
-        if(!bubble.classList.contains('ans')) setAnswerContent(tx, text, false);
+           补过图片时必须重排（html=true），否则图片只会以裸 Markdown 文本出现。 */
+        if(!bubble.classList.contains('ans') || sc !== scRaw)
+          setAnswerContent(tx, text, sc !== scRaw);
       }
       if(!text && sc){ text = sc; }
       const cites = (p && (p.citations || (p.data && p.data.citations))) || [];
@@ -9207,6 +9211,28 @@ function setAnswerContent(tx, text, html){
   if(html && typeof formatAnswer === 'function') body.innerHTML = formatAnswer(text);
   else body.textContent = String(text == null ? '' : text);
   return body;
+}
+/* ── 收口图片合并（docs/126 §4）─────────────────────────────────────────────
+   流式期 message.delta 里出现过的 `![alt](url)`，完成帧 content 可能没有：
+   工具轮正文转思考时那一整段不进 content_parts（agent 侧已改为单独留图，
+   但旧会话/旧版本仍可能缺）。若直接用完成帧覆盖，用户已经看到的图片会消失。
+   这里只补「流式有、完成帧没有」的图片，按 URL 去重、原样追加 Markdown，
+   不改动完成帧其余任何字符。 */
+function mdImageMatches(s){
+  var out = [], re = /!\[([^\]\n]{0,80})\]\(\s*(https?:\/\/[^\s)]+|\/[^\s)]+|data:image[^\s)]+)\s*\)/g, m;
+  s = String(s || '');
+  while((m = re.exec(s))) out.push({url:m[2], raw:m[0]});
+  return out;
+}
+function mergeMissingAnswerImages(streamed, finalText){
+  if(!finalText) return finalText;
+  var have = {};
+  mdImageMatches(finalText).forEach(function(x){ have[x.url] = 1; });
+  var missing = [];
+  mdImageMatches(streamed).forEach(function(x){
+    if(!have[x.url]){ have[x.url] = 1; missing.push(x.raw); }
+  });
+  return missing.length ? String(finalText).replace(/\s*$/, '') + '\n\n' + missing.join('\n\n') : finalText;
 }
 
 /* ── 思考时长（2026-12-09 用户要求「思考的时长也要展示出来」）─────────────────
@@ -15818,11 +15844,14 @@ async function oaSend(){
       // 「接口直接返回」等过程话术（answer_sanitize）。流式 delta 已逐帧发出、无法撤回，
       // 故这里用完成帧覆盖，确保用户最终看到的是干净版本（2026-12-03 用户截图）。
       // 仅在服务端确实给了 content 时覆盖；拿不到就保留本地 delta 累积值。
-      var sc = p && (p.content || (p.data && p.data.content));
+      var scRaw = p && (p.content || (p.data && p.data.content));
+      /* docs/126 §4：与经典形态同口径——流式期图片不被完成帧冲掉 */
+      var sc = scRaw ? mergeMissingAnswerImages(text, scRaw) : scRaw;
       if(sc && sc !== text){
         text = sc;
         /* ★ 不能用 tx.textContent（会抹掉思考过程块），走 setAnswerContent */
-        if(tx && !bubble.classList.contains('ans')) setAnswerContent(tx, sc, false);
+        if(tx && (!bubble.classList.contains('ans') || sc !== scRaw))
+          setAnswerContent(tx, sc, sc !== scRaw);
       }
       if(!text && sc){ text = sc; }
       var cites = (p && (p.citations || (p.data && p.data.citations))) || [];
@@ -16025,6 +16054,12 @@ async function oaSend(){
 
 async function oaStop(){
   if(!S.busy) return;
+  /* ★ docs/126 §1：先本地止血，再通知后端 —— 顺序不能反。
+     原来先 `await API.cancel(rid)`：cancel 请求一旦卡住（后端慢/网络抖），
+     abort 就被延后，期间仍在收 think.delta / message.delta，用户看到「点了停止还在蹦字」。
+     现在先 abort + 停思考计时器，cancel 作为同步后端的动作并行发。 */
+  try{ if(state.controller) state.controller.abort(); }catch(e){ /* 已结束则忽略 */ }
+  try{ thinkClockStop(); }catch(e){ /* 计时器可能未启动 */ }
   // 停止生成：先把可能悬着的未决卡片（澄清卡 / 确认卡）以 null 收掉，
   // 否则它们的 await 永不 settle、S.busy 永不释放（吃掉整个输入栏）。
   cancelClarCard();
@@ -16035,11 +16070,9 @@ async function oaStop(){
   cancelLegacyLeaveForm();
   var rid = (state.runId != null) ? state.runId : null;
   // 停止生成：经典链路把 runId 存在 state.runId 上，这里沿用同一字段
+  /* abort 已在函数开头执行：_sse 抛 AbortError，由调用方按「用户主动停止」处理。
+     cancel 只负责让后端/agent 真正停下（Java 置 CANCELLED + dispose + 通知 agent）。 */
   if(rid){ try{ await API.cancel(rid); toast('已请求停止生成'); }catch(e){ toast('停止失败：'+oaHumanRunError((e && e.message) || '')); } }
-  /* 本地也要立刻断开 SSE 读取：只发 cancel 的话，后端把这一帧处理完之前前端仍在收 delta，
-     用户点了停止却还看到字在往外蹦（实测）。abort 会让 _sse 抛 AbortError，
-     由调用方按「用户主动停止」处理，不当作失败展示。 */
-  try{ if(state.controller) state.controller.abort(); }catch(e){ /* 已结束则忽略 */ }
 }
 
 /* 根据 OA 输入框内容 / 附着文档切换「发送」图标（文档状态由 S.pendingFiles 注入），

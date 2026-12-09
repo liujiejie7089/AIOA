@@ -50,10 +50,16 @@ _HTTP_HEADERS = {
 }
 
 
+# docs/126 §2：上游 HTTP 超时 20s → 8s。非遗只读接口实测 54–130ms，
+# 20s 只为极端抖动兜底，却让一次挂起直接突破「单次回答 ≤15s」门禁。
+# 保留环境变量回滚开关：设为 20 即恢复旧行为，无需改代码。
+_SCFY_HTTP_TIMEOUT = float(os.environ.get("SCFY_HTTP_TIMEOUT", "8") or 8)
+
+
 async def _client_get() -> httpx.AsyncClient:
     global _client
     if _client is None or _client.is_closed:
-        _client = httpx.AsyncClient(timeout=httpx.Timeout(20.0),
+        _client = httpx.AsyncClient(timeout=httpx.Timeout(_SCFY_HTTP_TIMEOUT),
                                     follow_redirects=False, headers=_HTTP_HEADERS)
     return _client
 

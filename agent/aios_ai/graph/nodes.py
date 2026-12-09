@@ -23,13 +23,14 @@ import httpx
 from langgraph.config import get_stream_writer
 from langgraph.types import interrupt
 
+from aios_ai import cancellation
 from aios_ai import capabilities
 from aios_ai import aggregate as aggregate_tool
 from aios_ai.config import settings
 from aios_ai.contracts import RunRequest
 from aios_ai.graph import delivery
 from aios_ai.graph.answer_sanitize import (
-    LiveTextSieve, ThinkJargonSieve, scrub_think_text,
+    LiveTextSieve, ThinkJargonSieve, scrub_think_text, extract_md_images,
     EN_THINK_OMITTED_NOTE, is_english_only,
     fix_headerless_tables, restore_markdown_structure,
     strip_internal_jargon, strip_internal_rules, strip_leading_narration,
@@ -449,6 +450,41 @@ def _emit_search_eval(outcome: ToolOutcome) -> None:
                 query, len(results), relevance.get("verdict"), relevance.get("advice"))
 
 
+# docs/126 §3：heritage_query 在「非遗库全部未命中」时内部调一次 web_search。
+# 这条检索原先对 run 完全隐形（无 search.eval / 不进 tool_calls_log / 不占
+# search_rounds），监控上看起来像「没搜过」，模型却还能再发 3 轮联网调用。
+_HERITAGE_FALLBACK_MODES = {"web_fallback", "web_no_data", "web_failed"}
+
+
+def _emit_internal_web_eval(data: dict) -> None:
+    """把非遗工具内部的联网检索补进同一套评估事件，字段与 _emit_search_eval 对齐。"""
+    relevance = data.get("relevance") or {}
+    results = data.get("results") or []
+    query = str(data.get("webQuery") or "")
+    _emit("search.eval", {
+        "stage": "query", "query": query, "siteFilter": "", "terms": [],
+        "via": "heritage_query",
+    })
+    for i, r in enumerate(results, 1):
+        if not isinstance(r, dict):
+            continue
+        _emit("search.eval", {
+            "stage": "score", "index": i, "score": r.get("score"),
+            "authority": r.get("authority"), "siteMatch": r.get("siteMatch"),
+            "matchedTerms": r.get("matchedTerms") or [],
+            "title": str(r.get("title") or "")[:120],
+            "host": _host_of(str(r.get("url") or (r.get("source") or {}).get("url") or "")),
+        })
+    _emit("search.eval", {
+        "stage": "verdict", "verdict": relevance.get("verdict"),
+        "max": relevance.get("max"), "avg": relevance.get("avg"),
+        "goodCount": relevance.get("goodCount"), "authorityCount": relevance.get("authorityCount"),
+        "reason": relevance.get("advice") or "", "mode": data.get("mode"),
+    })
+    logger.info("[search-eval] 非遗内部联网已计轮：query=%s hits=%d mode=%s verdict=%s",
+                query, len(results), data.get("mode"), relevance.get("verdict"))
+
+
 def _tool_digest(data) -> str:
     """把工具返回压成一句**能续用标识**的短摘要，随 tool_calls 一起回传并落库。
 
@@ -685,7 +721,13 @@ async def prepare(state: dict) -> dict:
     """准备阶段：护栏 → provider → 专家配置 → messages → 工具 → 知识库预检索。"""
     req = _req(state)
     check_text_len(req.text)
-    started_at = time.monotonic()
+    # ★ docs/126 §2：墙钟起点**不在这里**开始。
+    #   旧实现把 started_at 放在 prepare 第一行，fast_deadline=7s 从这一刻算；
+    #   而 provider 解析、list_tools（10s×2）、MCP manifest（8s）、KB 预检索（最多 3 路）
+    #   全在 prepare 里串行执行。实测 prepare 慢一次，进入 agent() 时预算已被吃光，
+    #   用户看到「没查数据就收口」。现在起点挪到 prepare 返回前（见下方 started_at），
+    #   prepare 自身耗时只记日志、不占模型/工具的快速模式预算。
+    _prepare_started = time.monotonic()
 
     provider = gateway.resolve(req.model_ref, credential=req.model_credential)
     api_key = provider.api_key()
@@ -697,7 +739,8 @@ async def prepare(state: dict) -> dict:
         })
         _emit("run.failed", {"reason": "provider not configured",
                              "error_code": "MODEL_PROVIDER_NOT_CONFIGURED"})
-        return {"fatal": {"code": "MODEL_PROVIDER_NOT_CONFIGURED"}, "started_at": started_at}
+        return {"fatal": {"code": "MODEL_PROVIDER_NOT_CONFIGURED"},
+                "started_at": time.monotonic()}
 
     _emit("run.started", {"run_id": req.run_id, "conversation_id": req.conversation_id,
                           "model": provider.model, "gateway_key": provider.key})
@@ -981,6 +1024,10 @@ async def prepare(state: dict) -> dict:
                 "mode=%s, threshold=%s, atts=%d docs/%d chars",
                 req.run_id, len(req.history or []), len(tools), kb_on, temperature, top_k,
                 retrieval_mode, threshold, _att_count, _att_chars)
+    # docs/126 §2：快速模式墙钟从这里开始。prepare 耗时单独观测，不占模型/工具预算。
+    started_at = time.monotonic()
+    logger.info("run %s: prepare took %.2fs (fast budget starts now)",
+                req.run_id, started_at - _prepare_started)
 
     return {
         "messages": messages,
@@ -1010,6 +1057,8 @@ async def prepare(state: dict) -> dict:
 async def agent(state: dict) -> dict:
     """决策轮：调模型（可流式），逐字产出 message.delta，解析 tool_calls。"""
     req = _req(state)
+    # ★ docs/126 §1：取消检查点（节点入口）—— 防止停止后**发起新一轮**模型调用。
+    cancellation.check(req.run_id)
     clock = _clock(state)
     rounds = int(state.get("agent_rounds") or 0)
     # 补齐轮（agent→agent 自环）的唯一任务是「把话说完」，不是「再做事」。
@@ -1184,6 +1233,9 @@ async def agent(state: dict) -> dict:
             _fast_kw = {"max_tokens": fast_max_tokens} if fast_max_tokens else {}
             async for item in _post_stream(http, provider, api_key, messages, use_tools,
                                             temperature, **_fast_kw):
+                # ★ docs/126 §1：取消检查点（模型流分片）—— 用户点停止后不再消费后续分片，
+                #   也不再产生 think.delta / message.delta（实测「停止后还在思考」的根因）。
+                cancellation.check(req.run_id)
                 # 快速模式墙钟护栏：每片之前判一次，到点就停（已有正文则截断收口）。
                 # 放在循环顶部而不是 delta 分支末尾：分支里有多处 continue，
                 # 放末尾会被跳过 —— 那正是「时限形同虚设」的经典写法。
@@ -1456,6 +1508,11 @@ async def agent(state: dict) -> dict:
                         if _vis:
                             _emit("think.delta", {"text": _vis})
                     dropped_mid_text.append(round_text)
+                # docs/126 §4：正文不进交付，但图片是工具结果证据，单独留进完成帧。
+                _imgs = extract_md_images(round_text)
+                if _imgs:
+                    content_parts.extend(_imgs)
+                    logger.info("run %s: 中间轮保留 %d 张图片进完成帧", req.run_id, len(_imgs))
                 logger.info("run %s: 中间轮过程独白已转进思考过程（%d 字），不进正文",
                             req.run_id, len(round_text))
                 round_text = ""
@@ -1480,6 +1537,11 @@ async def agent(state: dict) -> dict:
                 if _vis:
                     _emit("think.delta", {"text": _vis})
             dropped_mid_text.append(round_text)
+            # 同上：正文转思考，图片不跟着丢。
+            _imgs = extract_md_images(round_text)
+            if _imgs:
+                content_parts.extend(_imgs)
+                logger.info("run %s: 中间轮保留 %d 张图片进完成帧", req.run_id, len(_imgs))
             logger.info("run %s: 中间轮正文（%d 字）非交付内容，已转进思考过程、不进正文",
                         req.run_id, len(round_text))
             round_text = ""
@@ -1644,6 +1706,8 @@ async def agent(state: dict) -> dict:
 
 async def tools(state: dict) -> dict:
     """执行轮：同层并发执行本轮工具调用，产出 tool.call / tool.result，结果回注消息。"""
+    # ★ docs/126 §1：取消检查点（工具入口）—— 停止后不再发起任何工具调用（含副作用）。
+    cancellation.check(_req(state).run_id)
     # 防御性过滤：ask_user / request_form / request_confirm 都是内置控制工具、不由业务网关执行
     # （正常路由不会送到这里，但从 clarify 交回的「本轮其余调用」若混入也一律剔除，避免误打网关）。
     calls = _drop_control_calls(state.get("pending_calls"))
@@ -1692,6 +1756,7 @@ async def tools(state: dict) -> dict:
     search_params = (top_k, threshold, retrieval_mode, kb_scope)
     tool_calls_log = list(state.get("tool_calls_log") or [])
     citations = list(state.get("citations") or [])
+    internal_web_used = 0   # docs/126 §3：heritage_query 内部联网，按 1 轮计入预算
 
     outcomes: list[ToolOutcome] = []
     async for item in _run_tool_calls(calls, tool_client, search_params, parallel, max_concurrency):
@@ -1710,6 +1775,18 @@ async def tools(state: dict) -> dict:
         # 不进正文、不与 message.delta 混流）。工具侧已有同内容 logger，这里是节点侧汇总。
         if outcome.name in _SEARCH_ROUND_TOOLS and outcome.ok and isinstance(outcome.data, dict):
             _emit_search_eval(outcome)
+        # 内部兜底补记：不发这条，监控里就只见 heritage_query 一次调用，
+        # 看不到「其实搜过网」，且搜索轮次闸形同虚设。
+        if outcome.name == "heritage_query" and isinstance(outcome.data, dict):
+            _fb = outcome.data.get("mode")
+            if _fb in _HERITAGE_FALLBACK_MODES:
+                _emit_internal_web_eval(outcome.data)
+                tool_calls_log.append({
+                    "name": "web_search", "arguments": {"query": outcome.data.get("webQuery") or ""},
+                    "ok": _fb == "web_fallback", "digest": "",
+                    "internal": True, "via": "heritage_query",
+                })
+                internal_web_used += 1
         seen = {x["docId"] for x in citations}
         citations.extend(c for c in _citations_from_tool(outcome.name, outcome)
                          if c["docId"] not in seen)
@@ -1775,7 +1852,8 @@ async def tools(state: dict) -> dict:
 
     return {"messages": messages, "tool_calls_log": tool_calls_log,
             "citations": citations, "pending_calls": [], "mcp_breakers": mcp_breakers,
-            "search_rounds": search_rounds_before + (1 if searched_this_round else 0)}
+            "search_rounds": search_rounds_before
+                             + (1 if searched_this_round or internal_web_used else 0)}
 
 
 async def _run_tool_calls(calls: list[dict], tool_client: ToolClient, search_params: tuple,

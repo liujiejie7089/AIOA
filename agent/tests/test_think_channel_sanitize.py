@@ -482,3 +482,30 @@ def test_rule_recital_with_number_and_adverb():
                 "这属于基于返回数据的汇总，诚实写。共 33 人。"):
         out = scrub_think_text(src)
         assert "规则" not in out and "这属于" not in out, (src, out)
+
+
+# ---------------------------------------------------------------- 图片 URL 回归（docs/126 §4）
+
+def test_markdown_image_url_survives_think_scrub():
+    """回归 914a75e：`_THINK_URL_RE` 把 `![alt](url)` 洗成 `![alt]`。
+
+    工具轮正文转思考时图片走的就是 `scrub_think_text`，URL 一丢，
+    用户看到的是「找到图片：![大熊猫]」这种残缺 Markdown。
+    """
+    src = "找到图片：\n\n![大熊猫](https://ts1.mm.bing.net/th?id=OIP.aaa)"
+    out = scrub_think_text(src)
+    assert "![大熊猫](https://ts1.mm.bing.net/th?id=OIP.aaa)" in out, out
+
+
+def test_md_image_protected_but_plain_url_still_dropped():
+    """占位法只护图片，普通 URL 必须照删（docs/125 的口径不能回退）。"""
+    src = "先看 https://www.ihchina.cn/art/id/1 这个网址，再写 ![非遗](https://a.cn/x.jpg)。"
+    out = scrub_think_text(src)
+    assert "ihchina" not in out, out
+    assert "![非遗](https://a.cn/x.jpg)" in out, out
+
+
+def test_multiple_md_images_all_survive():
+    src = "![羌年](https://a.cn/1.jpg) 和 ![蜀锦](https://b.cn/2.png) 共两张"
+    out = scrub_think_text(src)
+    assert "https://a.cn/1.jpg" in out and "https://b.cn/2.png" in out, out

@@ -83,8 +83,12 @@ def test_denied_tool_result_points_to_web_search():
     out = asyncio.run(hq.invoke({"projectName": "蜀锦"},
                                 invoke_fn=invoke_fn, search_fn=search))
     assert not out["ok"] and out["mode"] == "denied"
-    assert "请改用 web_search 检索公开信息" in out["error"]
-    assert "已使用网络搜索" in out["error"] and "无法确认" in out["error"]
+    # ★ 2026-12-09（docs/126 §3）：文案口径统一，不再要求写「已使用网络搜索」动作句；
+    #   但 denied 仍不得联网（租户接入闸门，pitfalls 131）。
+    assert "接入受控" in out["error"]
+    assert "web_search" not in out["error"]
+    # 动作句已从文案删除（docs/125/126 同口径），只保留「无法确认」的诚实要求。
+    assert "已使用网络搜索" not in out["error"] and "无法确认" in out["error"]
 
 
 def test_prepare_keeps_web_tools_and_injects_fallback_note(monkeypatch):

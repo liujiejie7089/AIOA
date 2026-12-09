@@ -45,6 +45,24 @@ import httpx
 
 logger = logging.getLogger("aios.agent.web_search")
 
+
+def _get_timeout(default: float) -> float:
+    """docs/126 §2：让 AIOS_WEB_TIMEOUT 这个配置项真正生效。
+
+    全仓原先只有 config.py:106 声明它、没有任何引用（死配置），实际超时散落在
+    下面 7 处硬编码 8/10s。这里用 min 取「更严者」：默认 12s ⇒ 行为逐字不变；
+    运维把它调到 5s 时所有联网请求同步收紧，不再需要改代码。
+    """
+    try:
+        from aios_ai.config import settings  # 延迟导入，避免工具模块与配置模块循环依赖
+        configured = float(settings.web_search_timeout)
+        if configured > 0:
+            return min(default, configured)
+    except Exception:  # 配置不可用时保持旧行为
+        pass
+    return default
+
+
 WEB_SEARCH_TOOL_NAME = "web_search"
 WEB_FETCH_TOOL_NAME = "web_fetch"
 WEB_IMAGE_SEARCH_TOOL_NAME = "web_image_search"
@@ -1093,7 +1111,7 @@ async def run_image_search(query: str, count: int = 6) -> dict:
     for host in _IMAGE_HOSTS:
         url = f"{host}?q={quote_plus(q)}&form=HDRSC2&first=1"
         try:
-            page = await _get(url, timeout=10.0)
+            page = await _get(url, timeout=_get_timeout(10.0))
         except Exception as exc:                      # noqa: BLE001
             last = f"{type(exc).__name__}: {exc}"
             continue
@@ -1397,7 +1415,7 @@ async def _engine_bing(q: str, limit: int) -> tuple[str, list[dict], str]:
         url = (f"{host}?q={quote_plus(q)}&count={limit}"
                f"&setlang=zh-CN&mkt=zh-CN&form=QBLH")
         try:
-            page = await _get(url, timeout=8.0)
+            page = await _get(url, timeout=_get_timeout(8.0))
         except Exception as exc:                      # noqa: BLE001
             last = f"{type(exc).__name__}: {exc}"
             continue
@@ -1459,7 +1477,7 @@ async def _engine_baidu(q: str, limit: int) -> tuple[str, list[dict], str]:
         if gap < _BAIDU_MIN_INTERVAL:
             await asyncio.sleep(_BAIDU_MIN_INTERVAL - gap)
         try:
-            page = await _get(url, timeout=8.0, headers=_BAIDU_HEADERS)
+            page = await _get(url, timeout=_get_timeout(8.0), headers=_BAIDU_HEADERS)
         except Exception as exc:                      # noqa: BLE001
             raise RuntimeError(f"{type(exc).__name__}: {exc}") from exc
         if "百度安全验证" in page:
@@ -1477,7 +1495,7 @@ async def _engine_baidu(q: str, limit: int) -> tuple[str, list[dict], str]:
     # PC 版被拦/解析不出 ⇒ 换移动版再试一次（实测 m.baidu.com 不做安全验证）
     murl = f"https://m.baidu.com/s?word={quote_plus(q)}&rn={max(10, limit)}"
     try:
-        mpage = await _get(murl, timeout=8.0, headers=_BAIDU_M_HEADERS)
+        mpage = await _get(murl, timeout=_get_timeout(8.0), headers=_BAIDU_M_HEADERS)
     except Exception as exc:                          # noqa: BLE001
         _baidu_cooldown(last)
         raise RuntimeError(f"{last}；移动版也失败：{type(exc).__name__}: {exc}") from exc
@@ -1568,7 +1586,7 @@ async def _engine_sogou(q: str, limit: int) -> tuple[str, list[dict], str]:
     if gap < _SOGOU_MIN_INTERVAL:
         await asyncio.sleep(_SOGOU_MIN_INTERVAL - gap)
     try:
-        page = await _get(url, timeout=8.0, headers=_SOGOU_HEADERS)
+        page = await _get(url, timeout=_get_timeout(8.0), headers=_SOGOU_HEADERS)
     except Exception as exc:                          # noqa: BLE001
         raise RuntimeError(f"{type(exc).__name__}: {exc}") from exc
     _sogou_state["last"] = time.monotonic()
@@ -1594,7 +1612,7 @@ async def _engine_360(q: str, limit: int) -> tuple[str, list[dict], str]:
         if gap < _SO360_MIN_INTERVAL:
             await asyncio.sleep(_SO360_MIN_INTERVAL - gap)
         try:
-            page = await _get(url, timeout=8.0)
+            page = await _get(url, timeout=_get_timeout(8.0))
         except Exception as exc:                      # noqa: BLE001
             raise RuntimeError(f"{type(exc).__name__}: {exc}") from exc
         _so360_state["last"] = time.monotonic()
@@ -1706,7 +1724,7 @@ async def run_fetch(url: str, max_chars: int = 3000) -> dict:
     _assert_public_url(u)  # SSRF：先校验，禁用跟随重定向（见下方 _get 调用）
     cap = _safe_int(max_chars, 3000, 300, 8000)
     started = time.monotonic()
-    page = await _get(u, timeout=10.0, follow_redirects=False)
+    page = await _get(u, timeout=_get_timeout(10.0), follow_redirects=False)
     # ★ 图片必须在剥标签**之前**取：下面 _clean 会把 <img> 连地址一起抹掉，
     #   抹完再想捞就只剩正文里零散出现的裸链接了。
     imgs = _html_images(page, u) or _page_images(page, u)

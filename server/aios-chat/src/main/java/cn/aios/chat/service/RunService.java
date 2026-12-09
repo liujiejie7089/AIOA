@@ -64,6 +64,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadLocalRandom;
@@ -141,6 +142,17 @@ public class RunService {
     private final WorkerCapabilityService workerCapabilityService;
     /** 项目域只读窄接口：项目会话下发该项目的生效上下文（跨模块单向依赖 chat → project）。 */
     private final PmAiScopePort pmAiScopePort;
+
+    /**
+     * docs/126 §1：按 runId 索引的 agent SSE 订阅。
+     *
+     * <p>原来 {@code proxyAgentRun()} 里的 {@code Disposable[]} 是方法内局部变量，
+     * {@link #cancel(String)} 拿不到 —— 点「停止生成」只改了 DB 状态，agent 照跑，
+     * think.delta 继续产生。提为实例字段后 cancel 才能真 dispose 并通知 agent。</p>
+     */
+    private final ConcurrentHashMap<String, Disposable> agentSubscriptions = new ConcurrentHashMap<>();
+    /** cancel 与 dispose 的竞态窗口标记：命中即丢弃迟到的 agent 帧（见 forward）。 */
+    private final java.util.Set<String> cancelledRuns = ConcurrentHashMap.newKeySet();
 
     /** 通用上传文件元数据（按 id 查存储名）。 */
     private final SysFileMapper fileMapper;
@@ -704,6 +716,9 @@ public class RunService {
             if (subscription[0] != null) {
                 subscription[0].dispose();
             }
+            // docs/126 §1：流结束后从注册表摘除，避免取消一个已结束的 run。
+            agentSubscriptions.remove(run.getRunId(), subscription[0]);
+            cancelledRuns.remove(run.getRunId());
             // 客户端中途断开（刷新 / 关页 / 切网）时，agent 流不会走到 completeRun，
             // run 会永远停在 RUNNING —— 历史里这条会话就只剩用户提问，看着像「消息丢了」
             // （2026-11-27 现场：85 条 RUNNING，最早到 11-07）。
@@ -724,7 +739,7 @@ public class RunService {
                     .retrieve()
                     .bodyToFlux(SSE_TYPE)
                     .subscribe(
-                            event -> forward(emitter, event, assistant, lastId, usageRef, startedRef,
+                            event -> forward(emitter, event, run.getRunId(), assistant, lastId, usageRef, startedRef,
                                     citationsRef, toolCallsRef, failureRef, clarificationRef,
                                     run.getTenantId(), originWorkerId, originWorkerName),
                             error -> {
@@ -740,6 +755,8 @@ public class RunService {
                             },
                             () -> {
                                 try {
+                                    // docs/126 §1：正常收口也摘除订阅，避免注册表泄漏。
+                                    agentSubscriptions.remove(run.getRunId());
                                     completeRun(run, emitter, lastId, assistant, usageRef, startedRef,
                                             citationsRef, toolCallsRef, failureRef, clarificationRef,
                                             originWorkerId);
@@ -945,7 +962,12 @@ public class RunService {
     }
 
     /**
-     * 中断运行（M1 简化：仅置 CANCELLED；真实中断 M2 实现）。
+     * 中断运行（docs/126 §1 真取消）。
+     *
+     * <p>原实现只改 DB 状态：agent 完全不知情，模型流与工具轮照跑，think.delta 继续产生，
+     * 用户看到「点了停止还在思考」。现在三件事一起做：① 置 CANCELLED；② dispose 本 run
+     * 的 agent SSE 订阅；③ 同步调 agent 的 cancel 端点 set 取消 Event（协作式取消，
+     * 在模型分片/工具边界落地）。agent 不可达时只告警，不影响 DB 状态与用户响应。</p>
      */
     public void cancel(String runId) {
         AuthUser user = AuthUserContext.require();
@@ -959,6 +981,31 @@ public class RunService {
         patch.setEndedAt(LocalDateTime.now());
         patch.setDurationMs(elapsedMillis(run.getStartedAt()));
         agentRunMapper.updateById(patch);
+
+        // ① 先打标记：从这一刻起 forward() 丢弃迟到帧，堵住 dispose 之前的数据窗口
+        cancelledRuns.add(runId);
+        // ② 断开本 run 的 SSE 订阅（切断 Java ← agent 的帧来源）
+        Disposable subscription = agentSubscriptions.remove(runId);
+        if (subscription != null && !subscription.isDisposed()) {
+            subscription.dispose();
+            log.info("run {}: 已 dispose agent SSE 订阅", runId);
+        }
+        // ③ 通知 agent set 取消 Event（真正停模型流与工具轮）
+        try {
+            agentWebClient.post()
+                    .uri(agentProperties.getBaseUrl().replaceAll("/$", "")
+                            + "/internal/v1/runs/" + runId + "/cancel")
+                    .header(HttpHeaders.AUTHORIZATION,
+                            "Bearer " + serviceTokenProvider.generate(ServiceTokenProvider.SVC_SERVER))
+                    .retrieve()
+                    .bodyToMono(Void.class)
+                    .block(java.time.Duration.ofSeconds(2));
+            log.info("run {}: 已通知 agent 取消", runId);
+        } catch (Exception e) {
+            // 取消是 best-effort：agent 已挂/网络抖动都不能让用户卡在等待上。
+            log.warn("run {}: 通知 agent 取消失败（{}），已依靠 DB 状态 + dispose 兜底",
+                    runId, e.getMessage());
+        }
     }
 
     public AgentRun findRun(String runId) {
@@ -1630,6 +1677,7 @@ public class RunService {
 
     private void forward(SseEmitter emitter,
                          ServerSentEvent<String> event,
+                         String runId,
                          StringBuilder assistant,
                          AtomicReference<String> lastId,
                          AtomicReference<Usage> usageRef,
@@ -1641,6 +1689,12 @@ public class RunService {
                          Long tenantId,
                          Long originWorkerId,
                          String originWorkerName) {
+        // docs/126 §1：cancel 与 dispose 有竞态窗口 —— 窗口内到达的帧不再转发前端。
+        // 用显式标记集合（而非查 DB 每帧一次 SQL；也不看订阅表，订阅注册有时序）。
+        if (cancelledRuns.contains(runId) && !EVENT_PING.equals(event.event())) {
+            log.debug("run {}: 已取消，丢弃迟到的 agent 帧 {}", runId, event.event());
+            return;
+        }
         String name = event.event() == null ? "message" : event.event();
         String data = event.data() == null ? "" : event.data();
         // need_form：在「无条件转发」之前补全表单字段（单一事实源在 DB）。

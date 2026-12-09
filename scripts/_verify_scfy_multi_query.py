@@ -56,6 +56,8 @@ class Outcome:
     ok: bool
     data: Any = None
     error: str = ""
+    # 与真实 ToolOutcome 同契约：接入受控靠结构化布尔判定，不从错误文案猜。
+    accessDenied: bool = False
 
 
 def real_get(path: str, params: dict | None = None) -> dict:
@@ -124,8 +126,12 @@ async def main() -> int:
           and all(n == "蜀锦织造技艺" for n in names)
           and all(r["fields"].get("level_name") == "国家级" for r in projects),
           str(names))
-    check("A2 每条结果都带 scfy 来源与真实 endpoint",
-          all(r["source"]["kind"] == "scfy" and r["source"]["endpoint"].startswith("/show/")
+    # 2026-12-09 刷新：来源字段在 2026-12-02 已收口为「数据源名称」，
+    # endpoint / mcp__scfy__* 工具名属于调试信息，不允许再出现在结果里。
+    check("A2 每条结果带 scfy 来源标识，且不泄漏 endpoint/工具名",
+          all(r["source"]["kind"] == "scfy"
+              and "四川非遗数据库" in r["source"].get("label", "")
+              and "endpoint" not in r["source"]
               for r in q1["results"]))
     check("A3 级别有权威计数旁证（project_count_by_area）",
           "levelCount" in q1.get("stats", {}), str(q1.get("stats", {}).get("levelCount"))[:120])
@@ -162,16 +168,17 @@ async def main() -> int:
     # --------------------------------------------------------------- 联网兜底
     q5 = await run_query({"projectName": "根本不存在的非遗项目ZZZ999", "area": "成都市", "limit": 3})
     evidence["after_web_fallback"] = q5
-    check("A8 接口未命中 → 真实联网兜底，mode=web_fallback",
-          q5["ok"] and q5["mode"] == "web_fallback", f"mode={q5['mode']}")
+    # docs/126 §3：搜到但判定无关要标 web_no_data，两者都算「真的搜过网」。
+    check("A8 接口未命中 → 真实联网兜底（web_fallback / web_no_data）",
+          q5["ok"] and q5["mode"] in ("web_fallback", "web_no_data"), f"mode={q5['mode']}")
     check("A9 兜底条目逐条带来源 url 与「未经非遗库核验」警告",
           all(r["source"].get("url", "").startswith("http") for r in q5["results"])
           and any("未经四川非遗数据库核验" in w for w in q5["warnings"]),
-          str(q5.get("searchQuery")))
+          str(q5.get("webQuery")))
 
     # --------------------------------------------------------------- 异常
     async def denied(_name, _args):
-        return Outcome(False, None, "接入受控：本机构未开通该连接器")
+        return Outcome(False, None, "接入受控：本机构未开通该连接器", accessDenied=True)
 
     q6 = await hq.invoke({"projectName": "蜀锦"}, invoke_fn=denied, search_fn=search_fn)
     check("A10 接入受控不联网兜底（不绕过租户闸门）",
@@ -181,8 +188,12 @@ async def main() -> int:
         return Outcome(False, None, "非遗服务返回 HTTP 503")
 
     q7 = await hq.invoke({"projectName": "蜀锦"}, invoke_fn=broken, search_fn=search_fn)
-    check("A11 上游 503 判失败，不说成「没有这个非遗」",
-          not q7["ok"] and q7["mode"] == "error" and "503" in q7["error"])
+    # 用户可见错误已收口（docs/108/126）：只说「数据源暂时不可用」，
+    # HTTP 状态码/接口地址只进服务端日志，不能回注模型。
+    check("A11 上游 503 判失败，不说成「没有这个非遗」也不泄漏状态码",
+          not q7["ok"] and q7["mode"] == "error"
+          and "503" not in (q7.get("error") or "")
+          and "稍后重试" in (q7.get("error") or ""), str(q7.get("error")))
 
     # --------------------------------------------------------------- 格式稳定
     check("A12 三种模式返回形状稳定（ok/tool/query/results/sources/warnings 恒在）",

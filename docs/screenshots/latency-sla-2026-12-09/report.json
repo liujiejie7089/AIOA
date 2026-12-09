@@ -1,0 +1,128 @@
+{
+  "criteria": {
+    "total_p95_s": 15,
+    "ttfb_p95_s": 3,
+    "cache_hit_s": 0.5
+  },
+  "samples": [
+    {
+      "q": "四川省国家级非遗代表性项目一共有多少个？",
+      "round": 1,
+      "total_s": 0.44,
+      "ttfb_s": 0.43,
+      "answerHead": "四川省国家级非遗代表性项目按21个市州归属口径汇总为 149 项（四川非遗数据平台·项目区域汇总，按项目所在市州计数，跨市州项目可能出现重复计数）。\n分布上，成都 26 项、甘孜州 25 项、阿坝州 23 项、凉山州 20 项位列前四；攀枝",
+      "completed": true,
+      "cancelled": false
+    },
+    {
+      "q": "四川省国家级非遗代表性项目一共有多少个？",
+      "round": 2,
+      "total_s": 0.64,
+      "ttfb_s": 0.43,
+      "answerHead": "四川省国家级非遗代表性项目按21个市州归属口径汇总为 149 项（四川非遗数据平台·项目区域汇总，按项目所在市州计数，跨市州项目可能出现重复计数）。\n分布上，成都 26 项、甘孜州 25 项、阿坝州 23 项、凉山州 20 项位列前四；攀枝",
+      "completed": true,
+      "cancelled": false
+    },
+    {
+      "q": "成都市有哪些国家级非遗项目",
+      "round": 1,
+      "total_s": 9.75,
+      "ttfb_s": 8.07,
+      "answerHead": "成都市国家级非遗共 26 项（另有 1 项“蜀锦织造技艺”同时列入联合国教科文组织名录，",
+      "completed": true,
+      "cancelled": false
+    },
+    {
+      "q": "成都市有哪些国家级非遗项目",
+      "round": 2,
+      "total_s": 31.11,
+      "ttfb_s": 31.12,
+      "answerHead": "",
+      "completed": false,
+      "cancelled": false
+    },
+    {
+      "q": "四川非遗代表性传承人有多少位",
+      "round": 1,
+      "total_s": 31.45,
+      "ttfb_s": 31.46,
+      "answerHead": "",
+      "completed": false,
+      "cancelled": false
+    },
+    {
+      "q": "四川非遗代表性传承人有多少位",
+      "round": 2,
+      "total_s": 30.49,
+      "ttfb_s": 30.5,
+      "answerHead": "",
+      "completed": false,
+      "cancelled": false
+    },
+    {
+      "q": "四川省非遗项目分几大类",
+      "round": 1,
+      "total_s": 34.26,
+      "ttfb_s": 34.26,
+      "answerHead": "",
+      "completed": false,
+      "cancelled": false
+    },
+    {
+      "q": "四川省非遗项目分几大类",
+      "round": 2,
+      "total_s": 30.28,
+      "ttfb_s": 30.28,
+      "answerHead": "",
+      "completed": false,
+      "cancelled": false
+    },
+    {
+      "q": "甘孜州有哪些非遗项目",
+      "round": 1,
+      "total_s": 30.42,
+      "ttfb_s": 30.42,
+      "answerHead": "",
+      "completed": false,
+      "cancelled": false
+    },
+    {
+      "q": "甘孜州有哪些非遗项目",
+      "round": 2,
+      "total_s": 30.4,
+      "ttfb_s": 30.41,
+      "answerHead": "",
+      "completed": false,
+      "cancelled": false
+    },
+    {
+      "q": "蜀锦是哪个级别的非遗项目",
+      "round": 1,
+      "total_s": 30.35,
+      "ttfb_s": 30.36,
+      "answerHead": "",
+      "completed": false,
+      "cancelled": false
+    },
+    {
+      "q": "蜀锦是哪个级别的非遗项目",
+      "round": 2,
+      "total_s": 30.37,
+      "ttfb_s": 30.37,
+      "answerHead": "",
+      "completed": false,
+      "cancelled": false
+    }
+  ],
+  "summary": {
+    "n": 3,
+    "total_p50_s": 0.64,
+    "total_p95_s": 8.84,
+    "ttfb_p95_s": 7.31,
+    "first_round_avg_s": 5.09,
+    "second_round_avg_s": 0.64,
+    "cache_hits": 0,
+    "completed": 3,
+    "planned": 12
+  }
+}

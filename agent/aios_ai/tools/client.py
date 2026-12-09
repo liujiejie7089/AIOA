@@ -403,12 +403,13 @@ class ToolClient:
                                    error="MCP 工具不存在或服务器未就绪：" + name)
             tool_obj = entry[0]
             try:
-                # H6：工具调用同样必须设上限。连接器挂住时 ainvoke 不返回，
-                # 上层（plan.py 的 wait_for / run 看门狗）只能整轮作废；
-                # 这里 3 倍 hub 超时（≥24s）留给真正慢的工具，超了就是失败。
+                # H6：工具调用必须设上限。docs/126 §2 收紧：旧值
+                # `max(30, hub_timeout*3)` = 30s，单次挂起就破 15s 门禁；
+                # 现在与 hub 超时同量级（默认 8s），超时即判失败而非拖垮整轮。
+                # 连接器真正慢（如批量导出）应改走异步任务，不靠拉长同步等待。
                 resp = await asyncio.wait_for(
                     tool_obj.ainvoke(args),     # BaseTool：内部完成 MCP tools/call
-                    timeout=max(30.0, settings.mcp_hub_timeout * 3))
+                    timeout=max(8.0, float(settings.mcp_hub_timeout)))
                 # ① ToolMessage 形态：适配器（handle_tool_errors=True 时）把 MCP 执行错误
                 #    包成 ToolMessage(status="error") 返回。必须判失败 —— 否则又是「失败报成功」。
                 #    本类已改用 handle_tool_errors=False 让它抛异常，这里是对旧/新适配器的兜底。

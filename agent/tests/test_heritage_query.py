@@ -287,3 +287,38 @@ def test_one_step_exception_does_not_kill_other_results():
     assert count == 2
     assert any("调用失败" in w for w in out["warnings"])
     assert any("蜀锦织造技艺" in str(r) for r in out["results"])
+
+
+# ------------------------------------------------------------------ docs/126 §3 兜底判据
+
+def test_web_irrelevant_results_return_web_no_data():
+    """web_search 返回无关门户页（verdict=irrelevant）⇒ 必须判 web_no_data，不能冒充有数据。"""
+    async def irrelevant(_):
+        return True, {"results": [{"title": "四川省人民政府门户", "url": "https://sc.gov.cn/",
+                                   "snippet": "欢迎访问", "image": ""}],
+                      "relevance": {"verdict": "irrelevant", "max": 0.1}}, None
+
+    out = run({"projectName": "不存在的非遗项目XYZ"}, {}, search_fn=irrelevant)
+    assert out["mode"] == "web_no_data", out
+    assert out["results"] == [] and out["relevance"]["verdict"] == "irrelevant"
+
+
+def test_web_empty_results_return_web_no_data():
+    async def empty(_):
+        return True, {"results": [], "relevance": {"verdict": "irrelevant"}}, None
+
+    out = run({"projectName": "不存在的非遗项目XYZ"}, {}, search_fn=empty)
+    assert out["mode"] == "web_no_data", out
+    assert out["results"] == []
+
+
+def test_web_good_results_still_return_web_fallback():
+    """判据不是恒红：verdict=good 时必须照常回 web_fallback（防判据过严）。"""
+    async def good(_):
+        return True, {"results": [{"title": "蜀锦 - 百度百科", "url": "https://baike.example.com/s",
+                                   "snippet": "蜀锦是四川传统丝织技艺。", "image": ""}],
+                      "relevance": {"verdict": "good", "max": 0.9}}, None
+
+    out = run({"projectName": "蜀锦"}, {}, search_fn=good)
+    assert out["mode"] == "web_fallback", out
+    assert out["relevance"]["verdict"] == "good"

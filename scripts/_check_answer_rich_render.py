@@ -78,8 +78,10 @@ check("E3.3 无「数值列」的表不强行画图（避免把编号画成柱�
 # ---------------------------------------------------------------- E4 思考
 check("E4.1 已移除「模型名冒充 provider key」的兜底",
       "THINK_MODEL_FALLBACK" not in h and "return THINK_MODEL_FALLBACK" not in h)
-check("E4.2 pickThinkModelRef 找不到时返回空串（保持默认模型）",
-      "function pickThinkModelRef" in h and "return loose;" in h)
+check("E4.2 pickThinkModelRef 找不到返回空串，调用方显式传 'default' 清会话绑定",
+      "function pickThinkModelRef" in h
+      and "return '';" in h
+      and "modelRef = thinkRef ? thinkRef : 'default';" in h)
 check("E4.3 无推理模型时如实提示，不假装有思考",
       "think-warn" in h and "当前没有可用的推理模型" in h)
 check("E4.4 think.delta 仍按开关渲染（关掉不入正文）",
@@ -102,6 +104,20 @@ check("E6.3 站内相对路径可显示（AI 生成/平台落盘的 /api/files/�
       "\\/(?!\\/)" in pat)
 check("E6.4 流式输出期间不把「半截地址」判成加载失败",
       "t.closest('.generating')" in h)
+
+# ------------------------ E7 图文同答闭环（docs/126 §4，2026-12-09）
+nodes_py = (ROOT / "agent" / "aios_ai" / "graph" / "nodes.py").read_text(encoding="utf-8")
+sanitize_py = (ROOT / "agent" / "aios_ai" / "graph" / "answer_sanitize.py").read_text(encoding="utf-8")
+check("E7.1 agent 清洗链提供公开的图片抽取函数",
+      "def extract_md_images" in sanitize_py and "_MD_IMAGE_RE.finditer" in sanitize_py)
+check("E7.2 工具轮正文转思考时图片单独进完成帧（两处分支）",
+      nodes_py.count("extract_md_images(round_text)") >= 2
+      and nodes_py.count("content_parts.extend(_imgs)") >= 2)
+check("E7.3 收口合并函数在两处 onCompleted 都被调用",
+      h.count("mergeMissingAnswerImages(text, scRaw)") >= 2)
+check("E7.4 补图后强制重排，避免只显示裸 Markdown",
+      h.count("setAnswerContent(tx, text, sc !== scRaw)") >= 1
+      and h.count("setAnswerContent(tx, sc, sc !== scRaw)") >= 1)
 
 # ------------------------------------- A 段：用真实函数跑行为（不复制实现）
 node = shutil.which("node")
@@ -145,6 +161,38 @@ process.exit(bad ? 1 : 0);
           (r.stdout or r.stderr).strip()[:160])
 else:
     check("A1 真实函数行为断言", False, "未找到 node，无法执行（请安装 Node 或在本机跑）")
+
+# ---------- A2 真实函数行为：收口合并只补缺失图片，不重写完成帧正文
+if node:
+    ms = h.find("function mdImageMatches")
+    me = h.find("/* ── 思考时长")
+    merge_snippet = h[ms:me] if 0 <= ms < me else ""
+    js2 = """
+global.window = {};
+%s
+%s
+let bad = 0;
+const merged = mergeMissingAnswerImages('先说文字 ![a](https://a.com/1.jpg)', '先说文字');
+if(merged.indexOf('先说文字') !== 0) { bad++; console.log('TEXT LOST'); }
+if((merged.match(/https:\\/\\/a.com\\/1.jpg/g) || []).length !== 1) { bad++; console.log('IMG COUNT WRONG'); }
+if(ansInline(merged).indexOf('ans-img') < 0) { bad++; console.log('MERGED IMG NOT RENDERED'); }
+const same = mergeMissingAnswerImages('![a](https://a.com/1.jpg)', '答案 ![a](https://a.com/1.jpg)');
+if(same !== '答案 ![a](https://a.com/1.jpg)') { bad++; console.log('DUPLICATE IMG'); }
+const none = mergeMissingAnswerImages('无图', '也无图');
+if(none !== '也无图') { bad++; console.log('NO-IMG CHANGED'); }
+const two = mergeMissingAnswerImages('![a](https://a.com/1.jpg) ![b](https://a.com/2.jpg)', '正文');
+if((two.match(/!\\[/g) || []).length !== 2) { bad++; console.log('SECOND IMG LOST'); }
+process.exit(bad ? 1 : 0);
+""" % (snippet if node and 'snippet' in dir() else "", merge_snippet)
+    with tempfile.TemporaryDirectory() as td:
+        f = Path(td) / "t2.js"
+        f.write_text(js2, encoding="utf-8")
+        r = subprocess.run([node, str(f)], capture_output=True, text=True)
+    ok2 = r.returncode == 0
+    check("A2 收口合并真实函数：补缺失图/不重复/不改正文/补后能渲染", ok2,
+          (r.stdout or r.stderr).strip()[:160])
+else:
+    check("A2 收口合并真实函数断言", False, "未找到 node，无法执行")
 
 failed = [x for x in results if not x[1]]
 for name, ok, detail in results:

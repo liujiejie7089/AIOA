@@ -156,7 +156,11 @@ def test_final_round_false_positive_is_released_not_continuation():
     src = _src()
     idx = src.find("if planning_suppressed:")
     assert idx > 0
-    seg = src[idx:idx + 1800]
+    # 按语义边界切到下一个分支；固定 1800 字符窗口会被块内新增的注释/图片保留
+    # 代码挤出范围，造成「代码没变、测试却红」的假失败（2026-12-09 实测）。
+    end = src.find("elif calls and round_text.strip():", idx)
+    assert end > idx
+    seg = src[idx:end]
     assert "planning_suppressed = False" in seg, "误杀必须解除抑制并补发正文"
     # 不得再出现「误杀 → suppressed_body」的老逻辑
     assert "suppressed_body = True" not in seg, "误杀不得走补齐轮（用户会看不到答案）"

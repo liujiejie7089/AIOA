@@ -351,8 +351,11 @@ async def invoke(
         # 避免模型照旧回「数据源未开通、无法回答」。
         return {"ok": False, "tool": TOOL_NAME, "mode": "denied", "query": filters,
                 "results": [], "sources": sources, "warnings": warnings,
-                "error": "非遗连接器接入受控，未执行查询；请改用 web_search 检索公开信息，"
-                         "答复中说明已使用网络搜索与主要来源，无法核实的部分明确指出无法确认"}
+                # 口径统一（docs/126 §3）：不再要求写「已使用网络搜索」动作句。
+                # ★ 但**行为不能改**：接入受控 = 租户未开通连接器，属安全闸门，
+                #   历史已修过「跨租户绕过」（pitfalls 131），这里绝不联网兜底。
+                "error": "非遗连接器接入受控，未执行查询；请按接入受控口径如实说明，"
+                         "无法核实的部分明确指出无法确认"}
     if not results:
         if upstream_error and all("调用失败" in w for w in warnings):
             logger.warning("heritage all steps failed: %s", upstream_error[:500])
@@ -388,6 +391,9 @@ async def _web_fallback(filters: dict, limit: int, search_fn: Callable | None,
         if filters.get(key):
             parts.append(str(filters[key]))
     query = " ".join(parts)
+    # docs/126 §3：把内部实际检索词带回结构化结果。节点侧据此补发 search.eval、
+    # 计入 tool_calls_log 与 search_rounds —— 否则「非遗工具内部搜了一次」在
+    # 监控上是隐形的，模型还能再搜 3 轮（白烧时间且容易引入无关来源）。
     if search_fn is None:
         ok, data, error = await web_search_tool.invoke(web_search_tool.WEB_SEARCH_TOOL_NAME,
                                                        {"query": query, "count": min(6, limit)})
@@ -396,10 +402,23 @@ async def _web_fallback(filters: dict, limit: int, search_fn: Callable | None,
     if not ok:
         logger.warning("heritage web fallback failed: %s", str(error or "")[:500])
         return {"ok": False, "tool": TOOL_NAME, "mode": "web_failed", "query": filters,
-                "results": [], "sources": [],
+                "webQuery": query, "results": [], "sources": [],
                 "warnings": warnings + ["联网检索暂不可用"],
                 "error": "非遗数据源未命中，联网检索也暂不可用，请稍后重试"}
     rows = (data or {}).get("results") or []
+    # ★ 2026-12-09（docs/126 §3）：web_search 只要解析出任何结果就 ok=True，
+    #   无关门户页也算成功。这里必须看 `relevance.verdict`，否则模型会收到一堆
+    #   首页摘要却被提示词要求「基于结果作答」，最终只能回「公开检索未取得数据」。
+    #   判为 irrelevant ⇒ 明确回 web_no_data，让主图能区分「没搜」与「搜了没用」。
+    relevance = (data or {}).get("relevance") or {}
+    verdict = str(relevance.get("verdict") or "")
+    if not rows or verdict == "irrelevant":
+        logger.info("heritage web fallback no usable data: query=%s verdict=%s hits=%s",
+                    query, verdict or "(none)", len(rows))
+        return {"ok": True, "tool": TOOL_NAME, "mode": "web_no_data", "query": filters,
+                "webQuery": query, "results": [], "sources": [], "relevance": relevance,
+                "warnings": warnings + ["公开检索未取得该口径的可引用数据"],
+                "error": None}
     results: list[dict] = []
     sources: list[dict] = []
     for row in rows[:limit]:
@@ -412,4 +431,5 @@ async def _web_fallback(filters: dict, limit: int, search_fn: Callable | None,
     warnings.append("非遗数据源本次未命中；以下为联网公开资料，未经四川非遗数据库核验，请以官方数据为准")
     logger.info("heritage web fallback query=%s hits=%s", query, len(results))
     return {"ok": True, "tool": TOOL_NAME, "mode": "web_fallback", "query": filters,
-            "results": results, "sources": sources, "warnings": warnings}
+            "webQuery": query, "results": results, "sources": sources, "relevance": relevance,
+            "warnings": warnings}

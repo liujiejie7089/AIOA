@@ -23,6 +23,10 @@ import jwt
 import pymysql
 
 ROOT = Path(__file__).resolve().parents[1]
+# 2026-12-09 修复：脚本从 scripts/ 直接运行时 cwd 不在 agent/，
+# 不插入路径会在 import ToolClient 时 ModuleNotFoundError。
+import sys  # noqa: E402
+sys.path.insert(0, str(ROOT / "agent"))
 OUT = ROOT / "docs" / "screenshots" / "scfy-cross-tenant-2026-12-02"
 OUT.mkdir(parents=True, exist_ok=True)
 SECRET = os.environ.get("AIOS_JWT_SECRET", "aios-dev-jwt-secret-please-change-in-production")

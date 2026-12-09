@@ -1,6 +1,7 @@
 """FastAPI 应用：路由挂载、健康检查、SSE 运行接口、全局异常。"""
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import os
@@ -12,6 +13,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 # AI 能力统一由 aios_ai 提供（依赖方向：app -> aios_ai，单向）。
 # 本文件只承担 HTTP 接入职责：路由挂载、SSE 帧化、异常信封。
+from aios_ai import cancellation
 from aios_ai import entry as runtime
 from aios_ai import errors
 from aios_ai.config import settings
@@ -289,11 +291,21 @@ async def create_run(req: RunRequest, request: Request) -> StreamingResponse:
     else:
         logger.info("run %s start (no auth header, trace=%s)", req.run_id, req.user_context.trace_id)
 
+    # 取消注册表：Java 的 cancel() 会调本服务的 cancel 端点 set 这个 Event。
+    cancel_event = cancellation.ensure(req.run_id)
+
     async def event_stream():
         seq = 1
         trace_id = req.user_context.trace_id
+        stream = runtime.run(req)
         try:
-            async for event in runtime.run(req):
+            async for event in stream:
+                # ★ docs/126 §1：断连或显式取消后立即停止下发。
+                #   `is_disconnected()` 处理「用户直接关页」（Java 还没来得及调 cancel），
+                #   cancel_event 处理「点停止按钮」——两条路径都必须停。
+                if cancel_event.is_set() or await request.is_disconnected():
+                    logger.info("run %s: 客户端断开/已取消 ⇒ 停止下发 SSE", req.run_id)
+                    break
                 seq = event.seq + 1
                 yield to_frame(event)
         except GuardError as exc:
@@ -307,6 +319,9 @@ async def create_run(req: RunRequest, request: Request) -> StreamingResponse:
             yield to_frame(SseEvent(seq=seq + 1, type="run.failed",
                                     data={"reason": "internal error", "error_code": "INTERNAL_ERROR"}))
         finally:
+            cancellation.mark_done(req.run_id)
+            if inspect.isasyncgen(stream):
+                await stream.aclose()
             logger.info("run %s finished", req.run_id)
 
     return StreamingResponse(
@@ -314,6 +329,18 @@ async def create_run(req: RunRequest, request: Request) -> StreamingResponse:
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
     )
+
+
+@app.post("/internal/v1/runs/{run_id}/cancel")
+async def cancel_run(run_id: str) -> JSONResponse:
+    """协作式取消：set 该 run 的 Event，由 nodes 的流分片/工具边界检查点落地。
+
+    幂等：重复取消返回同一个结果（``changed=False``），不报错。
+    Java `RunService.cancel()` 在改完 DB 状态后调这里（docs/126 §1）。
+    """
+    changed = cancellation.cancel(run_id)
+    logger.info("run %s: cancel requested (changed=%s)", run_id, changed)
+    return JSONResponse({"ok": True, "run_id": run_id, "changed": changed})
 
 
 @app.post("/internal/v1/tasks")

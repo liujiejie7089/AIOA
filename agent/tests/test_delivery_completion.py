@@ -358,9 +358,12 @@ def test_query_continuation_prompt_never_claims_data_exists():
     prompt = delivery.continuation_prompt("只有计划或承诺句，没有交付正文", "四川非遗", False)
     assert "数据已经在上文" not in prompt
     assert "绝不能凭自己的记忆或常识补出名单" in prompt
-    # 2026-12-08：连接器不可用时联网结果也算工具结果，补齐轮要先联网再作答。
+    # 2026-12-08：联网结果也算工具结果（保留）。
     assert "web_search / web_fetch 的联网结果也算可用工具结果" in prompt
-    assert "先调用 web_search 再作答" in prompt
+    # ★ 2026-12-09（docs/126 §3）：补齐轮 allow_tools=False，根本没有工具。
+    #   旧判据「先调用 web_search 再作答」会诱发被丢弃的幻觉调用 + 凭记忆补数。
+    assert "若上轮已有联网工具结果，基于它作答" in prompt
+    assert "先调用 web_search" not in prompt
 
 
 def test_query_exhausted_note_has_no_writing_template():

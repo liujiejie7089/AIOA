@@ -30,6 +30,7 @@ from typing import Any
 
 from langgraph.types import Command
 
+from aios_ai import cancellation
 from aios_ai import errors
 from aios_ai.contracts import RunRequest, SseEvent
 from aios_ai.guard import GuardError
@@ -107,6 +108,12 @@ async def _stream(compiled, stream_input, config: dict | None, seq_start: int,
         async for event in _pause_events(compiled, config, seq):
             yield event
             seq = event.seq + 1
+    except cancellation.RunCancelled as exc:
+        # ★ docs/126 §1：用户点「停止生成」不是错误 —— 不发 error / run.failed，
+        #   只发一个 run.cancelled 让前端收口（Java 侧已把 DB 状态置 CANCELLED）。
+        logger.info("run %s: 用户取消，图执行已停止", exc.run_id or run_id)
+        yield SseEvent(seq=seq, type="run.cancelled",
+                       data={"run_id": exc.run_id or run_id, "reason": "user_cancelled"})
     except GuardError:
         raise  # 交由 app/main.py 的 event_stream 统一转成 error + run.failed
     except UpstreamError as exc:  # 上游非 200：统一映射成 MODEL_* 载荷

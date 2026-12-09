@@ -1,6 +1,6 @@
 {
   "base": "https://szbhpt.tsichuan.com/scfy",
-  "generatedAt": "2026-11-29T14:45:03.082537+00:00",
+  "generatedAt": "2026-12-09T12:31:34.254201+00:00",
   "before": {
     "tool": "project_list_by_area",
     "area": "成都市",
@@ -42,9 +42,7 @@
         },
         "source": {
           "kind": "scfy",
-          "label": "四川非遗数据库（scfy）",
-          "tool": "mcp__scfy__project_list_by_area",
-          "endpoint": "/show/project/getProjectListByArea"
+          "label": "四川非遗数据库（scfy）"
         }
       },
       {
@@ -52,13 +50,11 @@
         "title": "联合国教科文组织",
         "fields": {
           "level_name": "联合国教科文组织",
-          "num": 16
+          "num": 1
         },
         "source": {
           "kind": "scfy",
-          "label": "四川非遗数据库（scfy）",
-          "tool": "mcp__scfy__project_count_by_area",
-          "endpoint": "/show/project/getProjectCountByArea"
+          "label": "四川非遗数据库（scfy）"
         }
       },
       {
@@ -66,13 +62,11 @@
         "title": "国家级",
         "fields": {
           "level_name": "国家级",
-          "num": 153
+          "num": 26
         },
         "source": {
           "kind": "scfy",
-          "label": "四川非遗数据库（scfy）",
-          "tool": "mcp__scfy__project_count_by_area",
-          "endpoint": "/show/project/getProjectCountByArea"
+          "label": "四川非遗数据库（scfy）"
         }
       },
       {
@@ -80,48 +74,39 @@
         "title": "省级",
         "fields": {
           "level_name": "省级",
-          "num": 1242
+          "num": 119
         },
         "source": {
           "kind": "scfy",
-          "label": "四川非遗数据库（scfy）",
-          "tool": "mcp__scfy__project_count_by_area",
-          "endpoint": "/show/project/getProjectCountByArea"
+          "label": "四川非遗数据库（scfy）"
         }
       }
     ],
     "sources": [
       {
         "kind": "scfy",
-        "label": "四川非遗数据库（scfy）",
-        "tool": "mcp__scfy__project_list_by_area",
-        "endpoint": "/show/project/getProjectListByArea"
-      },
-      {
-        "kind": "scfy",
-        "label": "四川非遗数据库（scfy）",
-        "tool": "mcp__scfy__project_count_by_area",
-        "endpoint": "/show/project/getProjectCountByArea"
+        "label": "四川非遗数据库（scfy）"
       }
     ],
     "stats": {
       "levelCount": [
         {
           "level_name": "联合国教科文组织",
-          "num": 16
+          "num": 1
         },
         {
           "level_name": "国家级",
-          "num": 153
+          "num": 26
         },
         {
           "level_name": "省级",
-          "num": 1242
+          "num": 119
         }
       ]
     },
     "warnings": [],
-    "callCount": 2
+    "callCount": 2,
+    "concurrent": true
   },
   "after_inheritor": {
     "ok": true,
@@ -144,9 +129,7 @@
         },
         "source": {
           "kind": "scfy",
-          "label": "四川非遗数据库（scfy）",
-          "tool": "mcp__scfy__inheritor_list_by_area",
-          "endpoint": "/show/inheritor/getInheritorListByArea"
+          "label": "四川非遗数据库（scfy）"
         }
       },
       {
@@ -161,23 +144,20 @@
         },
         "source": {
           "kind": "scfy",
-          "label": "四川非遗数据库（scfy）",
-          "tool": "mcp__scfy__inheritor_list_by_area",
-          "endpoint": "/show/inheritor/getInheritorListByArea"
+          "label": "四川非遗数据库（scfy）"
         }
       }
     ],
     "sources": [
       {
         "kind": "scfy",
-        "label": "四川非遗数据库（scfy）",
-        "tool": "mcp__scfy__inheritor_list_by_area",
-        "endpoint": "/show/inheritor/getInheritorListByArea"
+        "label": "四川非遗数据库（scfy）"
       }
     ],
     "stats": {},
     "warnings": [],
-    "callCount": 1
+    "callCount": 1,
+    "concurrent": true
   },
   "after_time": {
     "ok": true,
@@ -196,9 +176,7 @@
         },
         "source": {
           "kind": "scfy",
-          "label": "四川非遗数据库（scfy）",
-          "tool": "mcp__scfy__project_batch_data",
-          "endpoint": "/show/project/getProjectBatchData"
+          "label": "四川非遗数据库（scfy）"
         }
       },
       {
@@ -210,9 +188,7 @@
         },
         "source": {
           "kind": "scfy",
-          "label": "四川非遗数据库（scfy）",
-          "tool": "mcp__scfy__project_batch_data",
-          "endpoint": "/show/project/getProjectBatchData"
+          "label": "四川非遗数据库（scfy）"
         }
       },
       {
@@ -224,9 +200,7 @@
         },
         "source": {
           "kind": "scfy",
-          "label": "四川非遗数据库（scfy）",
-          "tool": "mcp__scfy__project_batch_data",
-          "endpoint": "/show/project/getProjectBatchData"
+          "label": "四川非遗数据库（scfy）"
         }
       },
       {
@@ -238,9 +212,7 @@
         },
         "source": {
           "kind": "scfy",
-          "label": "四川非遗数据库（scfy）",
-          "tool": "mcp__scfy__project_batch_data",
-          "endpoint": "/show/project/getProjectBatchData"
+          "label": "四川非遗数据库（scfy）"
         }
       },
       {
@@ -252,24 +224,14 @@
         },
         "source": {
           "kind": "scfy",
-          "label": "四川非遗数据库（scfy）",
-          "tool": "mcp__scfy__project_batch_data",
-          "endpoint": "/show/project/getProjectBatchData"
+          "label": "四川非遗数据库（scfy）"
         }
       }
     ],
     "sources": [
       {
         "kind": "scfy",
-        "label": "四川非遗数据库（scfy）",
-        "tool": "mcp__scfy__project_list_by_area",
-        "endpoint": "/show/project/getProjectListByArea"
-      },
-      {
-        "kind": "scfy",
-        "label": "四川非遗数据库（scfy）",
-        "tool": "mcp__scfy__project_batch_data",
-        "endpoint": "/show/project/getProjectBatchData"
+        "label": "四川非遗数据库（scfy）"
       }
     ],
     "stats": {
@@ -413,7 +375,8 @@
       }
     },
     "warnings": [],
-    "callCount": 2
+    "callCount": 2,
+    "concurrent": true
   },
   "after_category": {
     "ok": true,
@@ -435,9 +398,7 @@
         },
         "source": {
           "kind": "scfy",
-          "label": "四川非遗数据库（scfy）",
-          "tool": "mcp__scfy__project_list_by_area",
-          "endpoint": "/show/project/getProjectListByArea"
+          "label": "四川非遗数据库（scfy）"
         }
       },
       {
@@ -451,9 +412,7 @@
         },
         "source": {
           "kind": "scfy",
-          "label": "四川非遗数据库（scfy）",
-          "tool": "mcp__scfy__project_list_by_area",
-          "endpoint": "/show/project/getProjectListByArea"
+          "label": "四川非遗数据库（scfy）"
         }
       },
       {
@@ -467,9 +426,7 @@
         },
         "source": {
           "kind": "scfy",
-          "label": "四川非遗数据库（scfy）",
-          "tool": "mcp__scfy__project_list_by_area",
-          "endpoint": "/show/project/getProjectListByArea"
+          "label": "四川非遗数据库（scfy）"
         }
       },
       {
@@ -483,9 +440,7 @@
         },
         "source": {
           "kind": "scfy",
-          "label": "四川非遗数据库（scfy）",
-          "tool": "mcp__scfy__project_list_by_area",
-          "endpoint": "/show/project/getProjectListByArea"
+          "label": "四川非遗数据库（scfy）"
         }
       },
       {
@@ -499,24 +454,14 @@
         },
         "source": {
           "kind": "scfy",
-          "label": "四川非遗数据库（scfy）",
-          "tool": "mcp__scfy__project_list_by_area",
-          "endpoint": "/show/project/getProjectListByArea"
+          "label": "四川非遗数据库（scfy）"
         }
       }
     ],
     "sources": [
       {
         "kind": "scfy",
-        "label": "四川非遗数据库（scfy）",
-        "tool": "mcp__scfy__project_list_by_area",
-        "endpoint": "/show/project/getProjectListByArea"
-      },
-      {
-        "kind": "scfy",
-        "label": "四川非遗数据库（scfy）",
-        "tool": "mcp__scfy__project_type_data",
-        "endpoint": "/show/project/getProjectTypeData"
+        "label": "四川非遗数据库（scfy）"
       }
     ],
     "stats": {
@@ -582,7 +527,8 @@
     "warnings": [
       "列表接口未返回门类字段，类别筛选仅依据门类统计"
     ],
-    "callCount": 2
+    "callCount": 2,
+    "concurrent": true
   },
   "after_web_fallback": {
     "ok": true,
@@ -592,18 +538,19 @@
       "projectName": "根本不存在的非遗项目ZZZ999",
       "area": "成都市"
     },
+    "webQuery": "四川 非遗 根本不存在的非遗项目ZZZ999 成都市",
     "results": [
       {
         "kind": "web",
-        "title": "四川省_百度百科",
+        "title": "文化遗产_成都市人民政府",
         "fields": {
-          "title": "四川省_百度百科",
-          "摘要": "四川省河流众多，有“千河之省”之称，全省流域面积在50平方千米以上的河流有2873条，以长江水系为主， [38]可划分为10个主要水 …阅读更多"
+          "title": "文化遗产_成都市人民政府",
+          "摘要": "文化遗产_ 成都市 人民政府 成都市 有“蜀绣”“蜀锦”织造技艺、“成都漆艺”“成都糖画”“成都银花丝”制作技艺、“水井坊酒”传统酿造技艺、“郫县豆瓣”传统制作技艺,以及四川扬琴、四川清音、四川金钱板、成都道教音乐等国家级非物质文化遗产代表性 项目 。 ( 来源:《成都年鉴(2025)》)..."
         },
         "source": {
           "kind": "web",
           "label": "联网公开资料",
-          "url": "https://baike.baidu.com/item/%E5%9B%9B%E5%B7%9D%E7%9C%81/15626925"
+          "url": "https://www.chengdu.gov.cn/cdsrmzf/c174723/detail_one.shtml"
         }
       },
       {
@@ -611,7 +558,7 @@
         "title": "四川省人民政府网站",
         "fields": {
           "title": "四川省人民政府网站",
-          "摘要": "消防宣传月四川活动精彩纷呈 寓教于乐提升全民自防自救能力 “万千气象看四川·开局向新见行动”系列主题新闻发布会（第二场）举行 …阅读更多"
+          "摘要": "坚定用习近平党建思想统揽指导四川党的建设各项工作 今年预计助企降本增效1000亿元，外贸有望站上1.1万亿元新台阶 看四川改革开 …"
         },
         "source": {
           "kind": "web",
@@ -621,29 +568,27 @@
       },
       {
         "kind": "web",
-        "title": "四川省人力资源和社会保障厅人事考试专栏",
+        "title": "成都市非物质文化遗产保护中心",
         "fields": {
-          "title": "四川省人力资源和社会保障厅人事考试专栏",
-          "摘要": "四川省人事考试中心关于2026年度审计专业技术资格考试四川省拟取得资格证书相关人员承诺情况的公示 2026-11-18 关于公布四川 …阅读更多"
+          "title": "成都市非物质文化遗产保护中心",
+          "摘要": ""
         },
         "source": {
           "kind": "web",
           "label": "联网公开资料",
-          "url": "https://www.scpta.com.cn/front"
+          "url": "http://www.cdich.cn/notice.html"
         }
       }
     ],
     "sources": [
       {
         "kind": "scfy",
-        "label": "四川非遗数据库（scfy）",
-        "tool": "mcp__scfy__project_list_by_area",
-        "endpoint": "/show/project/getProjectListByArea"
+        "label": "四川非遗数据库（scfy）"
       },
       {
         "kind": "web",
         "label": "联网公开资料",
-        "url": "https://baike.baidu.com/item/%E5%9B%9B%E5%B7%9D%E7%9C%81/15626925"
+        "url": "https://www.chengdu.gov.cn/cdsrmzf/c174723/detail_one.shtml"
       },
       {
         "kind": "web",
@@ -653,12 +598,28 @@
       {
         "kind": "web",
         "label": "联网公开资料",
-        "url": "https://www.scpta.com.cn/front"
+        "url": "http://www.cdich.cn/notice.html"
       }
     ],
+    "relevance": {
+      "verdict": "weak",
+      "max": 0.37,
+      "avg": 0.268,
+      "goodCount": 0,
+      "authorityCount": 2,
+      "advice": "相关性偏低：改写检索词（核心主题词 + 权威定向词，必要时加 site: 限定）再查一轮，最多重试 2 轮；仍不足则按证据不足作答并说明局限。最高来源等级 L1（政府官网正式发文）。",
+      "bestLevel": 1,
+      "bestLevelName": "政府官网正式发文",
+      "levelCounts": {
+        "1": 2,
+        "6": 1
+      },
+      "reprintCount": 0,
+      "onlyWeakEvidence": false,
+      "needsOriginalCheck": false
+    },
     "warnings": [
-      "非遗接口未命中；以下为联网公开资料，未经四川非遗数据库核验，请以官方数据为准"
-    ],
-    "searchQuery": "四川 非遗 根本不存在的非遗项目ZZZ999 成都市"
+      "非遗数据源本次未命中；以下为联网公开资料，未经四川非遗数据库核验，请以官方数据为准"
+    ]
   }
 }

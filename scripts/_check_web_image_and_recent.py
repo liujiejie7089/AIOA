@@ -39,6 +39,8 @@ if not HTML.exists():
 sys.path.insert(0, str(AGENT))
 try:
     from aios_ai.tools import web_search as ws  # noqa: E402
+    from aios_ai.graph.answer_sanitize import (  # noqa: E402
+        extract_md_images, scrub_think_text, strip_internal_jargon)
 except Exception as exc:  # noqa: BLE001
     print(f"✗ 无法导入 aios_ai.tools.web_search：{type(exc).__name__}: {exc}")
     sys.exit(2)
@@ -228,6 +230,21 @@ with_img = _run_search_with_images()
 check("W22 用户问图片时 web_search 自动补图，正文仍不失败",
       with_img["count"] == 3 and with_img["imageCount"] == 1
       and with_img["images"] == [img_parsed[0]["image"]], str(with_img.get("images")))
+
+# W23–W24（docs/126 §4）：图片拼成 Markdown 后必须扛住完整清洗链。
+# 旧版 scrub_think_text 的 URL 正则把 ![alt](url) 洗成 ![alt]，工具轮正文转
+# 思考时图片在两端各丢一次。这里用真实解析结果拼串，跑真实清洗函数。
+_img_md = "![大熊猫](%s)" % img_parsed[0]["image"]
+_body_clean = strip_internal_jargon(_img_md)
+_think_clean = scrub_think_text(_img_md)
+check("W23 Bing 图片拼成 Markdown 后过正文/思考两条清洗链，URL 逐字存活",
+      _body_clean == _img_md and _think_clean == _img_md,
+      f"body={_body_clean!r} think={_think_clean!r}")
+_multi = "正文\n" + _img_md + "\n![蜀锦](https://img.example.com/b.jpg)"
+check("W24 多张图片过思考清洗后全部抽回（占位还原无泄漏）",
+      extract_md_images(scrub_think_text(_multi)) ==
+      [_img_md, "![蜀锦](https://img.example.com/b.jpg)"],
+      str(extract_md_images(scrub_think_text(_multi))))
 
 # =========================================================== R 段：最近记录刷新
 check("R1 loadOaExtras 支持 force 参数（可强制重取会话列表）",

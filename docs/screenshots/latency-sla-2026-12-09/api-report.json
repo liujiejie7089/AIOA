@@ -1,0 +1,123 @@
+{
+  "source": "SSE /api/v1/runs (H5 自动换人路径之外)",
+  "samples": [
+    {
+      "total_s": 6.51,
+      "ttfb_s": 6.19,
+      "run_id": "run_20261209205455_282163",
+      "chunks": 14,
+      "completed": true,
+      "q": "四川省国家级非遗代表性项目一共有多少个？",
+      "round": 1
+    },
+    {
+      "total_s": 0.03,
+      "ttfb_s": 0.03,
+      "run_id": "run_20261209205501_363849",
+      "chunks": 4,
+      "completed": true,
+      "q": "四川省国家级非遗代表性项目一共有多少个？",
+      "round": 2
+    },
+    {
+      "total_s": 8.22,
+      "ttfb_s": 7.6,
+      "run_id": "run_20261209205502_698032",
+      "chunks": 31,
+      "completed": true,
+      "q": "成都市有哪些国家级非遗项目",
+      "round": 1
+    },
+    {
+      "total_s": 0.05,
+      "ttfb_s": 0.03,
+      "run_id": "run_20261209205510_068733",
+      "chunks": 8,
+      "completed": true,
+      "q": "成都市有哪些国家级非遗项目",
+      "round": 2
+    },
+    {
+      "total_s": 7.44,
+      "ttfb_s": 7.18,
+      "run_id": "run_20261209205510_346749",
+      "chunks": 14,
+      "completed": true,
+      "q": "四川非遗代表性传承人有多少位",
+      "round": 1
+    },
+    {
+      "total_s": 0.05,
+      "ttfb_s": 0.04,
+      "run_id": "run_20261209205518_069755",
+      "chunks": 4,
+      "completed": true,
+      "q": "四川非遗代表性传承人有多少位",
+      "round": 2
+    },
+    {
+      "total_s": 6.66,
+      "ttfb_s": 6.18,
+      "run_id": "run_20261209205518_628331",
+      "chunks": 17,
+      "completed": true,
+      "q": "四川省非遗项目分几大类",
+      "round": 1
+    },
+    {
+      "total_s": 0.05,
+      "ttfb_s": 0.04,
+      "run_id": "run_20261209205524_512639",
+      "chunks": 5,
+      "completed": true,
+      "q": "四川省非遗项目分几大类",
+      "round": 2
+    },
+    {
+      "total_s": 8.1,
+      "ttfb_s": 7.22,
+      "run_id": "run_20261209205525_215264",
+      "chunks": 25,
+      "completed": true,
+      "q": "甘孜州有哪些非遗项目",
+      "round": 1
+    },
+    {
+      "total_s": 0.05,
+      "ttfb_s": 0.04,
+      "run_id": "run_20261209205533_422040",
+      "chunks": 8,
+      "completed": true,
+      "q": "甘孜州有哪些非遗项目",
+      "round": 2
+    },
+    {
+      "total_s": 4.62,
+      "ttfb_s": 4.52,
+      "run_id": "run_20261209205533_305655",
+      "chunks": 3,
+      "completed": true,
+      "q": "蜀锦是哪个级别的非遗项目",
+      "round": 1
+    },
+    {
+      "total_s": 0.03,
+      "ttfb_s": 0.03,
+      "run_id": "run_20261209205538_680140",
+      "chunks": 2,
+      "completed": true,
+      "q": "蜀锦是哪个级别的非遗项目",
+      "round": 2
+    }
+  ],
+  "summary": {
+    "completed": 12,
+    "planned": 12,
+    "total_p50_s": 2.33,
+    "total_p95_s": 8.15,
+    "ttfb_p95_s": 7.39,
+    "cache_hits": 6,
+    "cold_avg_s": 6.92,
+    "warm_avg_s": 0.04
+  }
+}

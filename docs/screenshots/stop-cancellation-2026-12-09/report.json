@@ -1,0 +1,71 @@
+{
+  "question": "按市州列出四川省国家级非遗项目的数量分布，并说明各门类情况",
+  "checks": [
+    {
+      "name": "S0 停止前确实有内容流（探针记录到变化）",
+      "ok": true,
+      "detail": "pre_ticks=3"
+    },
+    {
+      "name": "S1 停止→最后一帧内容变化 ≤300ms",
+      "ok": true,
+      "detail": "0ms"
+    },
+    {
+      "name": "S2 停止后 2s 正文新增 = 0",
+      "ok": true,
+      "detail": "+0 字"
+    },
+    {
+      "name": "S2 停止后 2s 思考新增 = 0",
+      "ok": true,
+      "detail": "+0 字"
+    },
+    {
+      "name": "S3 思考计时器冻结且读数非空",
+      "ok": true,
+      "detail": "'用时 0.9 秒' → '用时 0.9 秒'"
+    },
+    {
+      "name": "S4 本地停止态生效",
+      "ok": true,
+      "detail": "generating=False stop=False"
+    }
+  ],
+  "think_mode_on": true,
+  "started": true,
+  "pre_ticks": 3,
+  "measured": {
+    "last_change_ms": 0,
+    "answer_growth": 0,
+    "think_growth": 0,
+    "think_time_before": "用时 0.9 秒",
+    "think_time_after": "用时 0.9 秒",
+    "local_stopped": true,
+    "ticks": [],
+    "before": {
+      "answerLen": 0,
+      "thinkLen": 77,
+      "thinkTime": "用时 0.5 秒",
+      "generating": true,
+      "stopVisible": true,
+      "answerHead": ""
+    },
+    "immediately": {
+      "answerLen": 7,
+      "thinkLen": 77,
+      "thinkTime": "用时 0.9 秒",
+      "generating": false,
+      "stopVisible": false,
+      "answerHead": "（已停止生成）"
+    },
+    "after": {
+      "answerLen": 7,
+      "thinkLen": 77,
+      "thinkTime": "用时 0.9 秒",
+      "generating": false,
+      "stopVisible": false,
+      "answerHead": "（已停止生成）"
+    }
+  }
+}

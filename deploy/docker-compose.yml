@@ -364,17 +364,24 @@ services:
       AGENT_PARALLEL_TOOLS: ${AGENT_PARALLEL_TOOLS:-true}
       AGENT_MAX_CONCURRENCY: ${AGENT_MAX_CONCURRENCY:-4}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # ---- docs/126 §2：15s SLA 必需的快速模式旋钮（原先未透传 ⇒ 生产一直用代码默认值）----
+      # deadline=7 ⇒ 硬上限 2×=14s，留出 1s 给网络/转发。
+      # ⚠️ 深度思考用户显式开启时不适用（thinking=true 走完整模式，单列 P95≤25s）。
+      AIOS_FAST_DEADLINE_SECONDS: ${AIOS_FAST_DEADLINE_SECONDS:-7}
+      AIOS_FAST_MAX_TOOL_ROUNDS: ${AIOS_FAST_MAX_TOOL_ROUNDS:-1}
+      AIOS_FAST_MAX_TOKENS: ${AIOS_FAST_MAX_TOKENS:-512}
       # 开关类（同样被 config.py 按 alias 读取，不透传则 .env 里改了是空转）
       AIOS_WEB_SEARCH: ${AIOS_WEB_SEARCH:-true}
       AIOS_WEB_TIMEOUT: ${AIOS_WEB_TIMEOUT:-12}
       AIOS_SEARCH_ALLOW_CONSENSUS: ${AIOS_SEARCH_ALLOW_CONSENSUS:-true}
       AIOS_AGGREGATE: ${AIOS_AGGREGATE:-true}
       AIOS_MCP_TIMEOUT: ${AIOS_MCP_TIMEOUT:-8}
-      # ---- S2（docs/113）问题级答案缓存：默认关闭 ----
-      # 只有在确认「问题重复率高、答案确定性、时效要求低」的场景才按需开启（如非遗盘点类）。
-      # ⚠️ 开启前必须确保答案与用户身份无关；个人额度/待办/权限类问题禁止缓存。
-      # 不透传时 agent 读 env 恒为空 ⇒ 默认关闭（安全侧），故这里给出显式键。
-      AIOS_ANSWER_CACHE_TTL: ${AIOS_ANSWER_CACHE_TTL:-0}
+      # ---- S2（docs/113）问题级答案缓存 ----
+      # ★ 2026-12-09（docs/126 §2）：默认开启 600s。理由：answer_cache.eligible() 已是
+      #   白名单（只放「自包含非遗事实问句」），个人额度/审批/待办/附件/历史/带 scope
+      #   的问句全部排除；引用来源只允许 scfy（联网/KB 不固化）。冷跑 16~28s ⇒ 命中 0.1~0.2s。
+      # ⚠️ upsteam 口径变更必须 bump VERSION，否则 10 分钟内所有同问句用户拿到旧答案。
+      AIOS_ANSWER_CACHE_TTL: ${AIOS_ANSWER_CACHE_TTL:-600}
       AIOS_ANSWER_CACHE_MAX: ${AIOS_ANSWER_CACHE_MAX:-512}
       AIOS_ANSWER_CACHE_VERSION: ${AIOS_ANSWER_CACHE_VERSION:-}
       # ---- S1（docs/113）提示词分层：auto/ off / full / fact ----

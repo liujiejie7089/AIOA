@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 
@@ -164,19 +165,32 @@ async def pre_retrieve(tool_client, question: str, top_k: int, threshold: float,
     清洗句负责标题/统计块命中，两条都要。
     """
     variants = query_variants(question) or ([question] if question else [])
-    groups: list[list] = []
-    for v in variants:
+
+    # docs/126 §2：多路预检索并行。旧实现串行 await 三路，单路 10s ⇒ 最坏 30s
+    # 全砸在 prepare 里；gather 后最坏等于最慢一路。gather 保持 variants 顺序，
+    # 因此合并去重结果与串行版一致（不靠「谁先返回」决定优先级）。
+    async def _one(variant: str) -> list:
         try:
-            args = inject_search_params(KB_TOOL, {"keyword": v},
+            args = inject_search_params(KB_TOOL, {"keyword": variant},
                                         top_k, threshold, mode, kb_scope)
             outcome = await tool_client.invoke(KB_TOOL, args)
         except Exception as exc:  # 检索失败不冒泡成 error，保证 run 能跑完
             logger.warning("kb pre-retrieval failed (ignored): %s", exc)
-            continue
+            return []
         data = getattr(outcome, "data", None)
         if not getattr(outcome, "ok", False) or not isinstance(data, list) or not data:
+            return []
+        return data
+
+    outcomes = await asyncio.gather(*[_one(v) for v in variants],
+                                    return_exceptions=True)
+    groups: list[list] = []
+    for i, item in enumerate(outcomes):
+        if isinstance(item, BaseException):
+            logger.warning("kb pre-retrieval failed (ignored): %s", item)
             continue
-        groups.append(data)
+        if item:
+            groups.append(item)
     if not groups:
         logger.info("kb pre-retrieval returned no data")
         return "", []

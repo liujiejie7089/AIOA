@@ -22,6 +22,7 @@
 - **回答形态三道闸**：`docs/123` · `answer_sanitize` 的 `restore_markdown_structure`/`fix_headerless_tables`/`strip_leading_narration` · 坑 168–172
 - **思考时长 + 去掉「本轮未完成」**：`docs/124` · `_thinkClock` · `finalize` 不再拼 `exhausted_note` · 坑 173/174
 - **思考通道中文化 + 屏蔽后台信息**：`docs/125` · `scrub_think_text` 九道闸（英文/URL/规则复述/打勾/残渣）· `is_document_request` 分流三要素 · 三组真机 `ALL PASS` · 坑 175–182
+- **四项优化 P0+P1 已实施**：`docs/126 §8` · 协作取消(`cancellation.py`+cancel 端点) · 墙钟后移/KB 并发/超时收紧 · `web_no_data` 判据 · 图片占位+H5 补图 · pytest 909 · 停止 6/6 / 图片 26+34 / 兜底 45+14 · 端到端 P95 8.15s ✅ 但 **TTFB P95 7.39s 未达 3s**（留 P2）；**耗时验收前先查 `tenant_quota`**（耗尽⇒403 假 30s）
 - 思考开关 `docs/120`（`thinking` 三态，**None=旧行为，禁补 False**）· 提速 `docs/111`–`119`
 
 ## 最常踩（全文见 iron-rules）

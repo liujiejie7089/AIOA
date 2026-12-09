@@ -554,6 +554,45 @@ _THINK_URL_RE = re.compile(
     r"(?:/[^\s，。；）)」】]*)?"
     r"|https?:?(?=[\u4e00-\u9fff])")
 
+# ★ 2026-12-09 回归修复（commit 914a75e 引入）：`_THINK_URL_RE` 会把
+#   `![大熊猫](https://ts1.mm.bing.net/th?id=OIP.aaa)` 洗成 `![大熊猫]` ——
+#   实测 `strip_internal_jargon` 完好、`scrub_think_text` 丢 URL。
+#   工具轮正文转思考时（`nodes.py` 的 planning_suppressed 分支）图片就走这条链，
+#   于是「文本+图片同答」在两端各丢一次（docs/126 §4）。
+#   与 H5 `ansInline` 同思路：**先抠成占位，URL 清洗后原样还原**。
+_MD_IMAGE_RE = re.compile(
+    r"!\[([^\]\n]{0,80})\]\(\s*(https?://[^\s)]+|/[^\s)]+|data:image[^\s)]+)\s*\)")
+_MD_IMAGE_PLACEHOLDER = "\x00IMG%d\x00"
+
+
+def _protect_md_images(text: str) -> tuple[str, list[str]]:
+    images: list[str] = []
+
+    def _repl(m: re.Match) -> str:
+        images.append(m.group(0))
+        return _MD_IMAGE_PLACEHOLDER % (len(images) - 1)
+
+    return _MD_IMAGE_RE.sub(_repl, text), images
+
+
+def _restore_md_images(text: str, images: list[str]) -> str:
+    if not images:
+        return text
+    for i, original in enumerate(images):
+        text = text.replace(_MD_IMAGE_PLACEHOLDER % i, original)
+    return text
+
+
+def extract_md_images(text: str | None) -> list[str]:
+    """抽出文本里完整的 Markdown 图片语法（原样保留 alt 与 URL）。
+
+    docs/126 §4：工具轮正文转思考时整段不进 content_parts，图片会被一并丢掉；
+    节点侧用本函数先把图片单独留给完成帧，再清洗剩余文字。
+    """
+    if not text:
+        return []
+    return [m.group(0) for m in _MD_IMAGE_RE.finditer(text)]
+
 # 思考块里的调试字段（2026-12-09 真机）：`Length:` `Tokens: 812` `chars: 40`。
 # 那是模型给自己记的中间量，不是思考内容。
 _THINK_DEBUG_FIELD_RE = re.compile(
@@ -1022,6 +1061,9 @@ def scrub_think_text(text: str) -> str:
     """
     if not text:
         return text
+    # ★ 图片 URL 先抠成占位：不然下面的 `_THINK_URL_RE` 会把 `![alt](url)` 洗成 `![alt]`。
+    #   占位串是 `\x00IMG0\x00`（无空格/无标点/无汉字），不会被后续任何分句或词级判据拆开。
+    text, _md_images = _protect_md_images(text)
     # ★ 2026-12-09：这里**不能整句删**。真机反例：
     #   「泸州市共有 94 个市级非遗项目，数据来源：接口返回。」 一句里同时有业务数字
     #   和接口话术，整句删会把 94 一起删掉（docs/123 修过同一个坑）。
@@ -1049,6 +1091,7 @@ def scrub_think_text(text: str) -> str:
     out = strip_delivery_meta(out)
     out = _tidy_think_residue(out)
     out = _drop_think_fragments(out)
+    out = _restore_md_images(out, _md_images)
     if _english_only(out):
         return ""
     return out
