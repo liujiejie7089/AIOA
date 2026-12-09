@@ -146,9 +146,42 @@ async def _pull_model_config() -> None:
     直接后果是「深度思考」拿不到 reasoning_content、管理端配的模型名不生效。
     生产上 agent 崩溃自愈 / 滚动重启 / Java 侧没有触发推送时同样会踩到。
 
-    失败只记日志、绝不阻塞启动：Java 可能还没起来（本地就是先起 agent 再起后端），
-    这时沿用 env 默认值即可，后续 Java 的推送照常生效。
+    ★ 2026-12-09：**改成后台重试，且不阻塞启动**。
+      `start-all.sh` 是**并行**起 Java 和 agent 的：Java 要 ~20s 才 Started，
+      agent 3s 就 Uvicorn running 了 ⇒ 启动那一刻拉取必然
+      `All connection attempts failed`。而 Java **不会**主动补推（只在管理端保存时推），
+      于是 agent 永久沿用 .env 默认值 —— 真机后果：.env 里 `MODEL_DEFAULT=deepseek`
+      （余额已耗尽），全站每轮 402，而管理端配的 dashscope 明明可用。
+      两条约束一起决定了实现方式：
+        · 必须重试（否则并行启动必失败，且没有第二次机会）；
+        · 不能 await（否则 health 要等 ~20s，Java 自己的启动探活会超时）。
+      故丢进 create_task，服务立即可用，配置稍后到位。
     """
+    import asyncio
+
+    asyncio.create_task(_pull_model_config_with_retry())
+
+
+async def _pull_model_config_with_retry(attempts: int = 8, delay: float = 5.0) -> None:
+    """后台重试拉取模型配置；任意一次成功即返回。全部失败才认命（等 Java 推送）。
+
+    窗口必须**明显长于 Java 的启动时间**：本地实测 Java 从进程启动到
+    `Started AiosBootApplication` 约 20s，容器冷启动更久。
+    attempts×delay = 8×5 = 35s，留出余量；再长就没意义了（真起不来就该看日志）。
+    """
+    import asyncio
+
+    for i in range(attempts):
+        if await _pull_model_config_once():
+            return
+        if i < attempts - 1:
+            logger.info("模型配置拉取未成功，%.0fs 后重试（第 %d/%d 次）", delay, i + 2, attempts)
+            await asyncio.sleep(delay)
+    logger.warning("模型配置拉取 %d 次均失败：本轮沿用 env 默认值，等 Java 推送", attempts)
+
+
+async def _pull_model_config_once() -> bool:
+    """拉一次并应用；返回是否成功应用（失败原因已记日志）。"""
     import httpx
 
     from aios_ai.llm import apply_overrides
@@ -157,20 +190,20 @@ async def _pull_model_config() -> None:
     base = (settings.aios_server_base_url or "").rstrip("/")
     if not base:
         logger.info("model config pull skipped: AIOS_SERVER_BASE_URL 未配置")
-        return
+        return False
     url = f"{base}/internal/models/agent-payload"
     try:
         token = issue("agent", settings.service_jwt_secret)
     except Exception as exc:  # noqa: BLE001
         logger.warning("model config pull skipped: 服务令牌签发失败：%s", exc)
-        return
+        return False
     try:
         async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
             resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
         if resp.status_code != 200:
             logger.warning("model config pull failed: status=%s（沿用 env 默认值，等 Java 推送）",
                            resp.status_code)
-            return
+            return False
         body = resp.json()
         # Java 用统一信封：data 为 null 表示本次不可下发（有 Key 解密失败）。
         # **绝不能把 null 当成「空配置」应用** —— apply 是全量替换，等于删光所有模型。
@@ -178,17 +211,19 @@ async def _pull_model_config() -> None:
         if not isinstance(data, dict):
             logger.warning("model config pull: 服务端本次不可下发（data=%s），沿用 env 默认值",
                            type(data).__name__)
-            return
+            return False
         models = data.get("models")
         if not isinstance(models, list) or not models:
             logger.warning("model config pull: 返回的模型列表为空，放弃应用（避免删光模型）")
-            return
+            return False
         report = apply_overrides(models, data.get("default"))
         logger.info("model config pulled from server at startup (%d entries, %d rejected, default=%s)",
                     report.get("applied", 0), len(report.get("rejected") or []),
                     report.get("default"))
+        return True
     except Exception as exc:  # noqa: BLE001
         logger.warning("model config pull failed: %s（沿用 env 默认值，等 Java 推送）", exc)
+        return False
 
 
 @app.on_event("startup")
