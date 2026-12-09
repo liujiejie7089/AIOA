@@ -40,6 +40,18 @@ _DONE_MARK = "[DONE]"
 _RETRYABLE_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
 
 
+def _proxy_env_present() -> bool:
+    """环境是否显式配了 HTTP(S) 代理。
+
+    本机沙箱代理端口会随会话变化；agent 进程只在启动时读一次 env，
+    旧端口失效后每条模型请求都得到 `ProxyError: 502 Bad Gateway`。
+    重试若继续复用同一个带代理的 client，三次必然全挂 —— 需要直连兜底。
+    生产环境通常不配代理，本函数返回 False，行为逐字不变。
+    """
+    return bool(any(os.environ.get(k) for k in
+                    ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")))
+
+
 def _assert_ascii_key(api_key: str) -> None:
     """模型 Key 必须是 ASCII：HTTP 头只能承载 latin-1，中文会在 httpx 编码时炸。
 
@@ -378,9 +390,35 @@ async def _stream_primary(client_http: httpx.AsyncClient, provider, api_key: str
                                _backoff_seconds(attempt), exc)
             except (httpx.TransportError, httpx.TimeoutException) as exc:
                 # 连接层失败同理：只在没吐过正文时重试。
-                if emitted or attempt == attempts - 1:
-                    BREAKER.record_failure(_pkey(provider))
-                    raise
+                # ★ 2026-12-09 真机（run_20261209211346_830420）：本机代理端口
+                # 变更后 httpx 仍持有旧代理 ⇒ 三次重试全是 ProxyError 502，
+                # 用户看到「生成过程中断」。模型 API 公网可直连（实测），
+                # 所以在**代理层失败且未吐任何内容**时立刻直连补一次，
+                # 不再白等两次退避（对首字时延也有帮助）。一旦已吐 delta/think
+                # 就绝不重试，避免两段不同来源内容拼在一起。
+                can_direct = (not emitted and isinstance(exc, httpx.ProxyError)
+                              and _proxy_env_present())
+                if emitted or attempt == attempts - 1 or can_direct:
+                    if not can_direct:
+                        BREAKER.record_failure(_pkey(provider))
+                        raise
+                    logger.warning("代理连接失败（%s）⇒ 直连重试一次", exc)
+                    try:
+                        async with httpx.AsyncClient(timeout=_request_timeout(provider)) as direct:
+                            async for item in _post_stream_once(
+                                    direct, provider, key, messages, tools,
+                                    temperature, max_tokens):
+                                if item[0] in ("delta", "think"):
+                                    emitted = True
+                                yield item
+                        mark_key_good(key)
+                        BREAKER.record_success(_pkey(provider))
+                        logger.warning("代理不可用 ⇒ 已通过直连完成模型请求")
+                        return
+                    except (httpx.TransportError, httpx.TimeoutException, UpstreamError) as dex:
+                        BREAKER.record_failure(_pkey(provider))
+                        logger.warning("直连重试仍失败：%s", dex)
+                        raise dex from exc
                 logger.warning("上游模型连接失败（第 %d/%d 次尝试）⇒ %.1fs 后重试：%s",
                                attempt + 1, attempts, _backoff_seconds(attempt), exc)
             await asyncio.sleep(_backoff_seconds(attempt))
