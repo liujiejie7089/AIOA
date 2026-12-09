@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 
 from aios_ai.config import settings
@@ -55,6 +56,11 @@ class Provider:
     # 只有模型配置显式声明了 reasoningEffort 才会带上 —— 不认识的网关收到未知字段
     # 有直接 400 的风险，宁可默认不带。快速回答模式会把它压到 "low"（见 nodes.agent）。
     reasoning_effort: str = ""
+    # 关闭思考（2026-12-10）：true 时向上游下发 `thinking: {"type": "disabled"}`。
+    # 这是 DeepSeek 混合模型的**官方开关**，实测 deepseek-flash：首字 0.71s / 总 1.02s、
+    # 零 reasoning 片；不下发则 7.66s、1251 片思维链、正文被 max_tokens 挤没。
+    # 只对 api.deepseek.com 下发（其它网关不认这个字段，会 400；upstream 里还有兜底）。
+    thinking_off: bool = False
     # ---- 传输参数 ----
     timeout_seconds: int = 120  # 单次上游请求超时
     retry_attempts: int = 3     # 总尝试次数（含首次）；仅对可重试错误生效
@@ -531,6 +537,81 @@ def _apply_credential(provider: Provider, credential: object | None) -> Provider
         stream_enabled=bool(data.get("streamEnabled", provider.stream_enabled)),
         api_key_value=api_key,
     )
+
+
+# ---------------------------------------------------------------------------
+# 关闭思考（thinking=false）时的模型选择
+# ---------------------------------------------------------------------------
+# 2026-12-09 真机根因：默认模型是 deepseek-reasoner（deepseek-v4-pro），用户把
+# 「思考」关掉以后，后台**仍然在跑这个推理模型** —— 思维链只是不外发，时间照样花：
+#   · 「四川有哪些国家级非遗代表性项目？按类别说说」关思考后 15.7s 被时限截断，
+#     正文只剩标题 + 一行表头 `| 类别 | 数量 |`；
+#   · 「四川非遗工坊的分布和类别情况怎么样？」开思考时单轮思维链 6269 片、7226 字，
+#     整轮 71s（其中模型 73s → 收口）。
+# 而注册表里本来就有同厂的非推理模型（deepseek-flash）。关思考的语义就是「别推理」，
+# 所以这里把它换成同厂非推理模型：能力足够（工具调用/表格/中文都不缺），速度快数倍。
+# 不换的两种情况：
+#   1. 用户带了自己的模型凭证 —— 我们不知道他那个账号下有哪些模型，乱换会打到没开通的模型；
+#   2. 注册表里找不到可用的非推理模型 —— 宁可慢也不要断。
+_REASONING_MODEL_RE = re.compile(
+    r"reasoner|deepseek-r1|-r1-|qwq|\bo1\b|\bo3\b|\bo4\b|thinking|hunyuan-t1|glm-z1",
+    re.IGNORECASE)
+
+
+def is_reasoning_provider(provider: Provider) -> bool:
+    """这个 provider 是不是「会先生成一长串思维链」的推理模型。
+
+    与 Java 侧 `ModelCapability.REASONING` 同口径：**模型名 + 注册标识一起看**，
+    因为存在 provider_key=deepseek-reasoner 配 model=deepseek-v4-pro 这种
+    「标识带能力、模型名不带」的配置（本项目就是）。
+    """
+    hint = "%s %s" % (provider.model or "", provider.key or "")
+    return bool(_REASONING_MODEL_RE.search(hint))
+
+
+def fast_provider(current: Provider) -> Provider:
+    """关闭思考时应当实际调用的 provider（推理模型 → 同厂非推理模型）。
+
+    优先级：
+      1. `AIOS_FAST_MODEL_REF` 显式指定（管理端想固定某个快模型时用，允许跨厂）；
+      2. **同一 vendor**（base_url 相同）且未禁用、有 Key、非推理的模型；
+      3. 找不到就原样返回（宁愿慢，也不让回答失败）。
+
+    为什么不跨厂自动挑：不同厂商的文风、事实口径、工具调用习惯都不一样，用户以为
+    「只是关掉了思考」，实际却换了模型，答案质量会莫名其妙地漂移。跨厂必须显式配置。
+    """
+    if not is_reasoning_provider(current):
+        return current
+
+    ref = (getattr(settings, "agent_fast_model_ref", "") or "").strip().lower()
+    if ref and ref not in ("default", "auto"):
+        if ref in _REGISTRY_SPEC and ref not in _DISABLED_KEYS:
+            picked = _build_provider(ref)
+            if picked.api_key():
+                logger.info("fast mode: 按 AIOS_FAST_MODEL_REF 使用 %s(%s)", picked.key, picked.model)
+                return picked
+        logger.warning("AIOS_FAST_MODEL_REF='%s' 未注册或已停用，改按同厂非推理模型自动挑选", ref)
+
+    best: tuple[tuple, Provider] | None = None
+    for key in _REGISTRY_SPEC:
+        if key == current.key or key in _DISABLED_KEYS or key == "echo":
+            continue
+        cand = _build_provider(key)
+        if cand.driver == "echo" or not cand.api_key() or is_reasoning_provider(cand):
+            continue
+        if cand.base_url != current.base_url:      # 只换同厂
+            continue
+        score = (_MODEL_SORT.get(key, 9999), key)
+        if best is None or score < best[0]:
+            best = (score, cand)
+    if best is None:
+        logger.warning("fast mode: 没找到可用的非推理模型，仍用 %s(%s)（会慢）",
+                       current.key, current.model)
+        return current
+    picked = best[1]
+    logger.info("fast mode: 推理模型 %s(%s) → 非推理模型 %s(%s)",
+                current.key, current.model, picked.key, picked.model)
+    return picked
 
 
 def configured_providers() -> list[dict[str, object]]:

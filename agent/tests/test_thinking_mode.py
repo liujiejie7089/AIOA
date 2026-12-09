@@ -279,6 +279,16 @@ def test_fast_mode_empty_body_image_question_gets_continuation_with_image_rule(m
     user_prompts: list[str] = []
     img_md = "![羌族文化生态保护区](https://wl-file.tsichuan.com/x.jpg)"
 
+    # 本用例只验「补齐轮有没有把图保留下来」，不验地址能否打开。
+    # 2026-12-10 起收口会探活正文图片并删死链，而这里的域名在单测环境不可达 ——
+    # 不 stub 的话图会被当成死链删掉，断言就变成在测「探活」而不是「补齐」了。
+    from aios_ai.graph import nodes as _nodes
+
+    async def _all_alive(urls, limit=4, timeout=2.5):
+        return list(urls or [])[:limit]
+
+    monkeypatch.setattr(_nodes, "_alive_image_urls", _all_alive)
+
     async def fake_stream(http, provider, api_key, messages, tools,
                           temperature=0.3, max_tokens=None):
         calls["n"] += 1
@@ -362,6 +372,56 @@ def test_trim_truncated_tail_drops_empty_table():
     out = trim_truncated_tail(text)
     assert "|" not in out, "残表（只有表头/分隔线）没有被剪掉：%r" % out
     assert "传统技艺类项目数量" in out, "标题属于有效内容，不该被连带删掉"
+
+
+def test_trim_truncated_tail_drops_empty_heading_and_bullet():
+    """真机（2026-12-10）：结论写完后接「## 名录」，到点，页面以空标题 + 一个 `-` 结尾。
+
+        四川共有 7 个文化生态保护区，其中国家级 1 个、省级 6 个。
+        ## 名录
+        -
+
+    空标题后面没有内容就没有存在价值，列表符同理，必须一起剪掉。
+    """
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+
+    text = ("四川共有 7 个文化生态保护区，其中国家级 1 个、省级 6 个。\n"
+            "\n## 名录\n\n-")
+    out = trim_truncated_tail(text)
+    assert "## 名录" not in out, out
+    assert out.strip().endswith("省级 6 个。"), out
+
+
+def test_trim_truncated_tail_drops_header_only_table():
+    """真机（2026-12-09，关闭思考）：只剩表头、连分隔线都没写出来。
+
+    页面实际显示：
+
+        四川省国家级非遗代表性项目共 153 项，按十大类分布如下：
+        | 类别 | 数量 |
+        （回答已简化）
+
+    既没有分隔线也没有数据行 ⇒ 不是合法 Markdown 表格，渲染成一行字面 `| 类别 | 数量 |`，
+    比空表更像「表格坏了」。整块必须删掉，只留前面那句结论。
+    """
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+
+    text = (
+        "四川省国家级非遗代表性项目共 153 项，按十大类分布如下：\n"
+        "\n"
+        "| 类别 | 数量 |"
+    )
+    out = trim_truncated_tail(text)
+    assert "|" not in out, "只有表头的残表没被剪掉：%r" % out
+    assert out.strip().endswith("按十大类分布如下："), out
+
+
+def test_trim_truncated_tail_keeps_prose_with_pipes():
+    """正文里出现竖线（如「A|B 两种口径」）不能被当成表格行删掉。"""
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+
+    text = "口径 A|B 都能查到，A 更权威。"
+    assert trim_truncated_tail(text) == text
 
 
 def test_trim_truncated_tail_drops_half_row():

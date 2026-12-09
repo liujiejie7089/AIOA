@@ -68,15 +68,28 @@ class Settings(BaseModel):
     #
     # 生成上限：常规问答 512~1024 tokens 足够给结论 + 两三条理由；
     # 设 0 = 不额外限制（沿用模型配置），便于回滚。
-    agent_fast_max_tokens: int = Field(default=768, alias="AIOS_FAST_MAX_TOKENS")
+    # 生成上限：常规问答给结论 + 两三条理由足够。
+    # ★ 2026-12-10 由 768 提到 1536：关思考后思维链已不下发（thinking=disabled），
+    #   768 全部给正文仍不够写「532 家 + 10 行类别表 + 区域说明」（真机 1067 字时
+    #   被 max_tokens 截断）。1536 覆盖一屏半的长表；设 0 = 不额外限制（沿用模型配置）。
+    agent_fast_max_tokens: int = Field(default=1536, alias="AIOS_FAST_MAX_TOKENS")
     # 墙钟时限（秒）：到点后不再发起工具轮，已生成正文直接收口并追加「（回答已简化）」。
-    # 8 秒是用户口径给出的默认值；设 0 = 关闭该护栏。
-    agent_fast_deadline_seconds: float = Field(default=8.0, alias="AIOS_FAST_DEADLINE_SECONDS")
-    # 快速模式最多允许几轮工具调用。默认 1：真机（2026-12-08）用「类别分布」这种多轮问题
-    # 实测，工具轮会把 8 秒预算吃光，最后只剩「# 标题 / ## 一、口径说明」就被截断 ——
-    # 用户拿到的是一个标题加一句「回答已简化」，比不给更难看。
-    # 一轮工具足够回答绝大多数「查一个事实」，需要多轮的复杂分析应该开思考。
-    agent_fast_max_tool_rounds: int = Field(default=1, alias="AIOS_FAST_MAX_TOOL_ROUNDS")
+    # ★ 2026-12-09 真机重新标定：8 秒在「一问需要查一次库」时根本不够 ——
+    #   「四川省有哪些国家级非遗代表性项目？按类别说说」实测 prepare 1.3s + 工具轮 2.1s
+    #   + 工具 0.5s + 正文 4~6s，8 秒到点时表格刚写表头就被切断。12 秒能覆盖
+    #   「1~2 轮工具 + 一张 10 行表」，同时仍远低于 15 秒目标。设 0 = 关闭该护栏。
+    agent_fast_deadline_seconds: float = Field(default=12.0, alias="AIOS_FAST_DEADLINE_SECONDS")
+    # 快速模式最多允许几轮工具调用。
+    # ★ 2026-12-09 由 1 改为 2：真机发现「1 轮」会让模型在第二轮**把工具调用写成正文**
+    #   （它还想查一次），正文被抑制后只能再补一轮 —— 三轮里有一轮完全白烧。
+    #   给到 2 轮，那一轮就能真正查到数据，总轮次反而更少、答案更完整。
+    #   绝大多数「查一个事实」仍在一轮内结束，上限不等于实际轮次。
+    agent_fast_max_tool_rounds: int = Field(default=2, alias="AIOS_FAST_MAX_TOOL_ROUNDS")
+    # 关闭思考时实际使用的模型 ref（provider key）。留空 = 自动挑「同厂非推理模型」。
+    # 为什么需要（2026-12-09 真机）：默认模型是 deepseek-reasoner，关掉思考后仍在后台
+    # 生成整段思维链（只是不外发），15.7s 被截断只剩表头。换成同厂的 deepseek-flash 后
+    # 同一问句 3~5s 出完整表格。显式配置可让管理端固定某个快模型。
+    agent_fast_model_ref: str = Field(default="", alias="AIOS_FAST_MODEL_REF")
 
     # 数据库（M2+ 持久化会话/审批），M1 不连接
     pg_dsn: str = Field(default="", alias="PG_DSN")

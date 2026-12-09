@@ -253,3 +253,25 @@ def test_prompt_source_level_unified_to_four():
     assert "按 L4 非权威对待" in system
     assert "L5 百科词条" not in system, "旧六级口径未清干净"
     assert "L6 自媒体" not in system, "旧六级口径未清干净"
+
+
+def test_drop_dead_md_images_removes_broken_and_cleans_dangling_leads():
+    """2026-12-10 真机：33 个图片地址全 404，正文贴出去就是一屏破图。
+
+    删掉死链后，「## 相关图片」「羌族…：」这类引导句会悬空，页面像内容被吞；
+    必须连悬空的标题/冒号引导句一起清掉，只留能打开的图和正文。
+    """
+    from aios_ai.graph.nodes import _drop_dead_md_images
+
+    text = ("四川共有 7 个文化生态保护区。\n\n"
+            "## 相关图片\n\n"
+            "羌族文化生态保护区：\n\n"
+            "![羌年](https://dead.example/a.jpg)\n\n"
+            "嘉绒文化生态保护区：\n\n"
+            "![锅庄](https://alive.example/b.jpg)\n\n"
+            "数据源返回的图片链接已失效（文件不存在），本轮无法展示图片。")
+    out = _drop_dead_md_images(text, {"https://alive.example/b.jpg"})
+    assert "dead.example" not in out, out
+    assert "alive.example/b.jpg" in out, out
+    assert "羌族文化生态保护区：" not in out, "没有图的引导句应当清掉：%r" % out
+    assert "四川共有 7 个文化生态保护区。" in out, out

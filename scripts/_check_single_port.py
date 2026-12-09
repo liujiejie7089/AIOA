@@ -44,8 +44,6 @@ SECURITY = "server/aios-security/src/main/java/cn/aios/security/SecurityConfig.j
 H5 = "user-client/index.html"
 VITE = {
     "shell": "web/apps/shell/vite.config.ts",
-    "demo-ticket": "web/apps/demo-ticket/vite.config.ts",
-    "demo-dispatch": "web/apps/demo-dispatch/vite.config.ts",
 }
 SHELL_ROUTER = "web/apps/shell/src/router/index.ts"
 
@@ -476,14 +474,10 @@ MUTATIONS = [
      lambda t: t + "\ndocker compose -f docker-compose.yml -f docker-compose.backend.yml up -d\n"),
     ("c5", "前缀改成 /x", PROPS,
      lambda t: t.replace('String prefix = "/aios"', 'String prefix = "/x"', 1)),
-    ("c5", "子应用 base 回退到 '/'", VITE["demo-ticket"],
-     lambda t: t.replace("'/aios/web/subapps/demo-ticket/'", "'/'", 1)),
     ("c5", "shell router 写死 '/'", SHELL_ROUTER,
      lambda t: t.replace("createWebHistory(import.meta.env.BASE_URL)", "createWebHistory('/')", 1)),
     ("c6", "Dockerfile 不拷 /app/web", DOCKERFILE,
      lambda t: t.replace("COPY --from=web /out/web /app/web\n", "", 1)),
-    ("c6", "Dockerfile 组装目录与 base 脱节", DOCKERFILE,
-     lambda t: t.replace("/out/web/subapps/demo-dispatch", "/out/web/dispatch")),
     ("c7", "删掉产物基址构建期断言", DOCKERFILE,
      lambda t: t.replace("RUN grep -q '/aios/web/assets/' /out/web/index.html || \\\n"
                          "    { echo \"❌ 管理端产物基址不对：/out/web/index.html 里找不到 /aios/web/assets/（vite build 的 base 未生效）\"; exit 1; }\n", "", 1)),

@@ -2978,3 +2978,29 @@ LangGraph 只保留 schema 声明过的 channel。tools 节点算出了 `tool_im
 做法：并发 HEAD（失败退 `Range: bytes=0-0`）+ 校验 `content-type: image/*`，
 只贴真能打开的；全部失效就如实说明，并用工具返回的真实名录补一句正文（不编数字）。
 注意：**探活失败 ≠ 数据源故障**，文案里不要写成「接口挂了」。
+
+## 186. 关掉「思考」不等于关掉推理（2026-12-10）
+
+`thinking=false` 在旧实现里只表示「不外发思维链」，模型仍是 reasoner，时间与 token 照花。
+真机：15.7s 截断、正文只剩表头。判据：日志 `思维链 model=… key=deepseek-reasoner` 在
+thinking=false 的 run 上出现，就是没关。
+做法：换同厂非推理模型 + 下发 `thinking:{"type":"disabled"}`（DeepSeek 官方开关，
+实测 7.66s→1.02s）。跨厂不要自动换，文风与口径会漂。
+
+## 187. 推理模型的思维链**计入 max_tokens**（2026-12-10）
+
+给 deepseek 系模型设 `max_tokens=200` 时，200 个 token 全用在 reasoning，`content` 一个字没有，
+前端表现为「空回答」或「表格只剩表头」。别把 max_tokens 当「正文长度上限」，
+它是「思维链 + 正文」的总预算。
+
+## 188. 正文清洗会删 Markdown 图片 URL（2026-12-10）
+
+`strip_internal_jargon` 内部的 URL 清洗（`_THINK_URL_RE`）会把 `![alt](https://…)` 的地址删掉，
+只剩 `![alt]`。模型写好了图、用户端拿不到地址，表现为「图片不展示」。
+`scrub_think_text` 早已用占位法修过，正文这条链当时没修 —— 任何「按正则删 URL」的函数都要
+先保护 `![alt](url)`。
+
+## 189. 贴外部图片前必须探活；死链删完还要清悬空标题（2026-12-10）
+
+上游 33 个 image_url 全 404。直接贴 = 一屏破图。探活后删死链，**还要清理因此悬空的
+`## 相关图片` 与「某某保护区：」引导句**，否则页面像内容被吞了。

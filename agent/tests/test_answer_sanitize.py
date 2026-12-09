@@ -116,3 +116,21 @@ def test_bare_param_values_are_cleaned():
     assert "level=country" not in out, out
     assert "国家级非遗项目" in out and "国务院公布" in out, out
     assert "（）" not in out, out
+
+
+def test_strip_internal_jargon_keeps_markdown_image_url():
+    """2026-12-10 真机：正文清洗把图片 URL 删掉，用户端只剩 `![羌年]`。
+
+    触发条件是「正文里出现接口/数据源话术」—— 本函数内部的 URL 清洗（`_THINK_URL_RE`）
+    会把 `![羌年](https://…jpg)` 的括号地址整段删掉。模型明明写好了图，用户端拿不到地址，
+    H5 渲染出来就是一串没有图的 alt 文本。故入口先抠占位、清洗后还原。
+    """
+    text = ("羌族文化生态保护区代表性非遗：\n\n"
+            "![羌年](https://wl-file.tsichuan.com/bwg-scfy/images/20220701/x.JPG)\n\n"
+            "本数据由接口返回。\n\n"
+            "![羌族碉楼营造技艺](https://wl-file.tsichuan.com/bwg-scfy/images/20220701/y.JPG)")
+    out = strip_internal_jargon(text)
+    assert out.count("wl-file.tsichuan.com") == 2, out
+    assert "![羌年](" in out and "![羌族碉楼营造技艺](" in out, out
+    # 接口话术仍要清掉，不能因为保护图片就整段放行
+    assert "本数据由接口返回" not in out, out

@@ -59,10 +59,25 @@ def test_table_denominator_does_not_exempt_conclusion_percentage():
 def test_missing_caliber_and_source_get_honest_note():
     text = "全省共有 153 项，传统技艺 38 项。"
     fixed, report = enforce(text, data_question=True)
-    assert "未完整披露统计口径或来源" in fixed
+    assert "未完整披露统计口径" in fixed
+    assert "未标注来源" in fixed
     assert "153" in fixed and "38" in fixed
     assert "missing_caliber" in report["applied"]
     assert "missing_source" in report["applied"]
+
+
+def test_caliber_stated_in_plain_words_is_recognized():
+    """真机（2026-12-10）：正文写了「以上均按国家级项目数统计」，却被判「没披露口径」。
+
+    只认字面「口径」两个字会误伤 —— 业务里更常见的写法是「按…统计」「以…为准」
+    「分母是…」。误判的代价是收口硬追加一句『未完整披露统计口径』，等于告诉用户
+    「你没说」而他明明说了。
+    """
+    text = ("四川国家级非遗代表性项目共 153 项。以上均按国家级项目数统计；"
+            "同一项目有多个保护单位时可能分别计数。")
+    fixed, report = enforce(text, data_question=True)
+    assert not any(v["kind"] == "missing_caliber" for v in report["violations"])
+    assert "未完整披露统计口径" not in fixed
 
 
 def test_database_source_column_is_recognized():
@@ -70,7 +85,8 @@ def test_database_source_column_is_recognized():
             "| 传统技艺 | 38 | 24.84%（分母：153项） | 四川省非遗数据库 |\n"
             "口径说明：国家级项目。")
     fixed, report = enforce(text, data_question=True)
-    assert "未完整披露统计口径或来源" not in fixed
+    assert "未完整披露统计口径" not in fixed
+    assert "未标注来源" not in fixed
     assert not any(v["kind"] == "missing_source" for v in report["violations"])
 
 

@@ -365,11 +365,13 @@ services:
       AGENT_MAX_CONCURRENCY: ${AGENT_MAX_CONCURRENCY:-4}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # ---- docs/126 §2：15s SLA 必需的快速模式旋钮（原先未透传 ⇒ 生产一直用代码默认值）----
-      # deadline=7 ⇒ 硬上限 2×=14s，留出 1s 给网络/转发。
+      # ★ 2026-12-09 重新标定：7s/1 轮在「一问要查一次库」时必然截断（真机只剩表头）。
+      #   deadline=12 ⇒ 硬上限 2×=24s，正常路径「prepare 1.3s + 工具轮 2s + 工具 0.5s
+      #   + 正文 4~6s」≈ 9~12s；2 轮上限避免模型「第二轮把工具调用写成正文」白烧一轮。
       # ⚠️ 深度思考用户显式开启时不适用（thinking=true 走完整模式，单列 P95≤25s）。
-      AIOS_FAST_DEADLINE_SECONDS: ${AIOS_FAST_DEADLINE_SECONDS:-7}
-      AIOS_FAST_MAX_TOOL_ROUNDS: ${AIOS_FAST_MAX_TOOL_ROUNDS:-1}
-      AIOS_FAST_MAX_TOKENS: ${AIOS_FAST_MAX_TOKENS:-512}
+      AIOS_FAST_DEADLINE_SECONDS: ${AIOS_FAST_DEADLINE_SECONDS:-12}
+      AIOS_FAST_MAX_TOOL_ROUNDS: ${AIOS_FAST_MAX_TOOL_ROUNDS:-2}
+      AIOS_FAST_MAX_TOKENS: ${AIOS_FAST_MAX_TOKENS:-1536}
       # 开关类（同样被 config.py 按 alias 读取，不透传则 .env 里改了是空转）
       AIOS_WEB_SEARCH: ${AIOS_WEB_SEARCH:-true}
       AIOS_WEB_TIMEOUT: ${AIOS_WEB_TIMEOUT:-12}

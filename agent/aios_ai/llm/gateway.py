@@ -11,7 +11,10 @@ from aios_ai.llm import (  # noqa: F401
     GatewayError,
     Provider,
     configured_providers,
+    fast_provider,
+    is_reasoning_provider,
     resolve,
 )
 
-__all__ = ["Provider", "GatewayError", "resolve", "configured_providers"]
+__all__ = ["Provider", "GatewayError", "resolve", "configured_providers",
+           "fast_provider", "is_reasoning_provider"]

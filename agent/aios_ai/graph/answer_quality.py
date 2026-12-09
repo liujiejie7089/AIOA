@@ -38,7 +38,17 @@ _SOURCE_HINT_RE = re.compile(
     r"来源|数据库|官网|公报|白皮书|年鉴|统计表|数据表|名录库|L[1-4]\s*[（(]|https?://|]\(http"
 )
 
-_CALIBER_NOTE = "说明：本回答未完整披露统计口径或来源，相关数字仅供局部参考，不能据此作整体判断。"
+_CALIBER_NOTE = "说明：本回答未完整披露统计口径，相关数字仅供局部参考，不能据此作整体判断。"
+_SOURCE_NOTE = "说明：本回答的数字未标注来源，仅供参考。"
+
+# 「已披露口径」的判据不能只认「口径」两个字。
+# 2026-12-10 真机（快速模式，10 类分布）：正文写的是
+#     「以上均按国家级项目数统计；同一项目有多个保护单位时，因数据库为多条记录，可能分别计数」
+# —— 口径讲得比「口径」二字更清楚，却因为不含字面「口径」被判 missing_caliber，
+# 收口硬追加一句「未完整披露统计口径」，等于告诉用户「你没说」而他明明说了。
+# 故把「按…统计 / 以…为准 / 统计范围 / 分母 / 仅统计 / 不含」这类真实表述一并认。
+_CALIBER_HINT_RE = re.compile(
+    r"口径|按[^。！？\n]{0,14}统计|以[^。！？\n]{0,12}为准|统计范围|分母|仅统计|不含|未含|计入")
 
 
 def is_data_question(text: str | None) -> bool:
@@ -62,7 +72,7 @@ def audit(content: str, *, data_question: bool) -> dict[str, Any]:
                 and not ("|" in clause and table_has_denominator):
             violations.append({"kind": "pct_without_denominator", "clause": clause.strip()[:120]})
     if data_question and re.search(r"\d", content):
-        if "口径" not in content:
+        if not _CALIBER_HINT_RE.search(content):
             violations.append({"kind": "missing_caliber", "clause": ""})
         if not _SOURCE_HINT_RE.search(content):
             violations.append({"kind": "missing_source", "clause": ""})
@@ -142,9 +152,14 @@ def repair(content: str, report: dict[str, Any]) -> tuple[str, list[str]]:
             out = out.replace(clause, repaired)
             applied.append("pct_without_denominator")
     kinds = {v["kind"] for v in report["violations"]}
-    if (kinds & {"missing_caliber", "missing_source"}) and _CALIBER_NOTE not in out:
+    # 两种缺失分开说：口径没交代是「数字怎么算的」不清楚，来源没标是「数字从哪来」不清楚，
+    # 合成一句「口径或来源」会让用户不知道到底缺哪一项（真机两种单缺都出现过）。
+    if "missing_caliber" in kinds and _CALIBER_NOTE not in out:
         out = out.rstrip() + "\n\n" + _CALIBER_NOTE
-        applied.extend(sorted(kinds & {"missing_caliber", "missing_source"}))
+        applied.append("missing_caliber")
+    if "missing_source" in kinds and _SOURCE_NOTE not in out:
+        out = out.rstrip() + "\n\n" + _SOURCE_NOTE
+        applied.append("missing_source")
     return out.strip(), applied
 
 

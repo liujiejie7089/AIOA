@@ -185,11 +185,11 @@ else
   ( cd user-client && "$PY" serve.py ) > logs/user-client.log 2>&1 &
 fi
 
-# ---- 管理端三应用 :5173/5174/5175（各自读 .env）----
+# ---- 管理端 :5173（只保留工作台主应用；demo-ticket / demo-dispatch 已于 2026-12-09 摘除）----
 if port_up 5173; then
   echo "[skip] web apps already running"
 else
-  echo "[start] web apps shell/ticket/dispatch (logs/web-dev.log)"
+  echo "[start] web app shell (logs/web-dev.log)"
   ( cd web && pnpm -r --parallel dev ) > logs/web-dev.log 2>&1 &
 fi
 
@@ -197,7 +197,5 @@ echo ""
 echo "AIOS 全部应用（等 10~20s 后端就绪）："
 echo "  用户端 H5     http://127.0.0.1:5181   账号 zhangsan/User@123 或 admin/Admin@123"
 echo "  管理端 shell  http://localhost:5173   账号 admin/Admin@123"
-echo "  工单应用      http://localhost:5174"
-echo "  调度应用      http://localhost:5175"
 echo "  Java 后端     http://localhost:8080   健康: /actuator/health"
 echo "  Agent 服务    http://localhost:8000   健康: /health"

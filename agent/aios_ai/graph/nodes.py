@@ -151,8 +151,57 @@ def _collect_image_urls(value: Any, out: list[str] | None = None) -> list[str]:
     return out
 
 
+def _drop_dead_md_images(content: str, alive: set[str]) -> str:
+    """删掉正文里地址打不开的 Markdown 图片（保留能打开的）。
+
+    2026-12-10：模型按提示词写了 `![羌年](https://…jpg)`，但上游对象已被删除。
+    贴出去就是一屏破图 —— 比不给图更糟（用户会以为是我们渲染坏了）。
+    只认 `![alt](url)`；alt 单独出现（`![羌年]`）不动，那是正文文字。
+
+    删完还要收尾：图片被拿掉后，原本「## 相关图片」「羌族文化生态保护区…：」
+    这类**引导句和标题就悬空了**，页面看起来像内容被吞了（真机复验即如此）。
+    故再做一轮结构清理 —— 只删「后面确实什么都没有」的标题/冒号引导句。
+    """
+    if not content:
+        return content
+
+    def _repl(m: re.Match) -> str:
+        return m.group(0) if m.group(1) in alive else ""
+
+    out = _MD_IMG_URL_RE.sub(_repl, content)
+
+    # 迭代清理悬空标题 / 冒号引导句（删掉一个可能让上一个也悬空，跑几轮到稳定）。
+    for _ in range(4):
+        lines = out.split("\n")
+        kept: list[str] = []
+        changed = False
+        for i, ln in enumerate(lines):
+            s = ln.strip()
+            if not s:
+                kept.append(ln)
+                continue
+            nxt = next((x.strip() for x in lines[i + 1:] if x.strip()), "")
+            if s.endswith(("：", ":")):
+                # 后面什么都没有、或者后面又是一句「…：」/一个标题 ⇒ 这句引导语已经悬空
+                # （真机：图片删光后连着四行「羌族…：」「嘉绒…：」，页面像内容被吞）。
+                if not nxt or nxt.endswith(("：", ":")) or re.match(r"^#{1,6}\s", nxt):
+                    changed = True
+                    continue
+            if re.match(r"^#{1,6}\s", s) and (not nxt or re.match(r"^#{1,6}\s", nxt)):
+                changed = True
+                continue
+            kept.append(ln)
+        out = "\n".join(kept)
+        if not changed:
+            break
+
+    out = re.sub(r"[ \t]+\n", "\n", out)
+    out = re.sub(r"\n{3,}", "\n\n", out)
+    return out.strip()
+
+
 async def _alive_image_urls(urls: list[str] | None, limit: int = 4,
-                            timeout: float = 2.5) -> list[str]:
+                            timeout: float = 1.5) -> list[str]:
     """并发探活图片地址，只留下真能打开的（HEAD 不行就退回 Range GET）。
 
     ★ 2026-12-09 真机（run_20261209234505_175833）：连接器返回的 4 个 image_url
@@ -898,6 +947,13 @@ async def prepare(state: dict) -> dict:
     _prepare_started = time.monotonic()
 
     provider = gateway.resolve(req.model_ref, credential=req.model_credential)
+    # 关思考 = 不推理：换同厂非推理模型 + 显式下发 thinking=disabled（见 llm.fast_provider
+    # 与 upstream._thinking_off_params 的注释）。必须在 `run.started` 之前换，
+    # 否则前端展示的模型名与实际调用的不一致。
+    if getattr(req, "thinking", None) is False:
+        if not req.model_credential:
+            provider = gateway.fast_provider(provider)
+        provider = _dc_replace(provider, thinking_off=True)
     api_key = provider.api_key()
     if not api_key:
         _emit("error", {
@@ -951,12 +1007,16 @@ async def prepare(state: dict) -> dict:
     profile = choose_profile(req)
     effective["promptProfile"] = profile.name
     tool_client = ToolClient.from_request(req.user_token)
-    tools = await tool_client.list_tools()
 
     # MCP 连接器独立通道（契约 docs/59 §10）：manifest 不可达时内部已吞异常，
     # 失败通过 tool_client.mcp_error 反映，工具表与改造前逐字节一致（关闭开关时整段不进入）。
     # 关闭 mcp_hub_enabled 时不连 hub、不发 manifest 请求 ⇒ tools 与既有实现完全相同。
-    mcp_tools = await tool_client.list_mcp_tools()
+    #
+    # ★ 2026-12-09 提速：两者互不依赖（分别写 list_error / mcp_error，不共享中间状态），
+    #   串行执行等于白等一次「工具清单 + manifest + MCP 握手」（真机 prepare 1.0~1.5s 里
+    #   约一半是这两段）。并发后 prepare 明显缩短，且时序与失败语义都不变。
+    tools, mcp_tools = await asyncio.gather(
+        tool_client.list_tools(), tool_client.list_mcp_tools())
 
     # —— 对话级「本次不调用某连接器」开关（2026-10-31）——
     # 语义：**只屏蔽本次对话的工具**，不改任何持久状态（授权 / trusted / manifest 可见性都不动）
@@ -1241,13 +1301,19 @@ async def agent(state: dict) -> dict:
     # 需要先从列表拿 ecologicalarea_id 再查 image_url，天然是两步；快速模式默认 1 轮
     # ⇒ 模型只能拿到名录、永远拿不到图片。仅在明确要图片时放宽到 2 轮，
     # 普通事实问句仍保持 1 轮，不做全局放宽（避免把快速模式拖慢一倍）。
-    if (_fast_rounds_cap == 1
+    if (_fast_rounds_cap < 2
             and _IMAGE_INTENT_RE.search(req.text or "")):
         _fast_rounds_cap = 2
     _rounds_cap = (_fast_rounds_cap if getattr(_req(state), "thinking", None) is False
                    and _fast_rounds_cap > 0 else MAX_TOOL_ROUNDS)
     allow_tools = rounds < _rounds_cap and not continuation
     provider = gateway.resolve(req.model_ref, credential=req.model_credential)
+    # 与 prepare 同口径：关思考时换非推理模型并下发 thinking=disabled
+    # （agent 节点会重新 resolve 一次，这里不换就等于绕过了 prepare 的切换）。
+    if getattr(req, "thinking", None) is False:
+        if not req.model_credential:
+            provider = gateway.fast_provider(provider)
+        provider = _dc_replace(provider, thinking_off=True)
     api_key = provider.api_key()
     temperature = float(state.get("temperature") or 0.3)
     messages = list(state.get("messages") or [])
@@ -2372,6 +2438,18 @@ async def finalize(state: dict) -> dict:
         content, _final_user_text, _alive_urls,
         emit=lambda text: _emit("message.delta", {"text": text}),
         items=state.get("tool_image_items") or [])
+    # ★ 2026-12-10：模型**自己写进正文**的图片也要探活。
+    #   上游 OSS 对象可能已被删（真机 33 个地址全 404），正文里贴出去就是一屏破图。
+    #   只删真打不开的，能打开的（含刚刚补进去的）原样保留。
+    _body_img_urls = list(dict.fromkeys(_MD_IMG_URL_RE.findall(content or "")))
+    if _body_img_urls:
+        _alive_body = set(await _alive_image_urls(_body_img_urls, limit=len(_body_img_urls)))
+        if len(_alive_body) < len(_body_img_urls):
+            _before = len(content)
+            content = _drop_dead_md_images(content, _alive_body)
+            logger.warning("run %s: 正文里 %d 张图的地址打不开，已删除（正文 %d→%d 字）",
+                           _req(state).run_id, len(_body_img_urls) - len(_alive_body),
+                           _before, len(content))
 
     # —— 完成判定收口（2026-11-06，docs/86）——
     # 补齐次数用尽仍未达标：绝不把半成品包装成「已完成」。

@@ -257,11 +257,10 @@ Vite 只读**各应用自己的** `.env`；H5 读 `user-client/.env`。后端 en
 | 文件 | 变量 | 本地开发 | 生产 |
 |---|---|---|---|
 | `web/apps/shell/.env` | `VITE_PORT` / `VITE_API_TARGET` | `5173` / `http://localhost:8080` | `5173` / `<对外网关地址>` |
-| `web/apps/demo-ticket/.env` | `VITE_PORT` | `5174` | `5174` |
-| `web/apps/demo-dispatch/.env` | `VITE_PORT` | `5175` | `5175` |
 | `user-client/.env` | `HOST` / `PORT` / `BACKEND_HOST` / `BACKEND_PORT` | `127.0.0.1` / `5181` / `127.0.0.1` / `8080` | 走容器时 `0.0.0.0` / `5181` / `aios-server` / `8080` |
 
-子应用端口改动**需同步业务应用注册表**（wujie 注册表）。
+> 2026-12-09：`demo-ticket`(5174) 与 `demo-dispatch`(5175) 是演示用假系统，已从工程摘除，
+> 对应 env 与端口不再存在。
 
 ## 5. 两份文件的差异摘要（除敏感值外，只有这几处真的不同）
 

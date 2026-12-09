@@ -449,9 +449,23 @@ def _drop_orphan_parens(text: str) -> str:
 
 
 def strip_internal_jargon(text: str) -> str:
-    """删除用户不可见的内部术语，保留业务内容。"""
+    """删除用户不可见的内部术语，保留业务内容。
+
+    ★ 2026-12-10 真机根因（「保护区 + 给出图片」正文只剩 `![羌年]`）：
+      本函数内部的 URL 清洗（`_THINK_URL_RE`）会把 Markdown 图片的
+      `(https://…jpg)` 一起删掉，模型明明写好了图，用户端却拿不到地址 ——
+      渲染出来就是一串没有图的 `![羌年]`。因此在入口把图片整体抠成占位，
+      清洗完再原样还原；与 `scrub_think_text` 同一套占位法（那边早已修过）。
+    """
     if not text:
         return text
+    protected, images = _protect_md_images(text)
+    out = _strip_internal_jargon_impl(protected)
+    return _restore_md_images(out, images)
+
+
+def _strip_internal_jargon_impl(text: str) -> str:
+    """实际清洗逻辑（调用方请用 `strip_internal_jargon`，它负责保护图片）。"""
     # 「数据来源：」前缀必须在守卫前清掉，且**只删前缀**——它与业务数字同处一分句，
     # 交给下面的分句删除会把 94 这类结论一起带走（2026-12-06 泸州实测）。
     # 先整句丢掉「无数字的来源说明」（剩下一个残缺表头更难看），再删前缀。
@@ -1290,6 +1304,25 @@ def trim_truncated_tail(text: str) -> str:
         while lines and not lines[-1].strip():
             lines.pop()
 
+    # 2b) 尾部表格块**连分隔线都还没写出来** ⇒ 整块删掉。
+    #    2026-12-09 真机（关闭思考，8~16 秒到点）：模型刚写完表头就被切断，页面只剩
+    #
+    #        四川省国家级非遗代表性项目共 153 项，按十大类分布如下：
+    #        | 类别 | 数量 |
+    #        （回答已简化）
+    #
+    #    规则 2 要求「表头 + 分隔线」才命中，这条只有表头 ⇒ 漏网。渲染出来是一行
+    #    字面的 `| 类别 | 数量 |`，用户会以为表格坏了，比直接不给表更糟。
+    #    判据：尾部连续表格行组成的块里**一条分隔线都没有** —— 那不是合法 Markdown
+    #    表格（合法表格必然有分隔线），整块都是残片。
+    _j = len(lines)
+    while _j > 0 and _is_table_row(lines[_j - 1]):
+        _j -= 1
+    if _j < len(lines) and not any(_is_table_separator(x) for x in lines[_j:]):
+        del lines[_j:]
+        while lines and not lines[-1].strip():
+            lines.pop()
+
     # 3) 尾部表格块**缺表头**（块首就是分隔线）⇒ 整块删掉。
     #    真机：截断后只剩 `|------|------|` 加一行数据，渲染出来是一张没有列名的怪表，
     #    比直接给一行文字更难看懂。
@@ -1331,6 +1364,34 @@ def trim_truncated_tail(text: str) -> str:
         _s = lines[-1].rstrip()
         if _s and _s[-1] in "、，,；;":
             lines[-1] = _s[:-1].rstrip()
+
+    # 7) 末尾只剩「空标题」「空列表符」⇒ 删掉。
+    #    2026-12-10 真机（快速模式，文化生态保护区 + 图片）：正文已经答了「共有 7 个…」，
+    #    接着写「## 名录」时到点，页面以
+    #
+    #        四川共有 7 个文化生态保护区，其中国家级 1 个、省级 6 个。
+    #        ## 名录
+    #        -
+    #
+    #    结尾 —— 一个空标题加一个孤零零的短横，看起来像内容被吞了。标题后面没有内容
+    #    就没有存在价值，列表符同理。循环处理，避免删掉标题后又露出上一个空标题。
+    while lines:
+        _last = lines[-1].strip()
+        _is_bullet = bool(re.fullmatch(r"[-*+•]", _last) or re.fullmatch(r"\d+[.、]", _last))
+        _is_heading = bool(re.match(r"^#{1,6}\s+\S", _last))
+        if not (_is_bullet or _is_heading):
+            break
+        if _is_heading:
+            # 整篇只剩标题（例如「### 传统技艺类项目数量」+ 残表）时**保留标题**：
+            # 它是这轮唯一被写出来的信息，删掉就变成空回答；是否兜底交给调用方
+            # 按长度判（见 nodes 里「本次生成被时限中断」那段）。
+            rest = [x for x in lines[:-1]
+                    if x.strip() and not re.match(r"^#{1,6}\s", x.strip())]
+            if not rest:
+                break
+        lines.pop()
+        while lines and not lines[-1].strip():
+            lines.pop()
 
     return "\n".join(lines)
 

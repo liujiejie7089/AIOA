@@ -15,6 +15,7 @@ import json
 import logging
 import os
 from collections.abc import AsyncIterator
+from dataclasses import replace as _replace
 
 import httpx
 
@@ -135,6 +136,24 @@ def _sampling_params(provider, temperature: float, max_tokens: int | None = None
     if effort:
         body["reasoning_effort"] = str(effort)
     return body
+
+
+def _thinking_off_params(provider) -> dict:
+    """关掉思考时附加的请求字段（2026-12-10）。
+
+    只对 DeepSeek 下 `thinking: {"type": "disabled"}` —— 这是它的官方开关，实测
+    deepseek-flash：下发后首字 0.71s / 总 1.02s / 零 reasoning 片；不下发则 7.66s、
+    1251 片思维链（而且**思维链会计入 max_tokens**，正文常被整段挤没，真机表现就是
+    「表格只剩表头 + 回答已简化」）。
+
+    其它厂商不认这个字段，发了会 400，所以按 base_url 收窄；真的被拒时
+    `_post_stream_once` / `_post_non_stream_once` 里还有一次「去掉参数重发」的兜底。
+    """
+    if not getattr(provider, "thinking_off", False):
+        return {}
+    if "deepseek" not in str(getattr(provider, "base_url", "")).lower():
+        return {}
+    return {"thinking": {"type": "disabled"}}
 
 
 def _backoff_seconds(attempt_index: int) -> float:
@@ -498,6 +517,7 @@ async def _post_stream_once(client_http: httpx.AsyncClient, provider, api_key: s
     body: dict = {"model": provider.model, "messages": messages, "stream": True,
                   "stream_options": {"include_usage": True}}
     body.update(_sampling_params(provider, temperature, max_tokens))
+    body.update(_thinking_off_params(provider))
     if tools:
         body["tools"] = tools
     url = provider.base_url.rstrip("/") + "/chat/completions"
@@ -516,6 +536,15 @@ async def _post_stream_once(client_http: httpx.AsyncClient, provider, api_key: s
                 text = raw.decode("utf-8", "ignore") if isinstance(raw, (bytes, bytearray)) else str(raw)
             except Exception:  # 读不出 body 也要带上状态码，便于定位
                 text = ""
+            # 「关思考」参数被网关拒（400）⇒ 去掉重发一次，绝不因为一个可选开关让整轮失败。
+            if resp.status_code == 400 and "thinking" in body:
+                logger.warning("上游不接受 thinking=disabled（400）⇒ 去掉该参数重发：%s",
+                               (text or "")[:160])
+                async for item in _post_stream_once(
+                        client_http, _replace(provider, thinking_off=False),
+                        api_key, messages, tools, temperature, max_tokens):
+                    yield item
+                return
             raise UpstreamError(resp.status_code, text, getattr(provider, "model", None))
         async for line in resp.aiter_lines():
             if not line or not line.startswith(_DATA_PREFIX):
@@ -672,6 +701,7 @@ async def _post_non_stream_once(client_http: httpx.AsyncClient, provider, api_ke
     body: dict = {"model": provider.model, "messages": messages, "stream": False}
     # 采样参数统一由 _sampling_params 组装（配了才下发）；显式 max_tokens 优先于模型配置
     body.update(_sampling_params(provider, temperature, max_tokens))
+    body.update(_thinking_off_params(provider))
     if tools:
         body["tools"] = tools
     resp = await client_http.post(
@@ -681,6 +711,12 @@ async def _post_non_stream_once(client_http: httpx.AsyncClient, provider, api_ke
         timeout=_request_timeout(provider),
     )
     if resp.status_code != 200:
+        if resp.status_code == 400 and "thinking" in body:
+            logger.warning("上游不接受 thinking=disabled（400）⇒ 去掉该参数重发：%s",
+                           (resp.text or "")[:160])
+            return await _post_non_stream_once(
+                client_http, _replace(provider, thinking_off=False),
+                messages, tools, temperature, max_tokens)
         raise UpstreamError(resp.status_code, resp.text or "", getattr(provider, "model", None))
     try:
         data = resp.json()
