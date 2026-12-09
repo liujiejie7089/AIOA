@@ -521,6 +521,28 @@ def _is_table_row(line: str) -> bool:
     return s.startswith("|") and s.count("|") >= 2
 
 
+# 「以下为完整表格，」「详见下表：」——指向后续内容的引导句。
+# 只认表格/列表类词：`以下是三个要点：` 不在内，避免把正常的总结句当残句删掉。
+_DANGLING_LEAD_IN = re.compile(
+    r"^(以下|下面|如下|详见|见下|附表|参考下表|具体见)[^。！？!?]{0,24}"
+    r"(表格|列表|清单|明细|表)[^。！？!?]{0,10}$"
+)
+
+
+def _is_dangling_lead_in(line: str) -> bool:
+    """末尾这行是不是「指向后续表格/列表、但后续内容没写出来」的悬空引导句。
+
+    2026-12-09 真机：结论先行规则生效后，模型改成「先给结论 + 以下为完整表格，」
+    再写表；8 秒到点时表格还没开始写，页面上只剩半句引导语，比空表更像加载失败。
+    """
+    s = (line or "").strip().rstrip("，,：:、;；. ")
+    if not s or len(s) > 40:
+        return False
+    if s.endswith(("。", "！", "？", "!", "?")):
+        return False
+    return bool(_DANGLING_LEAD_IN.match(s))
+
+
 def trim_truncated_tail(text: str) -> str:
     """快速模式到点截断时，把末尾「写了一半」的表格片段剪掉。
 
@@ -570,5 +592,36 @@ def trim_truncated_tail(text: str) -> str:
         del lines[i:]
         while lines and not lines[-1].strip():
             lines.pop()
+
+    # 4) 末尾是**悬空的表格引导句**（「以下为完整表格，」「详见下表：」）⇒ 删掉。
+    #    2026-12-09 真机：结论先行规则生效后，模型改成「先给结论 + 以下为完整表格，」再写表；
+    #    8 秒到点时表格还没开始写，页面上就只剩半句「以下为完整表格，」，比空表更像加载失败。
+    #    只认「表格/列表/清单/明细」这类**指向后续内容**的词，避免误删「以下是三个要点」。
+    if lines:
+        _last = lines[-1].strip()
+        if _is_dangling_lead_in(_last):
+            lines.pop()
+            while lines and not lines[-1].strip():
+                lines.pop()
+
+    # 5) 末尾是「根据…（截至2026年），」这类**引用来源的引导从句** ⇒ 整行删掉。
+    #    它后面本该跟结论，被截断后只剩一句「根据某某口径，」，读起来像话说一半。
+    #    只认「根据/依据/按照/参照/依照」开头且以逗号收尾的行：
+    #    「根据《简册》，四川有153项非遗。」是完整句（句号结尾），不会命中。
+    #    ★ 必须在下面「去悬空标点」之前：否则逗号先被 rstrip 掉就匹配不上了。
+    if lines:
+        _s = lines[-1].rstrip()
+        if _s.endswith(("，", ",")) and re.match(r"^(根据|依据|按照|参照|依照)", _s):
+            lines.pop()
+            while lines and not lines[-1].strip():
+                lines.pop()
+
+    # 6) 末尾停在半个列举上（「直辖市：北京、天津、上海、」）⇒ 去掉悬空的顿号/逗号。
+    #    2026-12-09 真机：max_tokens 用尽时正文硬切在列举中间，末尾一个孤零零的「、」
+    #    看起来像页面卡住。去掉标点 + 后面的「（回答已简化）」一起读才通顺。
+    if lines:
+        _s = lines[-1].rstrip()
+        if _s and _s[-1] in "、，,；;":
+            lines[-1] = _s[:-1].rstrip()
 
     return "\n".join(lines)

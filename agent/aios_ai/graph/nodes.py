@@ -1249,6 +1249,12 @@ async def agent(state: dict) -> dict:
                         emitted += len(pending)
                 else:  # ("done", message, usage)
                     message, u = item[1], item[2]
+                    # max_tokens 用尽同样属于「正文被硬切开」：不标记的话用户看到
+                    # 「直辖市：北京、天津、上海、」这种半句，会以为卡住了（2026-12-09 真机）。
+                    if (fast_mode and round_parts
+                            and (message or {}).get("_finish_reason") == "length"):
+                        fast_truncated = True
+                        logger.warning("run %s: 快速模式 max_tokens 用尽 ⇒ 按截断收口", req.run_id)
             # 流结束：把筛里残余（未闭合 DSML 块会被丢弃）放出，避免末尾丢字
             _live_tail = live_clean.finish()
             _live_tail = quality_clean.finish() or _live_tail
@@ -1281,11 +1287,23 @@ async def agent(state: dict) -> dict:
                     logger.info("run %s: 快速模式截断，剪掉末尾未写完片段 %d 字符",
                                 req.run_id, len("".join(round_parts)) - len(_trimmed))
                     round_parts = [_trimmed]
-                # 独立成段：直接粘在表格单元/句尾会破坏 Markdown（真机截断在表格中间，
-                # 结果最后一行变成 `| 曲艺 | 6 | 四川省非遗数据库（回答已简化）`）。
-                _note = "\n\n（回答已简化）"
-                round_parts.append(_note)
-                _emit("message.delta", {"text": _note})
+                # 极端兜底：剪完什么都不剩（整段只有一句悬空引导语）时，
+                # 不能只留「（回答已简化）」——那等于给了个空答案。
+                # ★ 极短残句同样算「没有可用内容」：真机出现过 8 秒到点时正文只有「我」
+                #   （首 token 慢），后面挂个「（回答已简化）」比空答案更让人困惑。
+                #   判据用「短 + 没有句末标点」，避免误伤「好的。」这类本身很短的正确回答。
+                # ★ 不用 continue：外层是轮次循环，continue 会再进一轮又立刻截断。
+                _kept = "".join(round_parts).strip()
+                if not _kept or (len(_kept) < 10 and _kept[-1] not in "。！？!?."):
+                    _fallback = "本次生成被时限中断，没有产出可用内容。请重试，或打开「思考」以获取完整回答。"
+                    round_parts = [_fallback]
+                    _emit("message.delta", {"text": _fallback})
+                else:
+                    # 独立成段：直接粘在表格单元/句尾会破坏 Markdown（真机截断在表格中间，
+                    # 结果最后一行变成 `| 曲艺 | 6 | 四川省非遗数据库（回答已简化）`）。
+                    _note = "\n\n（回答已简化）"
+                    round_parts.append(_note)
+                    _emit("message.delta", {"text": _note})
                 # 截断轮没有 tool_calls 语义：合成一条 assistant 消息，让后续
                 # _parse_tool_calls 拿到空表（否则 message 还是 {}，行为不确定）。
                 message = {"role": "assistant", "content": "".join(round_parts)}

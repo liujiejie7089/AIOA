@@ -142,8 +142,8 @@
     "screenSize": "auto",
     "sideBg": "none",
     "chipBoxes": [],
-    "pandaPct": 101,
-    "pandaOffset": -1,
+    "pandaPct": 100,
+    "pandaOffset": -0.0,
     "thinkStyle": {
       "radius": "999px",
       "border": "rgb(230, 234, 242)",
@@ -324,13 +324,13 @@
     },
     {
       "name": "PC 空态页铺满视口无淡蓝露底",
-      "pass": false,
-      "detail": "oaBottom=771 phoneBottom=900 vh=900"
+      "pass": true,
+      "detail": "oaBottom=900 phoneBottom=900 vh=900"
     },
     {
       "name": "PC 外壳无可滚动溢出（浮层被 clip 裁掉）",
-      "pass": false,
-      "detail": "scrollH=1200 vh=900"
+      "pass": true,
+      "detail": "scrollH=900 vh=900"
     },
     {
       "name": "全站令牌已去青绿（--blue 换褐金）",
@@ -629,9 +629,9 @@
     "color": "rgb(255, 253, 247)",
     "activeBar": "rgb(178, 58, 72)",
     "mainBg": "rgba(255, 253, 247, 0.96)",
-    "oaBottom": 771,
+    "oaBottom": 900,
     "phoneBottom": 900,
-    "phoneScrollH": 1200,
+    "phoneScrollH": 900,
     "vh": 900
   },
   "pageErrors": []

@@ -410,6 +410,7 @@ async def _post_stream_once(client_http: httpx.AsyncClient, provider, api_key: s
     content_parts: list[str] = []
     acc: dict[int, dict] = {}
     usage: dict = {}
+    finish_reason: str = ""
     async with client_http.stream("POST", url, json=body, headers=headers,
                                   timeout=_request_timeout(provider)) as resp:
         if resp.status_code != 200:
@@ -440,6 +441,12 @@ async def _post_stream_once(client_http: httpx.AsyncClient, provider, api_key: s
             if isinstance(chunk.get("usage"), dict) and chunk["usage"]:
                 usage = chunk["usage"]
             for choice in chunk.get("choices") or []:
+                # finish_reason 只有最后一个分片有值（"stop" / "length" / "tool_calls"）。
+                # "length" 说明撞到 max_tokens：正文是被硬切开的，调用方必须按「截断」处理，
+                # 否则快速模式会出现「列举到一半就没了、还没有任何提示」（2026-12-09 真机）。
+                _fr = choice.get("finish_reason")
+                if _fr:
+                    finish_reason = str(_fr)
                 delta = choice.get("delta") or {}
                 # 思维链：DeepSeek reasoner / Qwen3 thinking 等模型把推理过程放在
                 # reasoning_content（部分网关只叫 reasoning）。2026-11-27 之前这里直接丢掉，
@@ -459,6 +466,9 @@ async def _post_stream_once(client_http: httpx.AsyncClient, provider, api_key: s
     message: dict = {"role": "assistant", "content": "".join(content_parts) or None}
     if acc:
         message["tool_calls"] = [acc[i] for i in sorted(acc)]
+    # 下划线前缀 = 内部字段，调用方写回 history 时都会重建 dict，不会流到上游。
+    if finish_reason:
+        message["_finish_reason"] = finish_reason
     yield ("done", message, usage)
 
 

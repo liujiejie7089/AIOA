@@ -341,3 +341,82 @@ def test_trim_truncated_tail_drops_headerless_table_block():
     out = trim_truncated_tail(text)
     assert "|" not in out, "无表头的表块没被删掉：%r" % out
     assert "共153项" in out, "前面的结论句不该被删"
+
+
+def test_trim_truncated_tail_drops_dangling_table_lead_in():
+    """2026-12-09 真机：结论先行生效后，模型改成「先给结论 + 以下为完整表格，」再写表。
+
+    8 秒到点时表格还没开始写，页面只剩半句「以下为完整表格，」—— 比空表更像加载失败。
+    """
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+
+    text = (
+        "中国共有34个省级行政区，包括23个省、5个自治区、4个直辖市、2个特别行政区。\n"
+        "以下为完整表格，"
+    )
+    out = trim_truncated_tail(text)
+    assert "以下为完整表格" not in out, "悬空引导句没删：%r" % out
+    assert out.strip().endswith("2个特别行政区。"), out
+
+
+def test_trim_truncated_tail_drops_dangling_see_below():
+    """「详见下表：」同理，表格没跟上来就必须剪掉。"""
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+
+    out = trim_truncated_tail("四川非遗共153项。\n详见下表：")
+    assert "详见下表" not in out, out
+    assert out.strip().endswith("153项。"), out
+
+
+def test_trim_truncated_tail_keeps_lead_in_with_real_table():
+    """引导句后面真有表格时不能删（它不在末尾，规则只看最后一行）。"""
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+
+    text = "以下为完整表格：\n| 名称 | 简称 |\n|---|---|\n| 北京市 | 京 |\n"
+    out = trim_truncated_tail(text)
+    assert "以下为完整表格" in out and "北京市" in out, out
+
+
+def test_trim_truncated_tail_keeps_non_table_lead_in():
+    """「以下是三个要点：」不是表格引导句，不能误删。"""
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+
+    out = trim_truncated_tail("以上是全部内容。\n以下是三个要点：")
+    assert "以下是三个要点" in out, out
+
+
+def test_trim_truncated_tail_drops_dangling_comma():
+    """max_tokens 用尽时正文硬切在列举中间，末尾孤零零的「、」要去掉。"""
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+
+    text = "中国共有34个省级行政区。\n直辖市：北京、天津、上海、"
+    out = trim_truncated_tail(text)
+    assert out.rstrip().endswith("上海"), out
+    assert not out.rstrip().endswith("、"), out
+
+
+def test_trim_truncated_tail_keeps_sentence_period():
+    """正常以句号收尾的内容不能被动。"""
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+
+    text = "四川非遗共153项。"
+    assert trim_truncated_tail(text) == text
+
+
+def test_trim_truncated_tail_drops_citation_lead_in():
+    """「根据…（截至2026年），」被截断后只剩半句，整行删掉。"""
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+
+    text = ("中国共有34个省级行政区。\n"
+            "根据中华人民共和国官方行政区划（截至2026年），")
+    out = trim_truncated_tail(text)
+    assert "根据中华人民共和国" not in out, out
+    assert out.strip().endswith("省级行政区。"), out
+
+
+def test_trim_truncated_tail_keeps_complete_citation_sentence():
+    """完整的「根据《简册》，…。」是有效句，不能删。"""
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+
+    text = "根据《中华人民共和国行政区划简册》，四川有153项国家级非遗。"
+    assert trim_truncated_tail(text) == text
