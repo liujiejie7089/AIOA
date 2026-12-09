@@ -59,6 +59,8 @@
 | **非遗 UI 重设计（象牙金流线）** | `docs/121` · 6 切片（背景 1920×1080 补边 + 端帽 104×71 各一 + 中段 240×71 原图切片 + 侧栏云纹/牡丹）· 删 11 旧素材 + 2 废弃脚本 · 设计原图入 `docs/design/feiyi-ivory/` 脚本 md5 可复现 · 端帽 `aspect-ratio:104/71` 防压扁 · 中段色 numpy `[0,-2,-3]` 对齐端帽内侧 · PC 侧栏必须带 `#oaTabs` · 窄屏断点 560 · **`.phone.oa-mode` 必须 `display:flex` + `.oa` `overflow:clip`**（block 下 flex:1 空转 + 浮层撑 scrollHeight 1200 ⇒ 点 tab 滚 129px 露淡蓝底）· `_verify_feiyi_ui_revamp.py`(45，负向自检 4 组) · pitfalls 157–162 · `2026-12-09` |
 | **三轮修复截图复验** | 非遗 45/45 · 思考双模式 3/5（T3/T4 因 DeepSeek 402 余额不足未验证，`_verify_thinking_mode.py` 34/34 兜底）· 快速模式新建 `_verify_fast_mode_shot.py`(5) · 5 个新缺陷：悬空引导句/引用从句/悬空顿号/`finish_reason=length` 不标记/极短残句 · 出口质量：禁「这是一个…查询」定级 · **涉港澳台红线无条件注入**（禁「实际管辖」） · pytest 799 · pitfalls 163–167 · `2026-12-09` |
 
+| **模型不可用自愈链/自动降级** | `docs/122` · `verified`(last_check_ok) 由 Java 下发 · `_VERIFIED_KEYS`/`fallback_keys()` · `_fallback_candidates`(≤3，默认优先) · 流式/非流式各判 `emitted` · Java `wantClearModel` 清会话绑定 · 前端 `aios_think_fail` 30min 冷却 · `_verify_think_model_fallback(8)` + `_verify_model_auto_fallback(6)` · pitfalls 147–150 · commit 3945df5/11e659c · `2026-12-09` |
+
 ## 最常踩（全文见 iron-rules）
 
 - **7 / 12**：不为转绿放宽断言；「界面展示了 X」须回接口/库再取（不得同源）。
@@ -75,4 +77,6 @@
 - **80–87**：软删复活只能裸 SQL（wrapper 也够不到）· MCP 适配器默认吞 isError · `sitecustomize` 不自动加载 · `503` 落 502 · `java -jar` 必带 `--aios.web.h5-dir` · hub 缺密钥 `/health` 503 · `nohup &` 被 SIGTERM 带走 · 守卫计扫描行。
 - **125 / 126**：`el-select` 内部 input 无 `readonly` 属性（判「自由输入」看来源+行为）· e2e 大片失败先看 `tenant_quota`（额度耗尽 ⇒ 403 ⇒ 级联）。
 - **145 / 146**：清洗正则别写可选后缀（`权威(?:统计|数据)?` ⇒ 裸词被删，「最权威」变「最」）· MCP inputSchema 由 `__signature__` 生成，只给 `str` 会丢 description/enum/example（`Annotated[..., Field(...)]` 才带得出去）。
+- **147 / 148**：`return` 在 `for(;;)` 循环体内会**直接退出整个函数**，写在循环之后的收口永不执行（`_sse` 冷却名单恒为 `{}`）⇒ 改 `try/finally` · 前端不传 `model_ref` ≠ 后端不用旧模型：`subscribe` 按会话残留下发，必须**显式传 `'default'`** 才能清。
+- **149 / 150**：改函数名要连测试 mock 一起改（`_fallback_provider`→`_fallback_candidates` 直接 AttributeError）· `resolve()` 对未注册/停用 key **静默回落默认**，降级候选过滤必须挡住，否则「写 A 跑回 B」看起来成功其实没换。
 - 散项：哨兵快照复位 · trust V104 · mock 掩盖真机差异 · H5 生效 `user-client/index.html` · 禁编禁外发。
