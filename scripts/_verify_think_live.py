@@ -9,7 +9,7 @@
   H1 请求 body.model_ref = deepseek-reasoner（推理模型）
   H2 回答气泡里出现 [data-think-live] 实时块，且 .think-body 有内容
   H3 思考块内容在正文出现之前就已增长（真·流式，不是收尾一次性塞入）
-  H4 收口后摘要变成「思考过程（已完成）」且默认折叠
+  H4 收口后摘要带「用时 N 秒」且默认折叠
   H5 回答正文非空
 """
 import json
@@ -100,7 +100,7 @@ def main():
             seen.get("body", {}).get("model_ref"))
         chk("H3 思考在正文之前已生成（真流式）", len(mid_think) > 20 and len(final_think) >= len(mid_think),
             f"mid={len(mid_think)} final={len(final_think)}")
-        chk("H4 收口后标记已完成且折叠", "已完成" in summary
+        chk("H4 收口后摘要带思考时长且折叠", "用时" in summary and "秒" in summary
             and pg.locator("[data-think-live]").last.get_attribute("open") is None, summary)
         chk("H5 回答正文非空", len(answer) > 20, answer[:100])
 

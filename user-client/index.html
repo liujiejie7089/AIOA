@@ -627,6 +627,10 @@
   .think-live .think-body{margin-top:5px;padding-left:10px;border-left:2px solid var(--border);
     white-space:pre-wrap;font-size:12px;line-height:1.7;color:var(--text-2);max-height:200px;overflow:auto}
   .think-live.done .think-body{color:var(--text-3)}
+  /* 思考时长（2026-12-09 用户要求「思考的时长也要展示出来」）：挂在摘要里，
+     计时中每 500ms 刷新，收口后冻结成「用时 12 秒」。用 tabular-nums 避免数字跳动时抖动。 */
+  .think-time{font-weight:400;color:var(--text-3);font-size:11px;font-variant-numeric:tabular-nums}
+  .think-time:not(:empty)::before{content:'·';margin-right:4px;color:var(--border)}
 
   /* HITL 澄清单选卡（经典 + OA 两形态共用，故放经典样式区；只用 :root 令牌，不写死色值） */
   .clar-card{
@@ -8322,6 +8326,8 @@ async function send(){
   const bubble = $(bubbleId);
   const tx = bubble.querySelector('.tx');
   m.scrollTop = m.scrollHeight;
+  /* 新一轮开始：思考计时清零（上一轮的「用时」已冻结在它自己的块里，不受影响） */
+  if(typeof thinkClockReset === 'function') thinkClockReset();
 
   let text = '';
   let clar = null;
@@ -8349,6 +8355,8 @@ async function send(){
     onStarted: p => { /* 「回答思路」已删除，run.started 不再需要填模型名 */ },
     onThink: t => { if(thinkEnabled()) thinkLiveAppend(bubble, t); },
     onDelta: t => {
+      /* 正文开始到达 ⇒ 思考阶段结束，冻结计时（2026-12-09） */
+      if(typeof thinkClockStop === 'function') thinkClockStop();
       /* 「回答思路」已删除，正文直接累积；live 块（思考过程）不受影响。 */
       text += t;
       /* L6：合并同一帧内的多次 delta，避免逐字强制同步布局（读 scrollHeight 触发重排）。 */
@@ -9201,6 +9209,50 @@ function setAnswerContent(tx, text, html){
   return body;
 }
 
+/* ── 思考时长（2026-12-09 用户要求「思考的时长也要展示出来」）─────────────────
+   计时口径：从**本轮第一片 think.delta 到达**开始，到**第一片正文 message.delta 到达**
+   （思考结束、开始写答案）或本轮收口为止，两者取先到者。
+   为什么不从「用户按下发送」算：那样会把排队、检索、工具调用、模型首字延迟都算进
+   「思考」，用户看到的数字与实际推理时长不符 —— 那个数字该叫「总耗时」。
+   暂停帧（need_form / need_clarification / need_confirm）不算结束：续跑后思考仍在继续，
+   所以 startAt 不重置，时长自然接续累计。
+   ★ 状态是**全局单例**而不是挂在气泡上：同一时刻只会有一轮在生成（state.busy 互斥），
+     而 thinkLiveDone 收口时气泡可能已被重渲染替换，挂气泡上容易丢。 */
+var _thinkClock = { startAt: 0, endAt: 0, timer: 0, host: null };
+function thinkClockReset(){
+  if(_thinkClock.timer){ clearInterval(_thinkClock.timer); _thinkClock.timer = 0; }
+  _thinkClock.startAt = 0; _thinkClock.endAt = 0; _thinkClock.host = null;
+}
+function thinkClockText(){
+  if(!_thinkClock.startAt) return '';
+  var ms = (_thinkClock.endAt || Date.now()) - _thinkClock.startAt;
+  if(ms < 200) return '';          /* 太快（或合成测试）就不显示，避免「0.0 秒」这种噪音 */
+  var sec = ms / 1000;
+  if(sec < 60) return (sec < 10 ? sec.toFixed(1) : String(Math.round(sec))) + ' 秒';
+  return Math.floor(sec / 60) + ' 分 ' + Math.round(sec % 60) + ' 秒';
+}
+function thinkClockPaint(){
+  var host = _thinkClock.host;
+  if(!host || !host.querySelector) return;
+  var el = host.querySelector('[data-think-live]'); if(!el) return;
+  var box = el.querySelector('.think-time'); if(!box) return;
+  var t = thinkClockText();
+  box.textContent = t ? ('用时 ' + t) : '';
+}
+function thinkClockStart(host){
+  if(_thinkClock.startAt) return;                 /* 同一轮只起一次 */
+  _thinkClock.startAt = Date.now(); _thinkClock.endAt = 0; _thinkClock.host = host || null;
+  if(_thinkClock.timer) clearInterval(_thinkClock.timer);
+  /* 推理中间常有几秒停顿（换轮、抓原文），只在 delta 上刷新会看起来像卡死 ⇒ 定时刷。 */
+  _thinkClock.timer = setInterval(thinkClockPaint, 500);
+}
+function thinkClockStop(){
+  if(!_thinkClock.startAt || _thinkClock.endAt) return;
+  _thinkClock.endAt = Date.now();
+  if(_thinkClock.timer){ clearInterval(_thinkClock.timer); _thinkClock.timer = 0; }
+  thinkClockPaint();
+}
+
 function thinkLiveEnsure(host){
   if(!host) return null;
   var el = host.querySelector('[data-think-live]');
@@ -9209,7 +9261,8 @@ function thinkLiveEnsure(host){
     el.className = 'think think-live';
     el.setAttribute('data-think-live', '1');
     el.setAttribute('open', '');
-    el.innerHTML = '<summary class="think-h">思考过程<span class="think-dots">' +
+    el.innerHTML = '<summary class="think-h"><span class="think-label">思考过程</span>' +
+      '<span class="think-time"></span><span class="think-dots">' +
       '<i></i><i></i><i></i></span></summary><div class="think-body"></div>';
     host.insertBefore(el, host.firstChild);
   }
@@ -9218,7 +9271,10 @@ function thinkLiveEnsure(host){
 function thinkLiveAppend(host, piece){
   var el = thinkLiveEnsure(host); if(!el) return;
   var body = el.querySelector('.think-body'); if(!body) return;
+  /* 第一片思维链到达即开始计时（2026-12-09） */
+  if(typeof thinkClockStart === 'function') thinkClockStart(host);
   body.textContent += piece;
+  if(typeof thinkClockPaint === 'function') thinkClockPaint();
   var dots = el.querySelector('.think-dots');
   if(dots) dots.style.display = 'inline-flex';
   /* 跟随最新思考内容滚动（2026-11-28 用户反馈：思考时一直停在刚思考那一屏）。
@@ -9241,9 +9297,21 @@ function thinkLiveAppend(host, piece){
 }
 function thinkLiveDone(host){
   var el = host && host.querySelector('[data-think-live]'); if(!el) return;
+  /* 收口即冻结时长（2026-12-09）：先 stop 再 paint，摘要里留下「用时 12 秒」 */
+  if(typeof thinkClockStop === 'function') thinkClockStop();
   var dots = el.querySelector('.think-dots'); if(dots) dots.remove();
   var s = el.querySelector('summary');
-  if(s) s.textContent = '思考过程（已完成）';
+  var spent = (typeof thinkClockText === 'function') ? thinkClockText() : '';
+  if(s){
+    var tm = s.querySelector('.think-time');
+    if(tm){
+      /* 新结构：label + time 两个 span，只改文字，不整块重写（重写会丢 time 节点） */
+      tm.textContent = spent ? ('用时 ' + spent) : '';
+    }else{
+      /* 兜底：老结构（纯文本 summary）或外部注入的块 */
+      s.textContent = spent ? ('思考过程（用时 ' + spent + '）') : '思考过程（已完成）';
+    }
+  }
   el.classList.add('done');
   /* 收口后默认折叠：思考过程很长时会把正文挤出屏幕，折叠起来更像「可回看」而不是噪音 */
   el.removeAttribute('open');
@@ -15681,6 +15749,8 @@ async function oaSend(){
 
   var bubble = oaPushBub('ai', '<span class="tx"></span>');   /* 「回答思路」已删除：留空，等 think.delta 现挂思考过程 */
   if(!bubble) return;
+  /* 新一轮开始：思考计时清零（上一轮的「用时」已冻结在它自己的块里，不受影响） */
+  if(typeof thinkClockReset === 'function') thinkClockReset();
   // 流式文本必须写进 .tx —— 直接写 bubble.textContent 会把三角节点一起抹掉（三角会凭空消失）
   var tx = bubble.querySelector('.tx');
   S.busy = true;
@@ -15725,6 +15795,8 @@ async function oaSend(){
     onStarted: function(p){ /* 「回答思路」已删除，run.started 不再需要填模型名 */ },
     onThink: function(t){ if(thinkEnabled()) thinkLiveAppend(bubble, t); },
     onDelta: function(t){
+      /* 正文开始到达 ⇒ 思考阶段结束，冻结计时（2026-12-09） */
+      if(typeof thinkClockStop === 'function') thinkClockStop();
       /* 「回答思路」已删除，正文直接累积；live 块（思考过程）不受影响。
          ★ 2026-12-06：流式阶段也做实时排版（不再先裸后排版）。
          用 rAF 节流：每帧最多全量排版一次，避免每个 delta 都重建 DOM 造成卡顿。

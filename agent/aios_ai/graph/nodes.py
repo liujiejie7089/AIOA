@@ -2030,15 +2030,16 @@ async def finalize(state: dict) -> dict:
         complete, why = False, "模型本轮没有产出正文，上面只是工具结果/状态说明，不是交付"
     retries = int(state.get("delivery_retries") or 0)
     if not complete:
-        # 只要收口时不达标就如实标注，不以「补齐轮数用尽」为前提 ——
-        # 补齐被幻觉 tool_calls 中断时 retries 可能仍是 0，旧条件会静默放行中间态。
-        note = delivery.exhausted_note(
-            why or state.get("delivery_reason") or "正文不完整", retries, aggregated, is_delivery)
-        content += note
-        for ch in note:
-            _emit("message.delta", {"text": ch})
-        logger.warning("run 收口时交付仍不完整（%s，补齐 %d 轮），已如实标注未完成",
-                       why, retries)
+        # ★ 2026-12-09 用户口径：「回答结果如『本轮未完成』这种回答可以去掉」。
+        #   原来这里会把一段【本轮未完成 · 如实说明】/ 未决项 / 当前状态 / 下一步
+        #   直接拼在正文末尾 —— 那是**给运维看的内部状态**，用户看到的是一份
+        #   「系统在跟我解释它没干完」的报告，比答案本身更碍眼。
+        #   现在：正文保持模型实际给出的内容，不追加任何状态说明；
+        #   「流程成功 ≠ 交付达标」这件事改由两个**不面向用户**的通道表达：
+        #     · 日志 `run 收口时交付仍不完整（原因，补齐 N 轮）`
+        #     · run.completed.delivery_complete = false（Java 侧据此可观测/告警）
+        logger.warning("run 收口时交付仍不完整（%s，补齐 %d 轮），正文不追加状态说明",
+                       why or state.get("delivery_reason") or "正文不完整", retries)
 
     _emit("message.completed", {
         "content": content,

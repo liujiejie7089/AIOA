@@ -156,12 +156,19 @@ def case_code():
                               ("本轮就要给出成稿", "来源清单", "完成状态", "已覆盖", "完成依据")
                               if k in block])
 
-    # A7 补齐用尽诚实兜底：不得伪装成功，也不得用「待续」收尾
-    note = delivery.exhausted_note("正文过短", delivery.MAX_DELIVERY_RETRIES, True)
-    chk("A7 用尽补齐轮如实标注未完成（未决项/当前状态/下一步）",
-        "本轮未完成" in note and "未决项" in note and "当前状态" in note
-        and "下一步可行路径" in note and "待续" not in note,
-        "未完成/未决项/当前状态/下一步，且无「待续」", note[:150].replace("\n", " / "))
+    # A7 补齐用尽：2026-12-09 用户口径改为「正文不追加状态说明」
+    #   原判据是「回答末尾拼【本轮未完成】/ 未决项 / 当前状态 / 下一步」，
+    #   用户明确说「这种回答可以去掉」⇒ 现在验的是**反面**：
+    #   出口不再把状态说明拼进正文，但仍必须让「未达标」可观测（delivery_complete）。
+    import inspect as _inspect
+    from aios_ai.graph import nodes as _nodes
+    _src = _inspect.getsource(_nodes.finalize)
+    chk("A7 收口不再把【本轮未完成】类状态说明拼进正文",
+        "exhausted_note(" not in _src and "content += note" not in _src,
+        "finalize 里仍拼接了状态说明")
+    chk("A7b 未达标仍可观测（run.completed.delivery_complete 由 complete 决定）",
+        '"delivery_complete": bool(complete)' in _src,
+        "delivery_complete 未按 complete 下发")
 
 
 # ---------------------------------------------------------------- 真机全链路

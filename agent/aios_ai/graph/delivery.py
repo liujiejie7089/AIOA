@@ -227,7 +227,13 @@ def continuation_prompt(reason: str, user_text: str | None, delivery: bool = Tru
 
 def exhausted_note(reason: str, retries: int, aggregated: bool,
                    delivery: bool = True) -> str:
-    """收口时仍不达标的**诚实**兜底：不伪装成功，也不把半成品说成周报。
+    """收口时仍不达标的**诚实**兜底文案。
+
+    ★ 2026-12-09 起 **不再拼进回答正文**（用户口径：「回答结果如『本轮未完成』这种
+      回答可以去掉」）。原来是 `finalize` 把这段追加到 content 末尾，用户看到的是一份
+      「系统在解释自己没干完」的状态报告，比答案本身更碍眼。
+      现在「未达标」只走两条不面向用户的通道：日志 + `run.completed.delivery_complete`。
+      函数保留是给离线核对/历史口径用的，**不要在回答出口调用它**。
 
     ``retries`` 只用于说明已经尝试过几轮，**不是触发条件**：真机实测存在
     「补齐轮模型又吐 tool_calls ⇒ delivery_pending 被跳过 ⇒ 直接 finalize」的路径，

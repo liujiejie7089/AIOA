@@ -189,11 +189,14 @@ def test_graph_exhausted_is_honest(monkeypatch):
 
     assert calls["n"] == delivery.MAX_DELIVERY_RETRIES + 1
     completed = next(d for _, t, d in events if t == "message.completed")
-    assert "本轮未完成" in completed["content"]
-    assert "未决项" in completed["content"]
-    assert "当前状态" in completed["content"]
-    assert "下一步可行路径" in completed["content"]
+    run_done = next(d for _, t, d in events if t == "run.completed")
+    # ★ 2026-12-09 用户口径：「回答结果如『本轮未完成』这种回答可以去掉」。
+    #   正文只保留模型实际写的内容，不再追加【本轮未完成】/ 未决项 / 当前状态 /
+    #   下一步可行路径 这套内部状态说明；「未达标」改由 delivery_complete 表达。
+    for bad in ("本轮未完成", "本轮回答不完整", "未决项", "当前状态", "下一步可行路径"):
+        assert bad not in completed["content"], f"正文不该出现内部状态说明：{bad}"
     assert "待续" not in completed["content"]
+    assert run_done.get("delivery_complete") is False, "未达标必须可观测（不许伪装成功）"
     assert [t for _, t, _ in events].count("message.completed") == 1
 
 
@@ -286,8 +289,9 @@ def test_finalize_fallback_never_masquerades_as_delivery(monkeypatch):
 
     completed = next(d for _, t, d in events if t == "message.completed")
     run_done = next(d for _, t, d in events if t == "run.completed")
-    assert "本轮未完成" in completed["content"], "空正文收口必须如实标注未完成"
-    assert "未决项" in completed["content"] and "当前状态" in completed["content"]
+    # 空正文走的是「模型本轮返回为空」的可行动说明，不是「未完成」状态报告
+    assert "本轮未完成" not in completed["content"], "正文不追加内部状态说明"
+    assert completed["content"].strip(), "空正文仍要给一句可行动说明（不能真的空）"
     assert run_done.get("delivery_complete") is False, "不许把中间态记成完整交付"
 
 

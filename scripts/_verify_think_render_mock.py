@@ -9,7 +9,7 @@ reasoning_content，而本项目唯一的思维链模型 deepseek-v4-pro 账号�
   R1 思考开关打开时，think.delta 文本能渲染成 details[data-think-live]
   R2 多片增量追加到同一个块（不会每片新建一个块）
   R3 块初始是展开的（open 属性在）
-  R4 收口后自动折叠（open 移除）且标题变「思考过程（已完成）」
+  R4 收口后自动折叠（open 移除）且摘要带「用时 N 秒」
   R5 收口后「…」动画点被移除
   R6 思考开关关闭时，thinkLiveAppend 不产生新块（渲染侧也守住开关）
 
@@ -155,6 +155,9 @@ def main() -> int:
         pg.screenshot(path=os.path.join(OUT, "01-thinking-live.png"))
 
         # 收口
+        # 等够 1.2s 再收口：思考时长 <200ms 时刻意不显示（避免「0.0 秒」噪音），
+        # 这里要验的正是「有真实耗时 ⇒ 摘要里出现用时」。
+        pg.wait_for_timeout(1200)
         pg.evaluate("() => thinkLiveDone(window.__bub)")
         pg.wait_for_timeout(400)
         done = pg.evaluate("""() => {
@@ -167,8 +170,9 @@ def main() -> int:
         }""")
         chk("R5 收口后自动折叠（open 移除）",
             done is not None and done["open"] is False, f"open={str(done and done['open'])}")
-        chk("R6 收口后标题标「已完成」",
-            "已完成" in ((done or {}).get("summary") or ""), f"summary={(done or {}).get('summary')}")
+        _sum = (done or {}).get("summary") or ""
+        chk("R6 收口后摘要带思考时长（用时 N 秒）",
+            "用时" in _sum and "秒" in _sum, f"summary={_sum}")
         chk("R7 收口后动画点已移除",
             (done or {}).get("dots") is False, f"dots={(done or {}).get('dots')}")
         pg.screenshot(path=os.path.join(OUT, "02-thinking-done.png"))
