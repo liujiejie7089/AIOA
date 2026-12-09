@@ -37,6 +37,24 @@ DELIVERY_RE = re.compile(
     r"述职|汇报材料|工作汇报|写一份|写个|起草|拟一份|报告|方案|清单|台账"
 )
 
+# 「真·成稿文档」诉求：只有这一类才要求正文写**验收三要素**（完成状态/已覆盖/完成依据）。
+# 为什么必须与 DELIVERY_RE 分开（2026-12-09 真机）：
+#   用户问「四川非遗分几大类？每类各有多少项，做个汇总表」——「汇总」命中
+#   DELIVERY_RE ⇒ 被判交付类 ⇒ 正文末尾被要求写「完成状态：…／完成依据：…」。
+#   但用户要的是一张表，不是一份带验收清单的成稿；他看到系统在解释「我干完了什么」，
+#   而这正是用户此前明确要求删掉的那类内容。
+#   「汇总/归纳/梳理/整理成/总结」是**整理动作**（要结论或表格），
+#   只有「周报/报告/方案/清单/台账/述职/写一份/起草」才是**成稿文档**。
+DOC_REQUEST_RE = re.compile(
+    r"周报|日报|月报|季报|半年报|年报|工作总结|述职|汇报材料|工作汇报|"
+    r"写一份|写个|起草|拟一份|报告|方案|清单|台账|复盘|成稿|文档|PPT|ppt"
+)
+
+
+def is_document_request(text: str | None) -> bool:
+    """这一轮是不是要一份**成稿文档**（决定是否要求验收三要素、是否允许删三要素）。"""
+    return bool(DOC_REQUEST_RE.search(text or ""))
+
 # 明确的「未完收尾」：命中即视为中间态，不论长短。
 UNFINISHED_RE = re.compile(
     # ★ 2026-12-07 真机：拒答里的「请稍后再试」被旧式 `稍后再` 命中 ⇒ 如实拒答被判成
@@ -147,11 +165,20 @@ def is_delivery_request(text: str | None, aggregated: bool = False) -> bool:
     return bool(DELIVERY_RE.search(text or ""))
 
 
-def assess_delivery(content: str | None, delivery: bool) -> tuple[bool, str]:
+def assess_delivery(content: str | None, delivery: bool,
+                    doc: bool | None = None) -> tuple[bool, str]:
     """判断这段正文能否作为**最终交付**。
 
+    :param delivery: 是否交付类任务（决定长度下限与成稿结构要求）。
+    :param doc: 是否**成稿文档**类（决定是否要求验收三要素）。
+        缺省 ``None`` ⇒ 沿用 ``delivery``，保持旧调用点语义不变。
+        2026-12-09 真机：「做个汇总表」命中 ``DELIVERY_RE`` 的「汇总」，
+        但用户要的是表格不是成稿；若还要求三要素，模型就在表后写
+        「完成状态：…／完成依据：…」，与用户「去掉这类状态说明」的口径冲突。
     :return: ``(是否达标, 未达标原因)``；原因会写进补齐指令与日志，便于排查。
     """
+    if doc is None:
+        doc = delivery
     t = (content or "").strip()
     if not t:
         return False, "本轮没有正文"
@@ -175,13 +202,15 @@ def assess_delivery(content: str | None, delivery: bool) -> tuple[bool, str]:
             return False, f"交付类任务正文过短（{len(t)} < {MIN_DELIVERY_CHARS} 字）"
         if not SECTION_RE.search(t):
             return False, "交付类任务缺少成稿结构（小节 / 条目 / 分节标题）"
-        missing = [k for k in DELIVERY_REQUIRED if k not in t]
-        if missing:
-            return False, "交付类任务缺少交付三要素：" + " / ".join(missing)
+        if doc:
+            missing = [k for k in DELIVERY_REQUIRED if k not in t]
+            if missing:
+                return False, "交付类任务缺少交付三要素：" + " / ".join(missing)
     return True, ""
 
 
-def continuation_prompt(reason: str, user_text: str | None, delivery: bool = True) -> str:
+def continuation_prompt(reason: str, user_text: str | None, delivery: bool = True,
+                        doc: bool | None = None) -> str:
     """回注入「把话说完」指令：交付类要求成稿，查询类只要求直接给答案。
 
     刻意写成 user 轮而不是 system 轮：模型对紧邻的 user 指令响应最稳定，
@@ -190,7 +219,14 @@ def continuation_prompt(reason: str, user_text: str | None, delivery: bool = Tru
     ``delivery=False`` 分支来自 2026-11-20 真机缺陷：用户问「四川非遗」，
     工具已返回项目/传承人数据，模型却只回「我先把整体数据调出来」。
     此时若继续要求「成稿三要素」，模型会改成输出「未完成说明」，离答案更远。
+
+    ``doc``（默认同 ``delivery``）：只有**成稿文档**类才要求验收三要素。
+    「做个汇总表」这类整理类诉求命中 ``DELIVERY_RE`` 但 ``DOC_REQUEST_RE`` 不命中，
+    若还要求三要素，表后就会多出「完成状态：…／完成依据：…」——
+    与用户「去掉这类状态说明」的口径直接冲突（2026-12-09 真机）。
     """
+    if doc is None:
+        doc = delivery
     goal = (user_text or "").strip()[:120]
     if not delivery:
         return (
@@ -207,6 +243,20 @@ def continuation_prompt(reason: str, user_text: str | None, delivery: bool = Tru
             "4. 末尾只需列出实际用到的数据来源，不要写完成状态、覆盖清单、依据清单"
             "这类成文模板，也不要输出任何「未完成说明」模板；\n"
             "5. 禁止用「待续」「稍后补充」「剩余部分自行处理」收尾。\n"
+            "这一轮就是最终回答，系统不会再替你补后半段。"
+        )
+    if not doc:
+        return (
+            "【继续完成 · 不得结束】\n"
+            f"你上一条只给到了中间态，未达标原因：{reason}。\n"
+            f"用户本轮的完整需求是：{goal}\n"
+            "现在立刻基于上文已经给你的素材/工具结果，**把内容补充完整**，要求：\n"
+            "1. 不要再复述计划、不要再说「我先…再…」「正在整理」，直接从正文接着写；\n"
+            "2. 覆盖用户原话里的每一项需求；缺数据的那一项要如实写明，不得用别的来源冒充；\n"
+            "3. 末尾只列实际用到的数据来源，**不要**写完成状态、已覆盖的需求、完成依据"
+            "这类验收模板；\n"
+            "4. 禁止用「待续」「稍后补充」「剩余部分自行处理」收尾；\n"
+            "5. 若存在客观阻塞：先把其余能做的部分写完整，再一句话说明还缺哪类信息。\n"
             "这一轮就是最终回答，系统不会再替你补后半段。"
         )
     return (

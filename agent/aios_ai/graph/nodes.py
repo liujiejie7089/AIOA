@@ -33,7 +33,7 @@ from aios_ai.graph.answer_sanitize import (
     EN_THINK_OMITTED_NOTE, is_english_only,
     fix_headerless_tables, restore_markdown_structure,
     strip_internal_jargon, strip_internal_rules, strip_leading_narration,
-    strip_process_recap, trim_truncated_tail)
+    strip_delivery_meta, strip_process_recap, trim_truncated_tail)
 from aios_ai.graph.answer_quality import LiveQualitySieve, enforce, is_data_question
 from aios_ai.graph.dsml_sieve import DsmlThinkSieve, strip_dsml
 from aios_ai.guard import WallClock, check_text_len
@@ -55,6 +55,12 @@ from aios_ai.tools.client import (MAX_SEARCH_ROUNDS, MAX_TOOL_ROUNDS, ToolClient
 from aios_ai.tools.orchestrator import SubTask, stream_run
 
 logger = logging.getLogger("aios.ai.graph")
+
+# 快速模式到点后仍允许把答案写到的长度（2026-12-09）。
+# 起因：数据类问句在快速模式下是「先检索 5-6s、再写答案」，8s 到点时正文只有两三个字，
+# 截断后不足 10 字 ⇒ 兜底成「本次生成被时限中断，没有产出可用内容」（真机 3/3）。
+# 60 字≈一句完整结论 + 一个数字，够用户拿到他要的东西；再多就交给硬上限兜底。
+_FAST_MIN_ANSWER_CHARS = 60
 
 # 「有动作意图」的轮次下必须对模型隐藏的写操作工具。名称与 Java 侧
 # `PermissionGrantToolHandler.TOOL_APPLY` 保持一致（该工具是 V36 需求①「用户通过 AI 提交申请」的入口）。
@@ -946,7 +952,9 @@ async def prepare(state: dict) -> dict:
                 + "\n\n【非遗连接器不可用 · 联网兜底】本租户/本次对话没有非遗连接器工具。"
                 "必须改用 web_search 检索与当前问题相关的最新公开信息，"
                 "必要时用 web_fetch 打开权威页面核实，并基于检索结果给出明确答复，不得直接拒答。"
-                "答复开头说明「已使用网络搜索」，并列出主要信息来源（来源名称 + 链接）；"
+                "答复开头用一句话说明信息来源（例如「以下内容来自公开检索」），"
+                "不要写「已使用网络搜索」这类动作句，也不要提连接器 / 租户 / 数据库是否可用；"
+                "然后列出主要信息来源（来源名称 + 链接）；"
                 "只写检索结果里真实出现的项目名称、门类和数量，逐条对应来源；"
                 "记住 web_search 返回的是搜索摘要（标题/片段/链接），不是完整名录文件；"
                 "除非摘要原文明确写出总数或分项数字，否则禁止给出「共 N 项」「某门类 N 项」，"
@@ -1179,12 +1187,26 @@ async def agent(state: dict) -> dict:
                 # 快速模式墙钟护栏：每片之前判一次，到点就停（已有正文则截断收口）。
                 # 放在循环顶部而不是 delta 分支末尾：分支里有多处 continue，
                 # 放末尾会被跳过 —— 那正是「时限形同虚设」的经典写法。
+                #
+                # ★ 2026-12-09 真机修复（用户「这几轮的对话修复情况」验收时暴露）：
+                #   原来「到点且 round_parts 非空」就立刻截断。可是数据类问句在快速模式下
+                #   是「第 1 轮 web_search（约 5-6s）→ 第 2 轮才开始写答案」，8s 到点时
+                #   正文往往只有两三个字，截断后 `_kept` 不足 10 字 ⇒ 兜底成
+                #   「本次生成被时限中断，没有产出可用内容」。实测 3/3 个数据问句全中，
+                #   而这句话对用户毫无用处（他要的是数字）。
+                #   所以到点后加一道「最小作答窗口」：正文还没成形就再给它写的时间，
+                #   但总时长有硬上限（2× 时限），避免把「快速」变成「无上限」。
                 if (fast_mode and fast_deadline and round_parts
                         and clock.elapsed() >= settings.agent_fast_deadline_seconds):
-                    fast_truncated = True
-                    logger.warning("run %s: 快速模式已到 %.1fs 时限 ⇒ 截断已生成正文并收口",
-                                   req.run_id, clock.elapsed())
-                    break
+                    _len_now = sum(len(x) for x in round_parts)
+                    _hard_cap = settings.agent_fast_deadline_seconds * 2
+                    if _len_now < _FAST_MIN_ANSWER_CHARS and clock.elapsed() < _hard_cap:
+                        pass   # 到点但答案还没成形 ⇒ 继续写，直到够长或撞硬上限
+                    else:
+                        fast_truncated = True
+                        logger.warning("run %s: 快速模式已到 %.1fs 时限 ⇒ 截断已生成正文并收口"
+                                       "（本轮已写 %d 字）", req.run_id, clock.elapsed(), _len_now)
+                        break
                 if item[0] == "think":
                     # 上游思维链供 H5「思考模式」展示。豆包/DeepSeek 把 DSML 工具调用块
                     # 塞进 reasoning_content，原样透传会在「思考过程」里显示 <|DSM|> 乱码
@@ -1398,6 +1420,15 @@ async def agent(state: dict) -> dict:
             # 开头「让我去查一下…」的自述句（2026-12-09 真机）：用户要答案，不是
             # 模型的自言自语。只删开头、只删不含数字的句子，见函数注释。
             cleaned = strip_leading_narration(cleaned)
+            # 验收模板行（`完成状态：部分完成` / `完成依据：…`）：
+            # **只在非成稿文档类**删。成稿文档（周报/报告/方案）反过来要求写这三要素
+            # （delivery.DELIVERY_REQUIRED），删了会让 assess_delivery 判「缺三要素」
+            # ⇒ 无限补齐（2026-12-09 实测 3 轮）。两头必须同口径：
+            # 这里与 `assess_delivery(..., doc=...)` 用**同一个判据** `is_document_request`。
+            # 不能再用 is_delivery_request —— 「做个汇总表」含「汇总」命中 DELIVERY_RE，
+            # 会连带把三要素留在表格后面（真机 A4 缺陷）。
+            if not delivery.is_document_request(req.text):
+                cleaned = strip_delivery_meta(cleaned)
             # 出口质量硬校验：数据类问句若出现无分母百分比/缺口径来源，做保守修正。
             # 不额外调模型（避免延迟翻倍）；只删无依据的百分比并追加诚实说明。
             cleaned, quality_report = enforce(cleaned, data_question=is_data_question(req.text))
@@ -1557,7 +1588,8 @@ async def agent(state: dict) -> dict:
     full_text = "".join(content_parts).strip()
     aggregated = bool((state.get("effective") or {}).get("aggregate"))
     is_delivery = delivery.is_delivery_request(req.text, aggregated)
-    complete, reason = delivery.assess_delivery(full_text, is_delivery)
+    is_doc = delivery.is_document_request(req.text)
+    complete, reason = delivery.assess_delivery(full_text, is_delivery, doc=is_doc)
     if suppressed_body:
         # 本轮剩下的只是「我先联网检索一下。」这类导语 —— 真正的正文是 DSML /
         # function_call 调用块，已被抑制。若按普通短回答判定为「达标」，界面就会
@@ -1584,7 +1616,8 @@ async def agent(state: dict) -> dict:
             messages.append({"role": "assistant",
                              "content": str(message.get("content") or round_text or "")})
         messages.append({"role": "user",
-                         "content": delivery.continuation_prompt(reason, req.text, is_delivery)})
+                         "content": delivery.continuation_prompt(
+                             reason, req.text, is_delivery, doc=is_doc)})
         logger.warning("run %s: %s未达标（%s）⇒ 第 %d 次回到 agent 补齐",
                        req.run_id, "交付" if is_delivery else "回答", reason, retries + 1)
 
@@ -2038,7 +2071,8 @@ async def finalize(state: dict) -> dict:
         user_text = ""
     aggregated = bool((state.get("effective") or {}).get("aggregate"))
     is_delivery = delivery.is_delivery_request(user_text, aggregated)
-    complete, why = delivery.assess_delivery(content, is_delivery)
+    complete, why = delivery.assess_delivery(
+        content, is_delivery, doc=delivery.is_document_request(user_text))
     if fallback_only:
         # 兜底文案再长也不是成稿：不能有「凑够 140 字就判绿」的漏网。
         complete, why = False, "模型本轮没有产出正文，上面只是工具结果/状态说明，不是交付"

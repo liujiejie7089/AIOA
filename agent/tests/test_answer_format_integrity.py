@@ -142,15 +142,22 @@ def test_restore_is_noop_for_single_marker():
 # --------------------------------------------------------------------------
 
 def test_headerless_table_degrades_to_list():
-    """真机 3/3：模型只写 `|---|` 就上数据行，GFM 渲染不出表格。"""
+    """真机 3/3：模型只写 `|---|` 就上数据行，GFM 渲染不出表格。
+
+    2026-12-09 改口径（audit-jargon 真机截图）：降级后**不能用全角竖线 `｜` 拼** ——
+    前端 `formatAnswer` 只认 ASCII `|`，`- A ｜ B ｜ C` 在界面上就是一屏带竖线的
+    纯文本，比原来更像坏表。现在拼成自然语言：`- 首列：次列（其余列）`。
+    """
     src = ("以下是四川省5个地级市：\n\n\n"
            "|------|------|------------------|\n"
            "| 成都市 | 川A、川G | 2093.8 |\n"
            "| 南充市 | 川R | 560.8 |")
     out = fix_headerless_tables(src)
     assert "|------" not in out
-    assert "- 成都市 ｜ 川A、川G ｜ 2093.8" in out
-    assert "- 南充市 ｜ 川R ｜ 560.8" in out
+    assert "- 成都市：川A、川G（2093.8）" in out
+    assert "- 南充市：川R（560.8）" in out
+    # 硬约束：降级结果里不许再出现全角竖线（那就是伪表残渣）
+    assert "｜" not in out, f"降级后仍留伪表竖线：{out!r}"
 
 
 def test_table_with_header_is_untouched():

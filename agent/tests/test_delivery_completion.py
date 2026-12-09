@@ -411,3 +411,62 @@ def test_graph_query_completes_without_delivery_template(monkeypatch):
         if m.get("role") == "user" and "【继续回答" in str(m.get("content") or ""))
     assert "直接给出答案" in continuation
     assert "末尾交代三点" not in continuation and "成稿" not in continuation
+
+
+# ---------------------------------------------------------------- 1b. 汇总表 ≠ 成稿文档
+
+# 2026-12-09 真机 A4：用户问「四川非遗分几大类？每类各有多少项，做个汇总表」，
+# 「汇总」命中 DELIVERY_RE ⇒ 被判交付类 ⇒ 正文末尾被要求写「完成状态 / 完成依据」。
+# 用户要的是一张表，不是带验收单的成稿；这三行正是他要求删掉的那类内容。
+SUMMARY_TABLE_Q = "四川非遗分几大类？每类各有多少项，做个汇总表"
+SUMMARY_TABLE_A = (
+    "一、分类框架\n"
+    "国家级名录把非遗项目分为十大门类，四川省级、市州级沿用同一框架。\n"
+    "这十个门类是民间文学、传统音乐、传统舞蹈、传统戏剧、曲艺、传统体育游艺与杂技、"
+    "传统美术、传统技艺、传统医药、民俗。\n"
+    "二、项数\n"
+    "| 门类 | 项数 |\n| --- | --- |\n| 民间文学 | 无法确认 |\n| 传统音乐 | 无法确认 |\n"
+    "各门类项数需按名录逐条统计，公开检索未取得分门类的汇总口径。\n"
+    "数据来源：中国非物质文化遗产网·国家级非遗代表性项目名录。\n"
+)
+
+
+def test_summary_table_is_delivery_but_not_document():
+    """「汇总表」既是交付类（要成稿结构），又不是成稿文档（不要求验收三要素）。"""
+    assert delivery.is_delivery_request(SUMMARY_TABLE_Q) is True
+    assert delivery.is_document_request(SUMMARY_TABLE_Q) is False
+
+
+def test_document_request_only_for_real_docs():
+    """真成稿文档才要求三要素；整理类动作（汇总/归纳/梳理/总结）不算。"""
+    for q in ("帮我写一份本周周报", "起草一份四川非遗保护方案",
+              "整理成一份工作报告", "给我一份项目台账", "出一份汇报材料"):
+        assert delivery.is_document_request(q) is True, q
+    for q in (SUMMARY_TABLE_Q, "把这几条归纳一下", "梳理一下非遗的分类", "总结一下要点"):
+        assert delivery.is_document_request(q) is False, q
+
+
+def test_summary_table_passes_without_three_elements():
+    """表格本身达标；只有成稿文档类才要求「完成状态/已覆盖/完成依据」。"""
+    ok, why = delivery.assess_delivery(SUMMARY_TABLE_A, True, doc=False)
+    assert ok is True, why
+    ok_doc, why_doc = delivery.assess_delivery(SUMMARY_TABLE_A, True, doc=True)
+    assert ok_doc is False and "三要素" in why_doc, why_doc
+
+
+def test_assess_delivery_doc_defaults_to_delivery_flag():
+    """缺省 doc 时沿用 delivery，旧调用点（两参数）语义不变。"""
+    assert delivery.assess_delivery(SUMMARY_TABLE_A, True)[0] is False
+    assert delivery.assess_delivery(SUMMARY_TABLE_A, False)[0] is True
+
+
+def test_continuation_prompt_for_summary_table_has_no_three_elements():
+    """补齐指令两头同口径：汇总表类不许要求三要素，也不许出现「未决项/下一步」模板。"""
+    p = delivery.continuation_prompt("缺结论", SUMMARY_TABLE_Q, True, doc=False)
+    # 只断言「不许写」的口径，不能断言这几个词完全不出现 —— 指令本身要说出
+    # 禁止的对象（「不要写完成状态…」），否则模型不知道该禁什么。
+    assert "末尾交代三点" not in p
+    assert "不要**写完成状态" in p or "不要写完成状态" in p
+    assert "未决项" not in p and "下一步可行路径" not in p
+    p_doc = delivery.continuation_prompt("缺结论", "帮我写一份周报", True, doc=True)
+    assert "完成状态" in p_doc and "已覆盖" in p_doc and "完成依据" in p_doc

@@ -1,6 +1,6 @@
 # AIOS 长期记忆（索引）
 
-> 根 `D:\aios`。**≤3000 字节** ⇒ 只放索引；细节 `topics/`，故事 `YYYY-MM-DD.md`。
+> 根 `D:\aios`。**≤3000 字节** ⇒ 只放索引；细节见 `topics/` 与日志。
 
 ## 索引
 
@@ -14,15 +14,15 @@
 | 跑套件·验收 | `topics/e2e-suites.md` |
 | 接口·登录·权限链 | `topics/api-permissions.md` |
 | 向量库/Gitee/模型/部署/缺口 | `topics/` 同名 4 篇 + `known-gaps` · `git-remote` |
-| 连接器/MCP·能力层/日程会议 | `docs/59 §10` · hub :8099 · `aios_ai/capabilities/` · `docs/65` |
+| 连接器/MCP·能力层/日程 | `docs/59 §10` · hub :8099 · `capabilities/` · `docs/65` |
 
 ## 最近几轮（细节见 docs + 当日 log）
 
 - **模型不可用自愈链/降级**：`docs/122` · `llm/__init__.fallback_keys` · `upstream._fallback_candidates` · 坑 147–150
 - **回答形态三道闸**：`docs/123` · `answer_sanitize` 的 `restore_markdown_structure`/`fix_headerless_tables`/`strip_leading_narration` · 坑 168–172
 - **思考时长 + 去掉「本轮未完成」**：`docs/124` · `_thinkClock` · `finalize` 不再拼 `exhausted_note` · 坑 173/174
-- **思考通道中文化 + 屏蔽后台信息**：`docs/125` · `_english_only`/`EN_THINK_OMITTED_NOTE`/`_SEARCH_TERM_RE` · 坑 175–178
-- 思考开关双模式 `docs/120`（`RunRequest.thinking` 三态，**None=旧行为，禁补 False**）· 提速提质 `docs/111`–`119`
+- **思考通道中文化 + 屏蔽后台信息**：`docs/125` · `scrub_think_text` 九道闸（英文/URL/规则复述/打勾/残渣）· `is_document_request` 分流三要素 · 三组真机 `ALL PASS` · 坑 175–182
+- 思考开关 `docs/120`（`thinking` 三态，**None=旧行为，禁补 False**）· 提速 `docs/111`–`119`
 
 ## 最常踩（全文见 iron-rules）
 
@@ -37,6 +37,6 @@
 - **29 / 30**：校验失败 **≠ 400** ⇒ 200 + 信封 `code=400`，断言查 `body.code`。
 - **33–41**：对话级开关同 `kb_on` · 中文提交信息禁用 `-m "中文"` ⇒ `-F`。
 - **80–87**：软删复活只能裸 SQL · `java -jar` 必带 `--aios.web.h5-dir` · `nohup &` 被 SIGTERM 带走。
-- **125 / 126**：e2e 大片失败先看 `tenant_quota`（耗尽 ⇒ 403 ⇒ 级联）。
+- **125/126**：e2e 大片失败先看 `tenant_quota`（耗尽 ⇒ 403 级联）。
 - **145–150**：清洗正则别写可选后缀 · MCP inputSchema 只给 `str` 会丢 description · `for(;;)` 内 `return` 退出整个函数 · 前端不传 `model_ref` 须显式传 `'default'` · 改函数名连 mock · `resolve()` 静默回落。
-- **168–178**：回答形态 / 思考时长 / 思考通道（换行·分级·表头·报文·独白·计时·删空回退·长度非代理·英文丢+说明），见 `topics/pitfalls.md`。
+- **168–182**：回答形态 / 思考时长 / 思考通道（换行·分级·表头·计时·英文丢+说明·折叠块假绿·汇总表≠成稿·整句删只在思考），见 `topics/pitfalls.md`。

@@ -21,6 +21,10 @@ _TOOL_NAME_RE = re.compile(
     r"(?:mcp__[A-Za-z0-9]+__[A-Za-z0-9_]+|heritage_workshop_query|heritage_query|"
     r"kb_table_query|web_image_search|project_count_by_area|project_batch_data|"
     r"inheritor_count_by_area)"
+    # 裸连接器代号（2026-12-09 真机，正文每一行都带）：
+    #   `成都市：26（四川非遗数据库（scfy）；同库另有…1 项）`
+    # `scfy` 是 MCP 连接器的**代码**，不是用户语言；用户在界面上看到的是「四川非遗数据服务」。
+    r"|(?<![A-Za-z0-9_])scfy(?![A-Za-z0-9_])"
 )
 
 # 内部参数字面量：level="country" / area='成都市' / `batch="1"` / level=country
@@ -77,8 +81,14 @@ _PROC_SENTENCE_RE = re.compile(
 # —— `test_delivery_completion` 实测被误伤，故只收「只在讲取数口径时才出现」的词。
 _API_WORD_RE = re.compile(
     r"接口|数据源|上游服务|MCP|mcp__|API(?![A-Za-z])|"
-    r"工具调用|调用工具|工具返回|schema|Schema",
+    r"工具调用|调用工具|工具返回|schema|Schema|连接器",
     re.I)
+
+# 思考通道专属的裸内部词（2026-12-09 真机）：
+#   `需要用工具查询。` `两个独立调用可并发。` `但用户没有提供知识库。`
+# **不能并进 `_API_WORD_RE`**：正文里「知识库文档」「知识库检索片段」是数据来源名，
+# 并进去会把周报的「完成依据」整段删掉（test_graph_completes_half_answer 直接变 3 轮）。
+_THINK_INTERNAL_WORD_RE = re.compile(r"工具|知识库|并发")
 
 # 「数据来源：」这种口径前缀（**只删前缀，不删句子**）。
 # 2026-12-06 现场：`| **合计** | **94 个** | 数据来源：该数据覆盖泸州市全域…`，
@@ -96,6 +106,33 @@ _DATA_SRC_PREFIX_RE = re.compile(r"数据来源\s*[:：]\s*")
 # 不收光秃秃的「关键词」—— 用户自己要的「关键词提取」类回答不能被误删。
 _SEARCH_TERM_RE = re.compile(
     r"(?:检索|搜索|查询)(?:关键词|关键字|词|式)\s*(?:为|是|包括)?\s*[:：]")
+
+# 内部机制复述（2026-12-09 真机思考块，用户直接可见）：
+#   ① 工具名残片 `scfy__ 工具）` —— 流式把 `mcp__scfy__heritage_query` 切开，
+#      整名删除后留下后半截，比原名更像乱码；
+#   ② 系统提示复述 `按系统提示，并说明「已使用网络搜索」`；
+#   ③ 工具闸门/配额 `实际上已经调用了 4 次，但系统说最多 3 轮，且本轮不再提供搜索工具`
+#      `再搜索几次`。
+# 这三类都只在讲系统怎么运转，与业务无关，用户看了只会困惑。
+# 刻意**不**收「按要求」：办事流程类回答里「按要求提交材料」是正常业务表述。
+_MECHANISM_RE = re.compile(
+    r"[A-Za-z][A-Za-z0-9]*_{2,}[A-Za-z0-9_]*"
+    r"|按系统(?:提示|要求|指令|规则|约定|设定)"
+    r"|系统(?:说|提示|要求我|规定|限制|只允许|不允许)"
+    r"|最多\s*\d+\s*轮"
+    r"|不再(?:提供|给出|下发)[^，。；\n]{0,8}工具"
+    r"|工具(?:配额|上限|轮数|列表|清单)"
+    r"|调用[^，。；\n]{0,4}工具"
+    r"|(?:可用|没有|有无)[^，。；\n]{0,6}工具"
+    r"|再(?:搜|检索|查)[^，。；\n]{0,4}(?:次|轮)"
+    r"|并发(?:调用|搜索|检索|请求|发起)"
+    r"|考虑(?:时间|成本|token|预算)[^，。；\n]{0,4}(?:成本)?"
+    r"|site:\s*[A-Za-z\u4e00-\u9fa5]"
+)
+
+# 检索串回显**不在这里按分句删**：分句删会把「搜索确认：四川省政府「四川概况」页」
+# 这类正常业务句一起删掉（引号里是机构栏目名，不是查询串）。
+# 交给思考通道的整句判据 `_drop_query_sentences`：只有「检索动词 + 多词查询串」同句才删。
 
 
 def _drop_bare_source_sentences(text: str) -> str:
@@ -156,8 +193,11 @@ def _strip_jargon_parens(text: str) -> str:
 
     def _repl(m: re.Match) -> str:
         inner = m.group(0)
+        # ★ 2026-12-09 真机：`（scfy）` 这类**裸工具代号**括号原来漏网 ——
+        #   判据只看了接口话术/半截话术/独白，没看工具名。用户看到的每一行都带
+        #   「（四川非遗数据库（scfy）…）」，等于把连接器代码印在答案里。
         if (_API_WORD_RE.search(inner) or _PARTIAL_TALK_RE.search(inner)
-                or _MONOLOGUE_RE.search(inner)):
+                or _MONOLOGUE_RE.search(inner) or _has_internal_term(inner)):
             return ""
         return inner
 
@@ -176,7 +216,8 @@ _ORPHAN_CONNECTIVE_RE = re.compile(
 
 # 「包括姓名和所属项目」这类**从句跟随主句**的补充说明：主句是过程话术时，
 # 它也只是在描述「我要查什么」，一并丢掉才不会留半句。
-_CONTINUATION_RE = re.compile(r"^\s*(?:包括|包含|即|其中|也就是|比如|例如|主要|以及)")
+_CONTINUATION_RE = re.compile(
+    r"^\s*(?:包括|包含|即|其中|也就是|比如|例如|主要|以及|并说明|并注明|并标明|同时说明)")
 
 
 def _drop_jargon_clauses(text: str) -> str:
@@ -199,7 +240,9 @@ def _drop_jargon_clauses(text: str) -> str:
             continue
         drop = bool(_API_WORD_RE.search(seg) or _PARTIAL_TALK_RE.search(seg)
                     or _MONOLOGUE_RE.search(seg) or _ORPHAN_CONNECTIVE_RE.match(seg)
-                    or _FIELD_NAME_RE.search(seg) or _SEARCH_TERM_RE.search(seg))
+                    or _FIELD_NAME_RE.search(seg) or _SEARCH_TERM_RE.search(seg)
+                    or _MECHANISM_RE.search(seg) or _CONNECTOR_RE.search(seg)
+                    or _THINK_RULE_TALK_RE.search(seg))
         if not drop and prev_dropped and _CONTINUATION_RE.match(seg):
             drop = True
         if drop:
@@ -291,11 +334,36 @@ _INTERNAL_ECHO_RE = re.compile(
 )
 
 
+def strip_delivery_meta(text: str) -> str:
+    """删掉「完成状态 / 已覆盖的需求 / 完成依据 / 未决项 / 当前状态」这类验收模板。
+
+    **只在问答类回答上用**（`delivery.is_delivery_request` 为假）。
+    交付类任务（周报 / 报告 / 方案）反过来**要求**写这三要素（`DELIVERY_REQUIRED`），
+    在这里删掉会让 `assess_delivery` 判「缺三要素」⇒ 触发补齐轮 ⇒ 死循环
+    （2026-12-09 实测：`test_graph_completes_half_answer` 直接 3 轮）。
+
+    思考通道无条件删：用户不需要看模型给自己打验收分。
+    """
+    if not text:
+        return text
+    out = _DELIVERY_META_RE.sub("", text)
+    out = _DELIVERY_META_INLINE_RE.sub("", out)
+    return re.sub(r"\n{3,}", "\n\n", out)
+
+
 def strip_internal_rules(text: str) -> str:
     """去掉系统提示词的规则名与内部机制标识（词级，不动业务内容）。"""
     if not text:
         return text
     out = _INTERNAL_RULE_RE.sub("", text)
+    # 句首「已使用网络搜索。」动作句（2026-12-09 真机，每条兜底回答开头都有）
+    out = _SEARCH_ACTION_RE.sub("", out)
+    # 句首「以下内容来自公开检索。」（2026-12-09 真机，三问全部以此开头）：
+    # 提示词已不再要求写动作句，模型换了个说法继续写。来源本身由引用卡/文末来源行表达，
+    # 正文开头这一句只是「我刚才搜了网」，属于过程叙述。
+    out = _SOURCE_ACTION_RE.sub("", out)
+    # 「本轮」系统视角 ⇒ 去掉「本轮」二字，保留「未检索到…」这个有价值的信息
+    out = _ROUND_VIEW_RE.sub("", out)
     # 证据分级标签（L1–L4）：只删「等级括注」，来源主体与链接原样保留。
     # 必须先于下面的空括号清理跑，否则「（L1｜政府官网）」删完会剩一个空括号。
     out = _GRADE_LABEL_RE.sub("", out)
@@ -396,7 +464,7 @@ def strip_internal_jargon(text: str) -> str:
     if not (_TOOL_NAME_RE.search(text) or _PARAM_LITERAL_RE.search(text)
             or _API_WORD_RE.search(text) or _PARTIAL_TALK_RE.search(text)
             or _MONOLOGUE_RE.search(text) or _FIELD_NAME_RE.search(text)
-            or _SEARCH_TERM_RE.search(text)):
+            or _SEARCH_TERM_RE.search(text)             or _MECHANISM_RE.search(text) or _CONNECTOR_RE.search(text)):
         return text
 
     # 先整体处理「含接口话术的括号」，再分句 —— 顺序不能反（见 _strip_jargon_parens）
@@ -470,6 +538,130 @@ _EN_INTERNAL_RULE_RE = re.compile(
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
+# 裸分级代号（2026-12-09 真机思考块）：`I have a solid L1 source (四川省人民政府网…)`。
+# `_GRADE_LABEL_RE` 只认「L1级 / （L1｜…）」这种中文形态，裸 `L1` 漏网。
+# 只在**思考通道**用：正文里 `L1` 多半也属泄漏，但正文清洗已有专门判据，不重复加码。
+_BARE_GRADE_RE = re.compile(r"(?<![A-Za-z0-9])L[1-6](?![0-9A-Za-z])")
+
+# 思考块里的 URL / 裸域名（2026-12-09 真机）：`先抓 ihchina.cn/art/detail/id/20108.html`、
+# `mct.gov.cn`、`maoxian.gov.cn`。用户不需要看取数路径，只需要看结论与来源名。
+# ★ 2026-12-09 二次真机补洞：模型会把 URL 写残 —— `https//…`（少冒号）、
+#   `https://2025…958832.html`（正常）、`https:各市（州）文化广播电视和旅游局公示。`
+#   （冒号后直接接中文）。原来只认 `https?://` ⇒ 残形原样进思考块。
+_THINK_URL_RE = re.compile(
+    r"https?:?/{0,2}[A-Za-z0-9][^\s，。；）)」】]*"
+    r"|[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.(?:cn|com|org|net|gov|edu)"
+    r"(?:/[^\s，。；）)」】]*)?"
+    r"|https?:?(?=[\u4e00-\u9fff])")
+
+# 思考块里的调试字段（2026-12-09 真机）：`Length:` `Tokens: 812` `chars: 40`。
+# 那是模型给自己记的中间量，不是思考内容。
+_THINK_DEBUG_FIELD_RE = re.compile(
+    r"(?<![A-Za-z])(?:Length|length|Tokens?|tokens?|Chars?|chars|Words?|words)"
+    r"\s*[:：=]\s*\d*[^\n，。；]{0,12}")
+
+# 规则复述（2026-12-09 真机思考块，用户直接可见）：
+#   `注意不能写「已使用网络搜索」动作句，但开头一句说明信息来源即可。`
+#   `这属于「来源指引」，允许。` `规则要求缺失项写到具体维度。`
+#   `写：来源主体 + 链接。不要写分级代号。`
+# 模型在**琢磨提示词**，不是在想问题；用户看到的是一份规则说明书。
+# 判据必须同时认「规则/提示/要求 + 动作词」与「允许/不要写/不能写」两类措辞，
+# 否则只删掉半句、剩下的更像乱码。
+_THINK_RULE_TALK_RE = re.compile(
+    # `规则7说` `规则也允许` `规则里要求` —— 规则编号/副词夹在中间也要认
+    r"(?:规则|提示词?|指令|口径|要求)\s*\d*\s*(?:里)?\s*(?:也|又|还|再)?\s*"
+    r"(?:要求|规定|说|明确|只允许|不允许|允许|禁止|可给|可以)"
+    r"|特别规定|但?注意[「“\"]"
+    r"|这属于[「“][^」”]{0,16}[」”]"
+    r"|(?:允许|不允许|可以|不可以)(?:这样|如此|写|出现|输出)"
+    r"|(?:不要|不能|不得|禁止|别)(?:再)?(?:写|输出|出现|提|挂)[^，。；\n]{0,14}"
+    r"|(?:动作句|模板|格式要求)"
+)
+
+# 提示词**结构**的复述（2026-12-09 真机思考块）：
+#   `按分析纪律：这是分布/数量结构问题，需要六段结构？`
+#   `合规。不含"完成状态"尾巴。写回答。`
+#   `工具说明写"un/province/city/county 会被后端静默忽略并返回未过滤结果"`
+#   `与工具说明一致。` `表格：` `## 已核实/无法确认`
+# 这些都是模型在**照着自己的作业模板打勾**，不是思考业务问题。
+# 只在思考通道用（`scrub_think_text`）：正文里「这属于」可能是正常判断句。
+_THINK_META_PLAN_RE = re.compile(
+    r"六段结构|五段结构|四段结构|分析纪律|按纪律|结构要求|六段|"
+    r"合规[。，；]|不含[「“\"][^」”\"]{0,10}[」”\"]?|写回答|格式要求|模板要求|"
+    r"(?m:^[ \t]*#{1,6}[ \t]*已核实)|"
+    r"工具说明|工具文档|工具描述|后端(?:静默)?忽略|静默忽略|未过滤结果|"
+    r"规则(?:允许|禁止|不允)|逐字取自|必须逐字|按规则|照规则|依规则|"
+    r"(?:参数|只有)[^，。；\n]{0,8}生效|参数(?:实测)?只有|"
+    r"这属于[^，。；\n]{0,12}(?:问题|结构|口径|类型|类别|范畴|汇总|统计|判断|分类)|"
+    r"这属于基于|"
+    r"^[ \t]*允许[。，,]?[ \t]*$|(?:是|为)允许的|允许的[。，,]|"
+    r"(?:禁止|不得)(?:拼凑|编造|输出|展示|使用|写出)|"
+    r"每轮\s*最多|最多\s*\d+\s*次|已(?:经)?用了[^，。；\n]{0,6}(?:轮|次)|"
+    r"(?m:^[ \t]*(?:[-*•][ \t]*)?(?:表格|来源|结论|正文|回答|table|links)"
+    r"[ \t]*[:：]?[ \t]*$)"
+)
+
+
+def _drop_meta_plan_sentences(text: str) -> str:
+    """删「照作业模板打勾」的句子（六段结构 / 合规 / 写回答 / 工具说明 …）。"""
+    if not text or not _THINK_META_PLAN_RE.search(text):
+        return text
+    kept: list[str] = []
+    for part in re.split(r"(?<=[。！？\n])", text):
+        if part.strip() and _THINK_META_PLAN_RE.search(part):
+            kept.append("\n" * part.count("\n"))
+            continue
+        kept.append(part)
+    return "".join(kept)
+
+# 连接器 / 兜底口径（2026-12-09 真机）：
+#   `非遗连接器不可用，需要联网搜索。之前的轮次已确认这是联网兜底模式。`
+#   `本租户非遗库连接器不可用，以下为公开检索结果`
+# 「连接器 / 租户 / 兜底模式」都是后台概念，用户只关心「这份答案从哪来、可不可信」。
+_CONNECTOR_RE = re.compile(
+    r"连接器(?:本次)?(?:不可用|未开通|没开通|未接入|未启用|异常|故障)?"
+    r"|联网兜底(?:模式)?|兜底模式|降级模式"
+    r"|之前的?轮次(?:已|已经)?(?:确认|判定|识别)"
+    r"|本租户"
+)
+
+# 「已使用网络搜索。」这种**动作句**（2026-12-09 真机，出现在每条兜底回答开头）。
+# 它来自提示词的强制要求（builder.py / nodes.py 都写了「答复开头说明已使用网络搜索」），
+# 用户要的是「这份答案从哪来」，不是「你刚才做了什么动作」。只在句首删，句中不碰。
+_SEARCH_ACTION_RE = re.compile(r"^\s*已使用(?:网络)?(?:搜索|检索)[。，,]?\s*")
+
+# 「以下内容来自公开检索」这种**变体动作句**（2026-12-09 真机，三问全部以此开头）：
+#   `以下内容来自公开检索。结论…`
+#   `以下内容来自公开检索，四川非遗的分类框架可确认，但…`
+# 提示词把「已使用网络搜索」禁掉后，模型换了说法继续交代「我刚搜了网」。
+# 只删**句首**这一段（到第一个逗号/句号为止），后面紧跟的结论必须原样保留。
+_SOURCE_ACTION_RE = re.compile(
+    r"^[ \t]*(?:以下|下面|上述)?(?:的)?(?:内容|信息|数据|答案|结论)?"
+    r"(?:均|都)?(?:来自|基于|取自|源?自)"
+    r"(?:公开检索|公开资料|联网检索|联网公开资料|网络搜索|网络公开资料|公开渠道)"
+    r"(?:结果|信息|数据)?[。，,]\s*")
+
+# 「本轮」系统视角（2026-12-09 真机）：`2026 年度名单本轮检索未获得`。
+# 「本轮」是 agent 的内部轮次概念，用户读着像日志。只在后面跟「未/没有/仅/只」时删掉，
+# 保留「未检索到…」这个**有价值的信息**（空集不等于没有，不能整句删）。
+_ROUND_VIEW_RE = re.compile(r"本轮(?=[^，。；\n]{0,14}(?:未|没有|无|仅|只|只能))")
+
+# 交付验收模板行（2026-12-09 真机，docs/124 的同类回归）：
+#   `完成状态：部分完成`、`已覆盖的需求：…`、`完成依据：…`、
+#   `未决项 / 原因 / 当前状态 / 下一步可行路径`
+# 这些是系统提示词要求模型**给自己做验收**的模板，用户要的是答案本身。
+# 提示词已改为「只有明确要文档时才写」，但模型仍会漏出来 ⇒ 出口确定性删整行。
+_DELIVERY_META_RE = re.compile(
+    r"(?m)^[ \t]*(?:[-*•]\s*)?(?:\*\*)?"
+    r"(?:完成状态|完成情况|已覆盖的需求?|覆盖的需求?|完成依据|"
+    r"未决项(?:与下一步可行路径)?|当前状态|下一步可行路径)"
+    r"(?:\*\*)?[ \t]*[:：][^\n]*$"
+)
+# 单行四段式：`未决项：… 原因：… 当前状态：… 下一步：…`
+_DELIVERY_META_INLINE_RE = re.compile(
+    r"(?:未决项|原因|当前状态|下一步可行路径)\s*[:：][^。\n]{0,60}(?=[；;。\n]|$)"
+)
+
 # 悬空内部名词：`参数 level="country"，先按市州汇总。` 删掉参数值后剩
 # 「参数 ，先按市州汇总。」—— 名词粘在下一句开头，比空更难看得懂。
 # 只在**名词处于分句开头**、且后面紧跟标点时删（`这两个参数，分别是…` 不匹配：
@@ -477,6 +669,8 @@ _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _RESIDUE_MID_RE = re.compile(
     r"(?:^|(?<=[，,。；;：:\n]))[ \t]*"
     r"(?:参数|字段|条数|分页|页码|pageSize|offset)[ \t]*(?=[，,。；;：:\n]|$)"
+    # 名词后接空格再接汉字：`参数 先不管。` ⇒ 只删「参数 」，后面的话留着
+    r"|(?:参数|字段)[ \t]+(?=[\u4e00-\u9fff])"
 )
 # 删完之后可能留下开头的悬空标点
 _LEAD_PUNCT_RE = re.compile(r"^[ \t，,、；;：:。]+")
@@ -486,8 +680,206 @@ def _letter_count(text: str) -> int:
     return sum(1 for c in (text or "") if c.isascii() and c.isalpha())
 
 
+def _drop_think_internal_clauses(text: str) -> str:
+    """思考通道：按分句删掉提到「工具 / 知识库 / 并发」的分句（不动正文）。"""
+    if not text or not _THINK_INTERNAL_WORD_RE.search(text):
+        return text
+    kept: list[str] = []
+    for seg in _CLAUSE_SPLIT_RE.split(text):
+        if seg and _THINK_INTERNAL_WORD_RE.search(seg):
+            kept.append("\n" * seg.count("\n"))
+            continue
+        kept.append(seg)
+    return "".join(kept)
+
+
+_THINK_INTERNAL_OBJ_RE = re.compile(
+    r"参数|字段|工具|接口|连接器|知识库|schema|level|area|batch|code|"
+    r"[A-Za-z][A-Za-z0-9]*_{2,}[A-Za-z0-9_]*|mcp__|scfy|heritage_\w+")
+
+
+def _drop_internal_sentences(text: str) -> str:
+    """思考通道：整句删「提到工具/知识库/参数」且**不含数字**的句子。
+
+    ★ 为什么必须带「不含数字」这个条件（2026-12-09 两次实测）：
+      · 无数字：「用户问…需要用工具查询。」「但用户没有提供知识库。」—— 整句删干净；
+      · 有数字：「泸州市共有 94 个市级非遗项目，数据来源：接口返回。」—— 整句删会把
+        94 一起带走（docs/123 修过同一个坑）。这类句子退回分句清洗，保住业务数字。
+    """
+    if not text or not _THINK_INTERNAL_OBJ_RE.search(text):
+        return text
+    kept: list[str] = []
+    for part in re.split(r"(?<=[。！？\n])", text):
+        seg = part.strip()
+        if (seg and _THINK_INTERNAL_OBJ_RE.search(seg)
+                and not re.search(r"\d", seg)):
+            kept.append("\n" * part.count("\n"))
+            continue
+        kept.append(part)
+    return "".join(kept)
+
+
+def _drop_rule_talk_sentences(text: str) -> str:
+    """思考块里**逐句**删「琢磨提示词规则」的句子（2026-12-09 真机）。
+
+    现场（用户直接可见的思考块）：
+      `注意不能写「已使用网络搜索」动作句，但开头一句说明信息来源即可。`
+      `这属于「来源指引」，允许。` `规则要求缺失项写到具体维度。`
+      `写：来源主体 + 链接。不要写分级代号。`
+    这些不是「在想问题」，而是模型在读提示词、复述约束；用户看到的是内部规则说明书。
+
+    为什么要**整句**删而不是走分句清洗：分句粒度会留下「但开头一句说明信息来源即可。」
+    这种半句，读起来比原文更像内部说明。
+    """
+    if not text or not _THINK_RULE_TALK_RE.search(text):
+        return text
+    kept: list[str] = []
+    for part in re.split(r"(?<=[。！？\n])", text):
+        if part.strip() and _THINK_RULE_TALK_RE.search(part):
+            kept.append("\n" * part.count("\n"))
+            continue
+        kept.append(part)
+    return "".join(kept)
+
+
+# 行首英文从句（2026-12-09 真机）：`I can say 公开检索未取得该口径数据`。
+# 同句有中文 ⇒ `_drop_english_sentences` 不删；但把英文前缀留着，用户看到的是
+# 一句中英混排的残句。只删**句首**、且紧跟汉字的英文串（≥6 个字母）。
+# ★ 不含数字：`Key data:2023年4月12日` 里的 2023 是业务数字，不能被当成英文前缀删掉
+#   （2026-12-09 实测：删成「年4月12日」，日期整条废掉）。
+_EN_PREFIX_RE = re.compile(
+    r"^[ \t]*(?:[-*•]\s*)?[A-Za-z][A-Za-z'’\-,.;:!?()\[\] ]{5,}?(?=[\u4e00-\u9fff])",
+    re.M)
+
+
+def _drop_english_prefix(text: str) -> str:
+    """删行首英文从句，但**全大写缩写放行**（UNESCO / ICH / UN 是业务专名）。"""
+    if not text or not _EN_PREFIX_RE.search(text):
+        return text
+
+    def _repl(m: re.Match) -> str:
+        head = m.group(0)
+        if head.strip().isupper():          # UNESCO 名录里的「羌年」… ⇒ 不动
+            return head
+        return head[:len(head) - len(head.lstrip())]
+
+    return _EN_PREFIX_RE.sub(_repl, text)
+
+
+def _drop_english_runs(text: str, min_words: int = 5) -> str:
+    """删「中英混排句里的长英文串」（≥5 个连续英文单词）。
+
+    2026-12-09 真机思考块：`And also no 办理指引/权限 stuff.` `I can say 公开检索未取得…`
+    同句有汉字 ⇒ `_drop_english_sentences` 不删；但连续 5 个英文单词绝不可能是
+    中文思考里的业务术语，删掉英文串、保留汉字部分，句子立刻可读。
+
+    与已弃用的「词级删英文」（`_strip_think_latin`）区别：只删**成串**的（≥5 词），
+    单词/缩写一律放行，所以不会把 `153项 139个 (2014).` 这类句子弄碎。
+    """
+    if not text or not _LATIN_RUN_RE.search(text):
+        return text
+    pat = re.compile(r"(?:[A-Za-z][A-Za-z'’\-]*[ \t,、]+){%d,}[A-Za-z][A-Za-z'’\-]*"
+                     % (min_words - 1))
+    return pat.sub("", text)
+
+
+def _drop_trailing_english_word(text: str) -> str:
+    """删句末残留的英文单词：`…办理指引/权限 stuff.` ⇒ `…办理指引/权限。`
+
+    长英文串删完后常在句末剩一个词（`stuff`），比原来更像乱码。
+    只认「汉字/斜杠后面 + 小写英文词 + 句末」，全大写缩写（UNESCO / ICH）不动。
+    """
+    if not text:
+        return text
+
+    def _repl(m: re.Match) -> str:
+        w = m.group(1)
+        if w.isupper():
+            return m.group(0)
+        # 被删的词自带句点（`stuff.`）或后面紧跟汉字 ⇒ 补一个句号保住句子边界，
+        # 否则 `办理指引/权限 stuff. 四川省…` 会粘成 `…权限四川省…`（实测）。
+        nxt = m.string[m.end():m.end() + 1]
+        if nxt in ("。", "！", "？", "\n", "，", ",", "、", "；", ";"):
+            return ""
+        return "。"
+
+    return re.sub(r"(?<=[\u4e00-\u9fff/])\s+([A-Za-z][A-Za-z'’\-]{2,})[.]?"
+                  r"\s*(?=[。！？\n，,、；;]|$|[\u4e00-\u9fff])", _repl, text)
+
+
+def _drop_mostly_english_sentences(text: str, ratio: float = 0.6,
+                                   min_letters: int = 8) -> str:
+    """删「字母占绝对多数」的句子（≥60% 且字母 ≥8）。
+
+    2026-12-09 真机（jargon Q3 思考块，3602 字里 1022 个字母）：
+      `by name,itors.limit 20,国家级传承人._type_circular_info_list for`
+      `perBut wait's project is a`
+    这些是流式把工具名/参数切开后剩下的残片，含少量汉字 ⇒ 纯英文句判据漏网；
+    但字母占比极高，用户读到的就是一串英文代码。按占比删，比按「纯英文」删更贴合观感。
+    """
+    if not text or not re.search(r"[A-Za-z]{4,}", text):
+        return text
+    kept: list[str] = []
+    for part in re.split(r"(?<=[.!?。！？\n])", text):
+        seg = part.strip()
+        if seg:
+            letters = _letter_count(seg)
+            compact = len(re.sub(r"\s", "", seg))
+            if letters >= min_letters and compact and letters / compact >= ratio:
+                kept.append("\n" * part.count("\n"))
+                continue
+        kept.append(part)
+    return "".join(kept)
+
+
+def _drop_english_sentences(text: str, min_letters: int = 8) -> str:
+    """思考块里**逐句**删纯英文句（2026-12-09 think 组真机）。
+
+    为什么不能只做「整片判断」（`_english_only`）：模型用英文推理时会夹中文业务词，
+    整片含汉字 ⇒ 一个字都不删 ⇒ 用户看到 549 个字母的英文（真机 Q1 实测）。
+    逐句删能保住中文句、去掉英文句。
+    """
+    if not text or not re.search(r"[A-Za-z]{4,}", text):
+        return text
+    kept: list[str] = []
+    for part in re.split(r"(?<=[.!?。！？\n])", text):
+        seg = part.strip()
+        if seg and not _CJK_RE.search(seg) and _letter_count(seg) >= min_letters:
+            kept.append("\n" * part.count("\n"))
+            continue
+        kept.append(part)
+    return "".join(kept)
+
+
+# 句中残留的英文词串（≥3 个单词）：`published (only ... projects still at`。# 同句有中文时 `_drop_english_sentences` 不会删它，于是中英混排读不成句。
+_LATIN_RUN_RE = re.compile(
+    r"(?:[A-Za-z][A-Za-z'’\-]*[ \t,、]+){2,}[A-Za-z][A-Za-z'’\-]*")
+
+# 思考通道最后的「英文清扫」：中英混排里剩下的零散英文词（`Key data:` `says` `Note`
+# `Actually` `published`）逐个删掉。用户口径是「思考过程尽量用中文」，
+# 这些词删掉不影响任何业务信息；**全大写缩写保留**（UNESCO / UN / ICH 是业务专名）。
+#
+# ★ 2026-12-09 实测后**弃用**（保留实现备查）：词级删除会把句子弄碎 ——
+#   `153项 139个 (2014).` / ` 第六批国家级项目名录 ( 第六批国家级传承人 …`
+#   读起来比原来夹英文更难懂。中英混排的根治手段是提示词（见 builder.py
+#   `_THINK_CHINESE_RULE`），出口只做「整句纯英文删除」，不动句中词。
+_THINK_LATIN_RE = re.compile(r"[A-Za-z][A-Za-z'’\-]*(?:[ \t]+[A-Za-z][A-Za-z'’\-]*)*")
+
+
+def _strip_think_latin(text: str) -> str:
+    """（弃用，见 `_THINK_LATIN_RE` 注释）词级删英文会把句子弄碎。"""
+    if not text or not re.search(r"[A-Za-z]", text):
+        return text
+
+    def _repl(m: re.Match) -> str:
+        w = m.group(0)
+        # 全大写且 ≥2 字母 ⇒ 机构/术语缩写，保留
+        return w if (w.isupper() and len(w) >= 2) else ""
+
+    return _THINK_LATIN_RE.sub(_repl, text)
+
+
 def _drop_english_rule_sentences(text: str) -> str:
-    """整句删掉暴露内部规则的英文句，保留其余思考原文。"""
     if not text or not _EN_INTERNAL_RULE_RE.search(text):
         return text
     # 英文句按句号/换行收口；思考分片可能只含半句，此时宁可保留也不误删业务内容
@@ -529,6 +921,69 @@ def _english_only(text: str, min_letters: int = 12) -> bool:
     return letters / max(len(t), 1) >= 0.45
 
 
+def _looks_like_query_string(quoted: str) -> bool:
+    """引号里是不是「搜索引擎查询串」而不是业务名词。
+
+    真机对照：
+      `「四川 国家级非遗 各市州 数量 成都 泸州 宜宾」` → 6 个空格分隔片段 ⇒ 查询串
+      `「成都 国家级非遗 多少项」`                    → 3 个片段 ⇒ 查询串
+      `「羌年」`                                      → 1 个 ⇒ 业务名词，必须保留
+    """
+    inner = (quoted or "").strip().strip("「」“”\"'")
+    if not inner:
+        return False
+    toks = [t for t in inner.split() if t]
+    if len(toks) >= 3:
+        return True
+    return len(toks) >= 2 and bool(re.search(r"[A-Za-z]{3,}", inner))
+
+
+# 思考块里的「检索策略 + 查询串」整句（2026-12-09 真机）：
+#   `需要再尝试更针对性的搜索，例如「成都 国家级非遗 多少项」「四川 国家级非遗 各市州 排名」。`
+# 分句删不掉它 —— 检索动词在前半句、引号在后半句，切开后两边都不命中。
+# 所以思考通道按**整句**再扫一遍：同句里既有检索动词、又有查询串 ⇒ 整句丢。
+_QUERY_HINT_RE = re.compile(r"检索|搜索|搜一下|查一下|关键词|查一查")
+_QUOTED_RE = re.compile(r"[「“\"][^」”\"]{6,90}[」”\"]")
+
+
+def _drop_query_sentences(text: str) -> str:
+    if not text or not _QUERY_HINT_RE.search(text):
+        return text
+    kept: list[str] = []
+    for part in re.split(r"(?<=[。！？\n])", text):
+        if (_QUERY_HINT_RE.search(part)
+                and any(_looks_like_query_string(m) for m in _QUOTED_RE.findall(part))):
+            # 删句但留下它占的行，避免把思考块的段落结构吃掉（同 docs/123 的教训）
+            kept.append("\n" * part.count("\n"))
+            continue
+        kept.append(part)
+    return "".join(kept)
+
+
+# 删掉工具名/参数后剩下的**短骨架句**（2026-12-09 真机）：
+#   `但只有。生效。` `我调用 和 两次。` `参数实测只有。生效。`
+# 这是把 `mcp__scfy__heritage_query(level=...)` 整段删掉留下的空壳，
+# 比保留原文更难读 —— 用户看到的是「但只有。生效。」这种断句。
+# 判据：整句 ≤8 字且**不含数字**（含数字的多半是业务结论，如「合计 1532」）。
+_THINK_FRAGMENT_MAX = 5
+_THINK_FRAGMENT_KEEP_RE = re.compile(r"\d|[一二三四五六七八九十百千万]+(?:项|人|个|条|类|批)")
+
+
+def _drop_think_fragments(text: str) -> str:
+    if not text:
+        return text
+    kept: list[str] = []
+    for part in re.split(r"(?<=[。！？\n])", text):
+        body = part.strip().strip("。！？，、；： ")
+        if (body and len(body) <= _THINK_FRAGMENT_MAX
+                and not _THINK_FRAGMENT_KEEP_RE.search(body)
+                and not re.search(r"[「“]", body)):
+            kept.append("\n" * part.count("\n"))
+            continue
+        kept.append(part)
+    return "".join(kept)
+
+
 def _tidy_think_residue(text: str) -> str:
     """删句后只剩标点/只剩一个内部名词的碎片一律清空（思考通道）。
 
@@ -544,6 +999,10 @@ def _tidy_think_residue(text: str) -> str:
         return text
     out = _RESIDUE_MID_RE.sub("", text)
     out = _LEAD_PUNCT_RE.sub("", out)
+    # 删 URL / 英文词之后常留下「先抓  和 的文章。」「中国非物质文化遗产网（）」
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    out = re.sub(r"[（(]\s*[）)]", "", out)
+    out = re.sub(r"[，,、；;]\s*([。！？!?])", r"\1", out)
     if not re.search(r"[0-9A-Za-z\u4e00-\u9fff]", out):
         return ""
     return out
@@ -563,9 +1022,33 @@ def scrub_think_text(text: str) -> str:
     """
     if not text:
         return text
-    out = strip_internal_jargon(strip_internal_rules(text))
+    # ★ 2026-12-09：这里**不能整句删**。真机反例：
+    #   「泸州市共有 94 个市级非遗项目，数据来源：接口返回。」 一句里同时有业务数字
+    #   和接口话术，整句删会把 94 一起删掉（docs/123 修过同一个坑）。
+    #   所以仍走**分句**清洗（`strip_internal_jargon` 内部按 ，。； 切），
+    #   删完留下的短碎片由 `_drop_think_fragments` 兜（≤5 字、无数字）。
+    out = _drop_think_internal_clauses(text)
+    out = strip_internal_jargon(strip_internal_rules(out))
+    # 思考通道专属：裸分级代号 / URL / 连接器兜底口径 / 英文句与英文词串
+    out = _BARE_GRADE_RE.sub("", out)
+    out = _THINK_URL_RE.sub("", out)
+    out = _THINK_DEBUG_FIELD_RE.sub("", out)
+    out = _CONNECTOR_RE.sub("", out)
+    # ★ 规则复述（「注意不能写…动作句」「这属于「来源指引」，允许」「不要写分级代号」）
+    #   必须**先整句删**再走分句清洗：分句删除会把一句话拆成两半，剩下的半句
+    #   （「但开头一句说明信息来源即可。」）比原文更像内部说明（2026-12-09 真机）。
+    out = _drop_rule_talk_sentences(out)
+    out = _drop_meta_plan_sentences(out)
+    out = _drop_query_sentences(out)
+    out = _drop_english_sentences(out)
+    out = _drop_mostly_english_sentences(out)
+    out = _drop_english_runs(out)
+    out = _drop_trailing_english_word(out)
+    out = _drop_english_prefix(out)
     out = _drop_english_rule_sentences(out)
+    out = strip_delivery_meta(out)
     out = _tidy_think_residue(out)
+    out = _drop_think_fragments(out)
     if _english_only(out):
         return ""
     return out
@@ -614,6 +1097,10 @@ class ThinkJargonSieve:
         # 纯英文片被丢弃时只补一次说明（2026-12-09）。若模型整轮用英文思考，
         # 每片都补会让思考块变成一屏重复的同一句话。
         self._en_noted = False
+        # 本 sieve 是否已经吐过非空内容。说明句只在**第一片**补 ——
+        # 否则它会插在句子中间（真机：`…第六批国家级传承人 （模型这一段推理用的是英文，
+        # 已省略） 第五批…`），比不补更难看。
+        self._emitted = False
 
     def _settle(self, seg: str) -> str:
         """一片攒够的文本 ⇒ 可下发文本（清洗 + 英文丢弃 + 一次性说明）。"""
@@ -624,15 +1111,21 @@ class ThinkJargonSieve:
             return _drop_english_rule_sentences(
                 strip_internal_jargon(strip_internal_rules(seg)))
         out = scrub_think_text(seg)
-        # 先判英文再判「有没有剩东西」：`scrub_think_text` 内部的英文判据是保守的
-        # （≥12 字母），短尾巴（`not enabled.`，9 字母）会原样返回，这里按本轮
-        # 是否已进入英文模式再判一次。
+        # ★ 先看「清洗后还剩什么」再决定补不补说明（2026-12-09 真机 bug）：
+        #   原来先判 `_english_only(seg)`，中英混排片被判英文 ⇒ 返回说明句、
+        #   把这一片**已清洗好的中文内容丢掉**；下一片又有内容 ⇒ 用户看到的是
+        #   「（模型这一段推理用的是英文，已省略）Key data:2023年4月12日…」——
+        #   说「已省略」却还有英文，自相矛盾。
+        if out:
+            self._emitted = True
+            return out
         if _english_only(seg, min_letters=3 if self._en_noted else 12):
-            if not self._en_noted:
+            if not self._en_noted and not self._emitted:
                 self._en_noted = True
+                self._emitted = True
                 return EN_THINK_OMITTED_NOTE
-            return ""
-        return out
+            self._en_noted = True
+        return ""
 
     def feed(self, piece: str) -> str:
         if not piece:
@@ -901,6 +1394,23 @@ def _is_table_sep_line(line: str) -> bool:
     return "|" in t and "-" in t and not t.strip("|-: \t")
 
 
+def _row_to_bullet(cells: list[str]) -> str:
+    """残表的一行 → 一条列表项。
+
+    ★ 2026-12-09 真机（audit-jargon 截图）：原来这里拼成 `- A ｜ B ｜ C`，
+    用**全角竖线**当分隔符 —— 前端 `formatAnswer` 只认 ASCII `|`，于是界面上
+    就是一屏「带竖线的纯文本」，看着像坏掉的表格（用户口径「格式乱」）。
+    现在改成自然语言分隔：`- A：B（C）`，读起来是条目而不是伪表。
+    """
+    if not cells:
+        return ""
+    if len(cells) == 1:
+        return "- " + cells[0]
+    head = f"- {cells[0]}：{cells[1]}"
+    rest = [c for c in cells[2:] if c]
+    return head + (f"（{'；'.join(rest)}）" if rest else "")
+
+
 def fix_headerless_tables(text: str) -> str:
     if not text or "|" not in text:
         return text
@@ -923,7 +1433,7 @@ def fix_headerless_tables(text: str) -> str:
                         cells = [c.strip() for c in r.strip("|").split("|")]
                         cells = [c for c in cells if c]
                         if cells:
-                            out.append("- " + " ｜ ".join(cells))
+                            out.append(_row_to_bullet(cells))
                     i = j
                     continue
             out.append(line)
