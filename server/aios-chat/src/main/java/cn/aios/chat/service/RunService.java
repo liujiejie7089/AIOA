@@ -267,21 +267,43 @@ public class RunService {
             throw BizException.forbidden("无权访问该会话");
         }
         // FR-C4 模型切换：run 级 modelRef 写回会话，subscribe 时透传给 Agent
+        // ★ 2026-12-09：先留一份**原始**入参。normalizeModelRef 会把 "default"/"auto" 归一成 null，
+        //   归一之后就分不清「用户明确要用默认」与「用户压根没传」——而这两者行为必须不同：
+        //   前者要清掉会话绑定，后者要保持现状（沿用会话里已选的模型）。
+        String rawModelRef = modelRef;
         modelRef = normalizeModelRef(modelRef);
+        // 显式传「默认/auto」⇒ 清除会话级模型绑定，让后续 subscribe 真的走平台默认。
+        // 为什么必须清（2026-12-09 真机复现）：用户开着「思考」时前端会自动绑一个推理模型，
+        // 该模型余额耗尽后每轮 402；用户**关掉思考**、前端也不再点名模型，本以为会回到默认，
+        // 结果 subscribe 仍按会话残留的 ref 下发 ⇒ 关掉思考照样失败，用户没有任何自救路径。
+        // 只有前端显式说「我要默认」时才清 —— 用户自己选过的模型不能被一次空值悄悄抹掉。
+        boolean wantClearModel = rawModelRef != null && !rawModelRef.trim().isEmpty()
+                && normalizeModelRef(rawModelRef) == null;
         // 平台模型闸门（2026-12-05）：本轮显式选的、以及**会话里残留的**模型都必须仍在库且启用。
         // 会话残留这条容易被漏掉 —— 用户不重选模型时，subscribe 会把旧 model_ref 原样下发，
         // 管理端删掉那个模型后，用户端依然「能用」（其实是 agent 静默回落了默认模型）。
         // 用个人模型账号（credentialId>0）时 agent 按账号的 base_url/model 跑，不受平台 ref 影响，不拦。
+        // ★ wantClearModel 时**不校验会话残留**：本轮马上就要把它清掉，此时还去拦它，
+        //   等于「模型被停用 ⇒ 连清除绑定都不允许」—— 用户会被永久卡死在这个会话里。
         boolean platformChannel = credentialId == null || credentialId <= 0;
         if (platformChannel) {
             requirePlatformModelUsable(modelRef);
-            requirePlatformModelUsable(conversation.getModelRef());
+            if (!wantClearModel) {
+                requirePlatformModelUsable(conversation.getModelRef());
+            }
         }
         if (modelRef != null && !modelRef.equals(conversation.getModelRef())) {
             conversationMapper.update(null,
                     new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ChatConversation>()
                             .eq(ChatConversation::getId, conversationId)
                             .set(ChatConversation::getModelRef, modelRef));
+        } else if (wantClearModel && conversation.getModelRef() != null) {
+            conversationMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ChatConversation>()
+                            .eq(ChatConversation::getId, conversationId)
+                            .set(ChatConversation::getModelRef, null));
+            conversation.setModelRef(null);   // 本地对象同步，后面的 subscribe 分支直接读它
+            log.info("会话 {} 清除模型绑定（本轮显式请求默认模型）", conversationId);
         }
 
         // V88 会话级专家落库：把用户本轮选的「专家 AI」解析为库里真实存在的 expert_key 写回会话，

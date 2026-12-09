@@ -112,16 +112,26 @@ def main() -> int:
             if done:
                 break
             pg.wait_for_timeout(1000)
-        pg.wait_for_timeout(1200)
 
-        body = pg.evaluate("""() => {
-            const list = document.querySelectorAll('#oaDockList .bub.ai');
-            if(!list.length) return '';
-            const last = list[list.length-1];
-            const ans = last.querySelector('.ans-body') || last;
-            return ans.innerText || last.innerText || '';
-        }""")
-        body = body or ""
+        # ★ 必须等文本稳定再读：`.ans` 类在流式收尾前就可能挂上，
+        #   实测同一轮里脚本读到的正文比最终截图短一截（末尾还停在「，」），
+        #   断言就会对着中间态判红/判绿，属于假信号。
+        body = ""
+        prev = None
+        for _ in range(20):
+            cur = pg.evaluate("""() => {
+                const list = document.querySelectorAll('#oaDockList .bub.ai');
+                if(!list.length) return '';
+                const last = list[list.length-1];
+                const ans = last.querySelector('.ans-body') || last;
+                return ans.innerText || last.innerText || '';
+            }""") or ""
+            if cur == prev and cur.strip():
+                body = cur
+                break
+            prev = cur
+            pg.wait_for_timeout(700)
+        body = body or (prev or "")
         print("---- 正文 ----")
         print(body[:900])
         print("---- /正文 ----")

@@ -1,0 +1,42 @@
+[
+  {
+    "name": "F1 已进入 OA 界面（不是停在登录页）",
+    "pass": true,
+    "detail": "{\"oaVisible\": true, \"loginVisible\": false, \"inputVisible\": true}"
+  },
+  {
+    "name": "F2 干净状态下会选中 deepseek-reasoner（前置条件成立）",
+    "pass": true,
+    "detail": "pick='deepseek-reasoner'"
+  },
+  {
+    "name": "F3 第一轮以「余额不足」失败（复现故障）",
+    "pass": true,
+    "detail": "len=98"
+  },
+  {
+    "name": "F3b 该 ref 已写入冷却名单",
+    "pass": true,
+    "detail": "{\"deepseek-reasoner\": 1796796413897}"
+  },
+  {
+    "name": "F4 冷却后 pickThinkModelRef 返回空（不再自动选它）",
+    "pass": true,
+    "detail": "pick=''"
+  },
+  {
+    "name": "F5 第二轮成功（自愈生效，不再命中余额不足）",
+    "pass": true,
+    "detail": "len=19"
+  },
+  {
+    "name": "F6 会话 model_ref 已清空（Java wantClear 生效）",
+    "pass": true,
+    "detail": "row=['2127', '<NULL>']"
+  },
+  {
+    "name": "F7 无页面 JS 错误",
+    "pass": true,
+    "detail": "[]"
+  }
+]

@@ -3022,6 +3022,13 @@ body.kb-on .tabbar{display:none !important}
      ★ 值保持 #B23A48 不动：验收判据第 21 条硬编码了 rgb(178, 58, 72)。 */
   --brand:#B23A48; --brand-dark:#8E3A26; --brand-soft:#F7E7DF;
   --brand-line:#E4C0AC; --brand-ink:#7A2E2A;
+  /* ★ 2026-12-09：--brand-deep / --brand-strong / --sh-b2 / --sh-b3 是第二批品牌令牌，
+     定义在 .oa 上（2419 起）。只覆盖 --brand 系列会漏掉它们 —— 实测「部门」页的
+     .org-chip.on 仍是 rgb(11,125,108) 青绿，品牌光晕也还是青的。 */
+  --brand-deep:#8E3A26;      /* 填充控件底：白字压深朱砂，对比度够 */
+  --brand-strong:#B23A48;    /* 图标与线条 */
+  --sh-b2:0 3px 8px -2px rgba(178,58,72,.16), 0 10px 24px -10px rgba(178,58,72,.22);
+  --sh-b3:0 8px 18px -6px rgba(178,58,72,.20), 0 22px 44px -18px rgba(178,58,72,.28);
   --font-display:"Songti SC","STSong","SimSun",serif;
 }
 /* 抽屉：丝绸底 + 同款无缝暗纹，最近会话项加蜀锦细边 */
@@ -4429,7 +4436,18 @@ const API = {
        自动改走已校验的推理模型；用户显式选过的模型绝不覆盖。 */
     if(thinkEnabled() && (!state.modelKey || state.modelKey === 'default')){
       var thinkRef = pickThinkModelRef();
-      if(thinkRef) modelRef = thinkRef;
+      /* ★ 2026-12-09：记下「本轮是自动选的哪个思考模型」。
+         失败（余额/鉴权/模型不存在）时由 SSE error 帧把它写进冷却名单，
+         下一轮 pickThinkModelRef 就会跳过它、回落默认模型 —— 见 pickThinkModelRef 上方长注释。 */
+      _autoThinkRef = thinkRef ? String(thinkRef) : '';
+      /* ★ 2026-12-09：选不出推理模型（冷却中 / 没有已校验的）时**显式**声明「用默认模型」。
+         只把 modelRef 留空是不够的：那样请求里没有 model_ref 字段，Java 侧就沿用
+         **会话里残留的旧模型**（正是刚冷却掉的那个）⇒ 下一轮照样 402，这次修复等于白改。
+         实测：用户关掉思考后重新提问仍然失败，因为会话 model_ref 还钉在 deepseek-reasoner 上。
+         显式传 'default' 让 Java 侧有据可依地清掉会话绑定（RunService 的 wantClear 分支）。 */
+      modelRef = thinkRef ? thinkRef : 'default';
+    } else {
+      _autoThinkRef = '';   // 用户显式选了模型 / 关掉思考：本轮与「自动选」无关，不参与冷却
     }
     var body = {text, context: ctx, model_ref: modelRef};
     /* ★ 对话级「思考」开关（2026-12-08）：把按钮状态**真的**下发到请求。
@@ -4678,6 +4696,11 @@ const API = {
     const dec = new TextDecoder('utf-8');
     let buf = '';
     let _sseErr = null;   // 本轮第一个错误帧（error 优先，run.failed 不覆盖它）
+    /* ★ 2026-12-09：整个读流循环必须包在 try/finally 里。
+       下面的 error / run.failed / run.completed / need_* 分支都是 `return` ——
+       它们**直接退出整个 _sse 函数**，而不是跳出 while。所以任何「循环之后再执行」的
+       收口代码永远不会跑（第一版就踩了：冷却名单恒为空，第二轮照样 402）。 */
+    try{
     for(;;){
       const {done, value} = await reader.read();
       if(done) break;
@@ -4763,6 +4786,13 @@ const API = {
           return;
         }
       }
+    }
+    }finally{
+      /* ★ 2026-12-09：本轮以「模型不可用」收场时，把自动选中的思考模型写进冷却名单。
+         放在 finally 里（不是循环之后）—— 理由见上面 try 处：那些 return 会直接退出函数。
+         只在**自动选**（_autoThinkRef 非空）且错误码属于永久性故障时标记；
+         超时/限流这类抖动不标记，否则一次网络抖动就把好模型拉黑半小时。 */
+      if(_sseErr && _autoThinkRef && thinkCodeIsDead(_sseErr.code)) thinkMarkFailed(_autoThinkRef);
     }
   },
   stream(runId, h){
@@ -9035,6 +9065,53 @@ function chartWrap(spec, tableHtml){
        agent 会下发 think.delta，这里逐字渲染进「思考过程」块（thinkLiveEnsure/Append）；
      · 模型不支持思维链时**留空** —— 不编造思考内容，这是必须守住的诚实底线。 */
 var THINK_KEY = 'aios_think_mode';
+/* ★ 2026-12-09：自动选中的思考模型「失败冷却」名单。
+   真机复现的因果链（不是推测，是逐层查出来的）：
+     ① 管理端 12-05 给 deepseek-reasoner 做过连通性校验 ⇒ last_check_ok=1 ⇒
+        模型目录里 verified=true；
+     ② 之后该 DeepSeek 账号余额耗尽，但 verified 是**一次成功快照**，没有任何过期机制；
+     ③ 「思考」一开就按 verified 绑死 deepseek-reasoner ⇒ 每一轮都 402；
+     ④ 关掉思考（走全局默认 dashscope）反而正常。
+   用户看到的症状只是「开思考就全挂」，完全不知道这两件事有关。
+   同一时刻实测：思考关的会话正常回答，思考开的会话只有提问没有回答。
+   这里记一笔「这个 ref 最近真的失败过」，冷却期内不再自动选它 —— 失败一次即可自愈，
+   不用等管理员充值，也不用用户自己猜到该去关思考。
+   ⚠️ 只冷却**自动选**的模型：用户显式点选的模型绝不偷偷换掉（那是他的选择，不是我们的）。 */
+var THINK_FAIL_KEY = 'aios_think_fail';
+var THINK_FAIL_TTL = 30 * 60 * 1000;   // 30 分钟：充值/恢复后不必等太久
+function thinkFailMap(){
+  try{
+    var o = JSON.parse(localStorage.getItem(THINK_FAIL_KEY) || '{}');
+    return (o && typeof o === 'object') ? o : {};
+  }catch(e){ return {}; }
+}
+function thinkRefCooling(ref){
+  if(!ref) return false;
+  var t = thinkFailMap()[ref];
+  return !!t && (Date.now() - Number(t)) < THINK_FAIL_TTL;
+}
+function thinkMarkFailed(ref){
+  if(!ref) return;
+  try{
+    var m = thinkFailMap(), now = Date.now();
+    m[ref] = now;
+    /* 顺手清过期项：localStorage 不清会一直长，而且过期项留着只会让下次遍历变慢。 */
+    Object.keys(m).forEach(function(k){ if(now - Number(m[k]) >= THINK_FAIL_TTL) delete m[k]; });
+    localStorage.setItem(THINK_FAIL_KEY, JSON.stringify(m));
+  }catch(e){}
+}
+/* 哪些错误码意味着「这个模型现在真的用不了」：余额/配额/鉴权/模型不存在/未开通。
+   超时、限流是临时抖动，**不**冷却 —— 否则一次网络抖动就把好模型拉黑半小时。 */
+var THINK_DEAD_CODES = {
+  MODEL_BALANCE_INSUFFICIENT:1, MODEL_QUOTA_EXCEEDED:1, MODEL_AUTH_FAILED:1,
+  MODEL_KEY_INVALID:1, MODEL_NOT_FOUND:1, MODEL_NOT_ACTIVATED:1,
+  MODEL_PROVIDER_NOT_CONFIGURED:1
+};
+function thinkCodeIsDead(code){ return !!THINK_DEAD_CODES[String(code||'')]; }
+/* 本轮**自动**选中的思考模型 ref（显式选模型时不写这里）。
+   createRun 写入 → SSE error 帧读出来判「要不要冷却」。两者同在块 1，闭包共享。 */
+var _autoThinkRef = '';
+
 /* 从模型目录里挑一个「带推理特征」的模型。
    目录由脚本块 2 的 ensureModelCatalog() 挂到 window.__aiosModelCatalog；
    块 1 拿不到 S，只能走这个全局桥。
@@ -9043,19 +9120,23 @@ var THINK_KEY = 'aios_think_mode';
    **注册表里的 provider key**；该 key 不存在时后端 resolve() 只打一行 unknown model_ref
    警告就静默回落到默认模型（minimax / qwen-plus 都不返回 reasoning_content）⇒ 永远没有
    think.delta。本地之所以「正常」，是因为本地注册表里恰好有这个 key。
-   现在：找不到就返回空串，调用方保持默认模型，并把「当前没有推理模型」如实告诉用户。 */
+   现在：找不到就返回空串，调用方保持默认模型，并把「当前没有推理模型」如实告诉用户。
+   ★ 2026-12-09 两处收紧（旧注释写着「找不到就返回空串」，代码里却留了 loose 兜底，名实不符）：
+     ① 去掉「名字像就选」的 loose 兜底 —— 未校验的模型选上去，等于把「思考」赌在一个
+        不确定的模型上，赌输的代价是整轮 402，而不是「没有思考过程」；
+     ② 跳过冷却中的 ref（见上方 THINK_FAIL_*）。 */
 function pickThinkModelRef(){
   var list = Array.isArray((window.__aiosModelCatalog && window.__aiosModelCatalog.models)) ? window.__aiosModelCatalog.models : [];
-  var loose = '';
   for(var i=0;i<list.length;i++){
     var m = list[i] || {};
     if(!m.key) continue;
     var label = String(m.key||'') + ' ' + String(m.model||'') + ' ' + String(m.name||'');
     if(!/reason|thinking|推理|思维链/i.test(label)) continue;
-    if(m.verified) return String(m.key);   // 已校验的优先
-    if(!loose) loose = String(m.key);      // 退一步：名字像也算，但不声称已校验
+    if(!m.verified) continue;                      // 只认校验过的（不再靠名字猜）
+    if(thinkRefCooling(String(m.key))) continue;   // 最近真的失败过：跳过，让本轮走默认模型
+    return String(m.key);
   }
-  return loose;
+  return '';
 }
 function thinkEnabled(){
   try{ return localStorage.getItem(THINK_KEY) === '1'; }catch(e){ return false; }
@@ -9078,7 +9159,11 @@ function toggleThinkMode(){
       document.querySelectorAll('.cite-wrap').forEach(function(el){ el.remove(); });
     }catch(e){}
   }
-  toast(on ? '思考模式已打开：本轮自动使用已校验的推理模型，思考过程会逐字实时展示'
+  toast(on ? (pickThinkModelRef()
+             ? '思考模式已打开：本轮自动使用已校验的推理模型，思考过程会逐字实时展示'
+             /* ★ 2026-12-09：选中不了就如实说，不要空口承诺「会实时展示思考过程」——
+                那正是「思考开了却不动」的旧投诉来源。冷却中/未校验都会走到这里。 */
+             : '思考模式已打开：当前没有可用的推理模型，本轮用默认模型回答（可能没有思考过程）')
            : '思考模式已关闭');
 }
 /* 实时思考块：<details open> 便于用户自己折叠，不用额外按钮 */
