@@ -1,6 +1,6 @@
-PASS B1a 思考过程无 DSML 标记 len=6623 hits=[]
-PASS B1b 回答正文无 DSML 标记 len=2239 hits=[]
-PASS B2a 回答正文无 DSML 词汇 head='已从 www.ihchina.cn（中国非物质文化遗产网·中国非物质文化遗产数字博物馆）直接抓取并核对了页面数据。检索过程说明：我先用搜索引擎重试（更换关键词后'
+PASS B1a 思考过程无 DSML 标记 len=271 hits=[]
+PASS B1b 回答正文无 DSML 标记 len=1584 hits=[]
+PASS B2a 回答正文无 DSML 词汇 head='用户要求从「www.ihchina.cn」（中国非物质文化遗产网）查询非遗信息并做统计。该域名是文化和旅游部主管的**国家级非遗权威发布平台**（L1 政府官网'
 PASS B2b 回答正文无参数值碎片 hits=[]
 SKIP B3 本轮新日志无 suppress 告警：上游可能未吐 DSML，B1/B2 属弱证据（不伪造验收）
 PASS B4a agent :8000 200
