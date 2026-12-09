@@ -32,11 +32,11 @@
 - **30**：agent pytest/哨兵用 `agent/.venv/Scripts/python.exe`。
 - **34**：curl 走系统代理，探活加 `--noproxy '*'`。
 
-## 新增坑（见 pitfalls）
+## 坑（见 pitfalls）
 
 - **29 / 30**：校验失败 **≠ 400** ⇒ 200 + 信封 `code=400`，断言查 `body.code`。
 - **33–41**：对话级开关同 `kb_on` · 中文提交信息禁用 `-m "中文"` ⇒ `-F`。
 - **80–87**：软删复活只能裸 SQL · `java -jar` 必带 `--aios.web.h5-dir` · `nohup &` 被 SIGTERM 带走。
-- **125/126**：e2e 大片失败先看 `tenant_quota`（耗尽 ⇒ 403 级联）。
+- **125/126**：e2e 大片失败先看 `tenant_quota`（耗尽 ⇒ 403）；优化方案 `docs/126`。
 - **145–150**：清洗正则别写可选后缀 · MCP inputSchema 只给 `str` 会丢 description · `for(;;)` 内 `return` 退出整个函数 · 前端不传 `model_ref` 须显式传 `'default'` · 改函数名连 mock · `resolve()` 静默回落。
 - **168–182**：回答形态 / 思考时长 / 思考通道（换行·分级·表头·计时·英文丢+说明·折叠块假绿·汇总表≠成稿·整句删只在思考），见 `topics/pitfalls.md`。
