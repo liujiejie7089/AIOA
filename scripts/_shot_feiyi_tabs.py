@@ -66,6 +66,13 @@ def main() -> int:
         pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.route("**/fonts.googleapis.com/**", lambda r: r.abort())
         pg.route("**/fonts.gstatic.com/**", lambda r: r.abort())
+        # ★ 2026-12-09：必须 mock /auth/me。页面 init() 会用它**真实的**返回覆盖
+        #   sessionStorage 里注入的 user —— 不 mock 的话 tenantId 变回真实值（不是 5），
+        #   `.feiyi-tenant` 门控不触发，5 个 tab 全爆青绿残留（实测 6/11，看着像主题坏了，
+        #   其实只是脚本没把身份钉住）。_verify_feiyi_ui_revamp.py 一直是这么做的。
+        pg.route("**/v1/auth/me", lambda r: r.fulfill(
+            status=200, content_type="application/json",
+            body=json.dumps({"code": 0, "data": ME}, ensure_ascii=False)))
         pg.goto(BASE + "/", wait_until="domcontentloaded")
         pg.evaluate("""([t,u]) => {
             sessionStorage.setItem('aios_session', JSON.stringify({token:t, user:u}));
