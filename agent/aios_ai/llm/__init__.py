@@ -240,6 +240,13 @@ _DISABLED_KEYS: set[str] = set()
 _DEFAULT_OVERRIDE: str | None = None
 # 管理端「手动添加模型」填写的 Key：只驻留本进程内存，不落盘、不写日志
 _API_KEY_OVERRIDES: dict[str, str] = {}
+# ★ 2026-12-09：管理端「连通性校验通过」的模型集合 + 展示排序。
+# 用途：某个模型在**真实调用时**不可用（余额耗尽 / Key 失效 / 模型下线）时，
+# 自动切到另一个「已校验过」的模型，而不是只能回落到默认那一个 ——
+# 默认那个完全可能一起挂（本项目就出现过默认模型余额耗尽、整站全红）。
+# `enabled` 只代表「管理员没停用」，不代表「现在打得通」，所以必须单独记 verified。
+_VERIFIED_KEYS: set[str] = set()
+_MODEL_SORT: dict[str, int] = {}
 
 
 def _spec_of(key: str, entry: dict) -> dict:
@@ -300,6 +307,10 @@ def apply_overrides(entries: list[dict], default_key: str | None = None) -> dict
     staged_disabled: set[str] = set(_DISABLED_KEYS)
     staged_keys: dict[str, str] = dict(_API_KEY_OVERRIDES)
     staged_default = _DEFAULT_OVERRIDE
+    # verified / sort 跟着**本次全量列表**走：不在列表里的模型稍后会被当作「已删除」清掉，
+    # 它们的状态自然也该一起消失，所以从空集合开始收集，而不是继承上一轮。
+    staged_verified: set[str] = set()
+    staged_sort: dict[str, int] = {}
     seen: set[str] = set()
     applied = 0
 
@@ -330,6 +341,13 @@ def apply_overrides(entries: list[dict], default_key: str | None = None) -> dict
             staged_keys.pop(key, None)
         if entry.get("isDefault"):
             staged_default = key
+        # 「已校验」= 管理端最近一次连通性校验通过。真实调用失败时靠它挑降级目标。
+        if entry.get("verified"):
+            staged_verified.add(key)
+        try:
+            staged_sort[key] = int(entry.get("sort") or 0)
+        except (TypeError, ValueError):
+            staged_sort[key] = 0
         applied += 1
 
     # 下发是全量的：不在本次列表里、又不是内置键的，就是管理端已删除的模型，
@@ -351,10 +369,37 @@ def apply_overrides(entries: list[dict], default_key: str | None = None) -> dict
     _API_KEY_OVERRIDES.clear()
     _API_KEY_OVERRIDES.update(staged_keys)
     _DEFAULT_OVERRIDE = staged_default
+    _VERIFIED_KEYS.clear()
+    _VERIFIED_KEYS.update(staged_verified)
+    _MODEL_SORT.clear()
+    _MODEL_SORT.update(staged_sort)
 
     logger.info("model overrides applied: %d entries (%d rejected), default=%s",
                 applied, len(rejected), _DEFAULT_OVERRIDE or "unset")
     return {"applied": applied, "rejected": rejected, "default": current_default_key()}
+
+
+def fallback_keys(exclude: str = "") -> list[str]:
+    """「模型真的不可用」时的降级候选 key，按优先级升序，**不含** exclude 自己。
+
+    候选只取管理端**连通性校验通过**（`verified`）的模型。排序：
+      1. **平台默认模型排最前** —— 它是管理员当前推荐的通道，最可能可用；
+         不这么排的话，一个「很久以前校验过、其实已经欠费」的模型会排在前面，
+         白白多等一次上游超时（真机上就多等了一次 402 往返）。
+      2. 其余按管理端 sort 升序 —— 与用户在界面上看到的顺序一致，
+         避免「切到一个他自己都没见过的模型」。
+
+    这里只做「名单 + 顺序」，不判 Key 是否为空、是不是 echo：那些要 `_build_provider`
+    才能知道，放在 `upstream._fallback_candidates()` 里统一过滤，免得两处口径分叉。
+    """
+    me = (exclude or "").strip().lower()
+    default = (_DEFAULT_OVERRIDE or "").strip().lower()
+
+    def _rank(k: str) -> tuple:
+        return (0 if k == default else 1, _MODEL_SORT.get(k, 0), k)
+
+    return [k for k in sorted(_VERIFIED_KEYS, key=_rank)
+            if k != me and k not in _DISABLED_KEYS and k in _REGISTRY_SPEC]
 
 
 def get_provider(key: str) -> Provider | None:

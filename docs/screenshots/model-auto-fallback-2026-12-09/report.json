@@ -1,0 +1,32 @@
+[
+  {
+    "name": "A1 已进入 OA 界面（不是停在登录页）",
+    "pass": true,
+    "detail": "{\"oaVisible\": true, \"inputVisible\": true}"
+  },
+  {
+    "name": "A2 干净状态下会选中 deepseek-reasoner（构造出主模型不可用的前提）",
+    "pass": true,
+    "detail": "pick='deepseek-reasoner'"
+  },
+  {
+    "name": "A3 本轮成功：有实质正文且不含「余额不足」",
+    "pass": true,
+    "detail": "len=11"
+  },
+  {
+    "name": "A4 agent 日志确认自动降级且落到 dashscope",
+    "pass": true,
+    "detail": "hit=dashscope"
+  },
+  {
+    "name": "A5 前端冷却名单为空（失败没冒到前端，降级在服务端内部完成）",
+    "pass": true,
+    "detail": "{}"
+  },
+  {
+    "name": "A6 无页面 JS 错误",
+    "pass": true,
+    "detail": "[]"
+  }
+]

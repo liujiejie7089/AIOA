@@ -293,7 +293,9 @@ def test_h3_stream_auth_failure_releases_probe(monkeypatch):
         raise upstream.UpstreamError(up["status"], "upstream down", "m")
 
     monkeypatch.setattr(upstream, "_post_stream_once", _stub)
-    monkeypatch.setattr(upstream, "_fallback_provider", lambda p: None)
+    # 2026-12-09：降级接口由「单个 _fallback_provider」改成「候选列表 _fallback_candidates」。
+    # 本用例要验的是「鉴权失败后半开探测必须释放」，与降级无关，故显式关掉降级。
+    monkeypatch.setattr(upstream, "_fallback_candidates", lambda p, limit=3: [])
     monkeypatch.setattr(upstream, "_backoff_seconds", lambda i: 0.0)
     provider = _P(env="H3KEY", retry_attempts=1)
 

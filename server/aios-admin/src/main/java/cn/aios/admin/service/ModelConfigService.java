@@ -907,6 +907,13 @@ public class ModelConfigService {
             o.put("streamEnabled", m.getStreamEnabled() == null || m.getStreamEnabled());
             o.put("enabled", Boolean.TRUE.equals(m.getEnabled()));
             o.put("isDefault", Boolean.TRUE.equals(m.getIsDefault()));
+            // ★ 2026-12-09：把「连通性校验通过」与排序下发下去，agent 才能在某个模型
+            //   真的不可用（余额耗尽/鉴权失效/下线）时**自动切到已校验的其他模型**，
+            //   而不是只能回落到默认那一个 —— 默认那个也可能一起挂。
+            //   不传的话 agent 只有 enabled 可用，而 enabled 只代表「管理员没停用」，
+            //   不代表「现在打得通」。
+            o.put("verified", Boolean.TRUE.equals(m.getLastCheckOk()));
+            o.put("sort", m.getSort() == null ? 0 : m.getSort());
             return o;
         }).filter(java.util.Objects::nonNull).toList();
         if (!undecryptable.isEmpty()) {

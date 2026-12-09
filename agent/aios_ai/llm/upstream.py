@@ -222,28 +222,69 @@ def _key_candidates(provider, primary: str) -> list[str]:
     return out
 
 
-def _fallback_provider(provider):
-    """降级目标：`AIOS_MODEL_FALLBACK_REF` 指定的另一个模型；未配置则返回 None。
-
-    默认**不启用**：换模型意味着换计费账号与输出风格，必须由运维显式打开，
-    不能悄悄发生。配了但解析不到 / 是 echo / 没 Key 时一律放弃降级并记 WARN，
-    因为「降级到一个同样不可用的模型」只会把报错从 A 换成 B。
-    """
-    ref = (os.getenv("AIOS_MODEL_FALLBACK_REF", "") or "").strip().lower()
-    if not ref or ref == _pkey(provider):
+def _usable_provider(key: str, exclude: str):
+    """把一个候选 key 变成可用的 Provider；任何一项不合格就返回 None（并说明原因）。"""
+    key = (key or "").strip().lower()
+    if not key or key == exclude:
         return None
     try:
         from aios_ai.llm import resolve
-        fb = resolve(ref)
-    except Exception as exc:  # noqa: BLE001 — 解析失败不能反过来打断主流程
-        logger.warning("备用模型 %s 解析失败，本次不降级：%s", ref, exc)
+        p = resolve(key)
+    except Exception as exc:  # noqa: BLE001 — 单个候选解析失败不影响其他候选
+        logger.warning("降级候选 %s 解析失败：%s", key, exc)
         return None
-    if fb is None or _pkey(fb) == _pkey(provider):
+    if p is None:
         return None
-    if str(getattr(fb, "driver", "")) == "echo" or not fb.api_key():
-        logger.warning("备用模型 %s 不可用（echo 兜底或未配置 Key），本次不降级", ref)
+    # resolve() 对「未注册 / 已停用」会**静默回落默认模型**。若不在这里挡住，
+    # 候选表里写的是 A，实际又跑回默认 B —— 看起来降级成功，其实压根没换。
+    if _pkey(p) != key:
+        logger.warning("降级候选 %s 不可用（resolve 回落到了 %s）", key, _pkey(p))
         return None
-    return fb
+    if str(getattr(p, "driver", "")) == "echo" or not p.api_key():
+        logger.warning("降级候选 %s 不可用（echo 兜底或未配置 Key）", key)
+        return None
+    return p
+
+
+def _fallback_candidates(provider, limit: int = 3) -> list:
+    """模型**真的**不可用时的降级候选（按优先级），最多 limit 个。
+
+    1. `AIOS_MODEL_FALLBACK_REF` 显式指定的那个（运维口径优先，与旧行为逐字兼容）；
+    2. 管理端**连通性校验通过**的其他模型，按 sort 升序（与界面顺序一致）。
+
+    第 2 条是 2026-12-09 新增。旧逻辑只认环境变量：没配 FALLBACK_REF 就完全不降级，
+    于是真机上出现过「默认模型余额耗尽 ⇒ 每轮 402 ⇒ 全站不可用，而库里另外两个模型
+    明明能打通」的情况 —— 要靠运维**提前预知**并配好环境变量才能救。
+    可用性不该依赖这种预知，所以补上「自动切到已校验的模型」。
+
+    为什么限制个数：每多试一个就要多等一次上游响应（超时模型尤其慢），
+    用户等不起；3 个足够覆盖「默认挂了 + 首选备用也挂了」的常见情形。
+    """
+    me = _pkey(provider)
+    out: list = []
+    seen: set[str] = {me}
+
+    def _add(key: str) -> None:
+        k = (key or "").strip().lower()
+        if not k or k in seen:
+            return
+        p = _usable_provider(k, me)
+        if p is not None:
+            out.append(p)
+            seen.add(k)
+
+    ref = (os.getenv("AIOS_MODEL_FALLBACK_REF", "") or "").strip().lower()
+    if ref:
+        _add(ref)
+    try:
+        from aios_ai.llm import fallback_keys
+        for key in fallback_keys(me):
+            if len(out) >= limit:
+                break
+            _add(key)
+    except Exception as exc:  # noqa: BLE001 — 候选算不出来不能反过来打断主流程
+        logger.warning("降级候选列表计算失败：%s", exc)
+    return out[:limit]
 
 
 class CircuitOpenError(UpstreamError):
@@ -369,7 +410,6 @@ async def _post_stream(client_http: httpx.AsyncClient, provider, api_key: str,
     # end_probe 幂等，与 record_success/record_failure 里的 discard 不冲突。
     try:
         emitted = False
-        fb = None
         try:
             async for item in _stream_primary(client_http, provider, api_key,
                                               messages, tools, temperature, max_tokens):
@@ -380,15 +420,34 @@ async def _post_stream(client_http: httpx.AsyncClient, provider, api_key: str,
         except UpstreamError as exc:
             if emitted:
                 raise          # 已产出正文：换模型会把两段不同模型的回答拼在一起
-            fb = _fallback_provider(provider)
-            if fb is None:
+            cands = _fallback_candidates(provider)
+            if not cands:
                 raise
-            logger.warning("模型 %s 失败（%s）⇒ 按 AIOS_MODEL_FALLBACK_REF 降级到 %s",
-                           _pkey(provider), exc.error_code, _pkey(fb))
+            last_err = exc
+            logger.warning("模型 %s 失败（%s）⇒ 依次尝试降级候选 %s",
+                           _pkey(provider), exc.error_code, [_pkey(c) for c in cands])
 
-        async for item in _stream_primary(client_http, fb, fb.api_key(),
-                                          messages, tools, temperature, max_tokens):
-            yield item
+        # ★ 逐个候选尝试（2026-12-09）：旧逻辑只试一个 FALLBACK_REF，没配就完全不降级。
+        # 每个候选都要重新判 emitted —— 一旦这个候选已经吐出正文，就不能再换下一个，
+        # 否则用户会看到两段不同模型的回答被硬拼在一起。
+        for fb in cands:
+            started = False
+            try:
+                async for item in _stream_primary(client_http, fb, fb.api_key(),
+                                                  messages, tools, temperature, max_tokens):
+                    if item[0] in ("delta", "think"):
+                        started = True
+                    yield item
+                logger.warning("模型 %s 不可用，已自动降级到 %s 完成本轮回答",
+                               _pkey(provider), _pkey(fb))
+                return
+            except UpstreamError as exc2:
+                if started:
+                    raise
+                last_err = exc2
+                logger.warning("降级候选 %s 也失败（%s）⇒ 试下一个",
+                               _pkey(fb), exc2.error_code)
+        raise last_err
     finally:
         BREAKER.end_probe(_pkey(provider))
 
@@ -486,18 +545,29 @@ async def _post_non_stream(client_http: httpx.AsyncClient, provider, api_key: st
         raise CircuitOpenError(_pkey(provider), why, getattr(provider, "model", None))
     # H3：与流式同口径 —— 半开探测在所有出口释放，鉴权失败/降级也不留残态。
     try:
-        fb = None
         try:
             return await _complete_primary(client_http, provider, api_key,
                                            messages, tools, temperature, max_tokens)
         except UpstreamError as exc:
-            fb = _fallback_provider(provider)
-            if fb is None:
+            cands = _fallback_candidates(provider)
+            if not cands:
                 raise
-            logger.warning("模型 %s 失败（%s）⇒ 按 AIOS_MODEL_FALLBACK_REF 降级到 %s",
-                           _pkey(provider), exc.error_code, _pkey(fb))
-        return await _complete_primary(client_http, fb, fb.api_key(),
-                                       messages, tools, temperature, max_tokens)
+            last_err = exc
+            logger.warning("模型 %s 失败（%s）⇒ 依次尝试降级候选 %s",
+                           _pkey(provider), exc.error_code, [_pkey(c) for c in cands])
+        # 非流式天然幂等，没有「吐了一半」的问题，可以放心逐个试。
+        for fb in cands:
+            try:
+                r = await _complete_primary(client_http, fb, fb.api_key(),
+                                            messages, tools, temperature, max_tokens)
+                logger.warning("模型 %s 不可用，已自动降级到 %s 完成本轮回答",
+                               _pkey(provider), _pkey(fb))
+                return r
+            except UpstreamError as exc2:
+                last_err = exc2
+                logger.warning("降级候选 %s 也失败（%s）⇒ 试下一个",
+                               _pkey(fb), exc2.error_code)
+        raise last_err
     finally:
         BREAKER.end_probe(_pkey(provider))
 
