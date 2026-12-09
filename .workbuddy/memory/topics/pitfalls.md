@@ -2759,3 +2759,16 @@ borderline 查询会从 good 掉到 irrelevant ⇒ 触发缩短重查 ⇒ 最终
 降级候选表里写 A、实际又跑回默认 B ⇒ 日志看起来「降级成功」，其实压根没换，
 而且会掩盖「候选表里混进了不可用项」这个真问题。
 过滤时判 `_pkey(resolve(key)) != key` 就丢弃该候选。
+
+## 172. 启动期「只拉一次」的配置同步，并行启动必然拉空
+
+【agent 启动】`start-all.sh` 并行起 Java 和 agent：Java 要 ~20s 才 Started，
+agent 3s 就起来了 ⇒ 启动那一刻拉 `/internal/models/agent-payload` 必然
+`All connection attempts failed`。而 Java **不主动补推**（只在管理端保存时推），
+所以「只拉一次、失败就认命」= agent 永久沿用 `.env` 默认值。
+真机后果：`.env` 的 `MODEL_DEFAULT=deepseek`（已欠费）⇒ 全站每轮 402，
+而管理端配的 dashscope 明明可用 —— 现象是「启动后什么都问不了」。
+修法两条缺一不可：**重试**（窗口要明显长于对方启动时间，8×5s=35s）+ **不 await**
+（否则 health 要等 35s，对方的启动探活反而超时）。
+判据：日志里出现 `model config pulled ... default=` 才算配置到位；
+只有 `MCP 网关已启用` 而没这行，就是拉空了。
