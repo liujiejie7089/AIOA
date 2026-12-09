@@ -1,7 +1,7 @@
-PASS D1 思考过程无 DSML 标记 len=2199 命中=[]
-PASS D2 真推理文字保留（长度与自然语言中文字） len=2199
-PASS D3 回答正文无 DSML 标记 len=1020
-PASS D4 正文非空 len=1020
+PASS D1 思考过程无 DSML 标记 len=29 命中=[]
+SKIP D2 上游本轮未产出 reasoning_content（chunks=0），think 里的 29 字是中间轮叙述转写，推理保留无从验证
+PASS D3 回答正文无 DSML 标记 len=1423
+PASS D4 正文非空 len=1423
 PASS D5 agent :8000 200
 PASS D6 Java :8080 200
 PASS D7 hub :8099 200

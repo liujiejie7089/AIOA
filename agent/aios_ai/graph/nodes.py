@@ -30,6 +30,7 @@ from aios_ai.contracts import RunRequest
 from aios_ai.graph import delivery
 from aios_ai.graph.answer_sanitize import (
     LiveTextSieve, ThinkJargonSieve, scrub_think_text,
+    EN_THINK_OMITTED_NOTE, is_english_only,
     fix_headerless_tables, restore_markdown_structure,
     strip_internal_jargon, strip_internal_rules, strip_leading_narration,
     strip_process_recap, trim_truncated_tail)
@@ -1317,7 +1318,12 @@ async def agent(state: dict) -> dict:
             _reason = message.get("reasoning_content") or message.get("reasoning")
             if _reason:
                 # 非流式整段到手，直接过 DSML 筛 + 接口话术清洗（与流式同口径）
-                _clean_reason = scrub_think_text(strip_dsml(_reason))
+                _raw_reason = strip_dsml(_reason)
+                _clean_reason = scrub_think_text(_raw_reason)
+                if not _clean_reason and is_english_only(_raw_reason):
+                    # 与流式同口径：整段英文思考被丢弃时补一句中文说明，
+                    # 否则「关掉流式」这一形态下思考块直接是空的。
+                    _clean_reason = EN_THINK_OMITTED_NOTE
                 if _clean_reason and not fast_mode:
                     _emit("think.delta", {"text": _clean_reason})
 
@@ -1412,7 +1418,12 @@ async def agent(state: dict) -> dict:
                 if round_text.strip():
                     # 快速模式不外发思考：连「转进思考过程」也不做，直接丢弃。
                     if not fast_mode:
-                        _emit("think.delta", {"text": round_text})
+                        # ★ 2026-12-09：这条路径原来**裸发原文**，绕过了思考通道的
+                        #   出口清洗 —— 真机 chunks=0 时思考块里那几行全是从这里来的，
+                        #   英文/接口话术一律原样透传。现在与 think.delta 同口径。
+                        _vis = scrub_think_text(round_text)
+                        if _vis:
+                            _emit("think.delta", {"text": _vis})
                     dropped_mid_text.append(round_text)
                 logger.info("run %s: 中间轮过程独白已转进思考过程（%d 字），不进正文",
                             req.run_id, len(round_text))
@@ -1433,7 +1444,10 @@ async def agent(state: dict) -> dict:
             # （calls 非空），本轮正文一律不算交付：转进思考过程、不进 content_parts。
             # 界面那部分残留靠提示词约束（禁止在调用轮写过程说明）从源头压掉。
             if not fast_mode:
-                _emit("think.delta", {"text": round_text})
+                # 同 1417 行：与 think.delta 同口径清洗后再发（2026-12-09）
+                _vis = scrub_think_text(round_text)
+                if _vis:
+                    _emit("think.delta", {"text": _vis})
             dropped_mid_text.append(round_text)
             logger.info("run %s: 中间轮正文（%d 字）非交付内容，已转进思考过程、不进正文",
                         req.run_id, len(round_text))

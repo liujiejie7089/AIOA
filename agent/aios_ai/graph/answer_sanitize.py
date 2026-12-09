@@ -87,6 +87,16 @@ _API_WORD_RE = re.compile(
 # （否则文本去掉前缀后不再含任何术语，守卫会直接原样返回）。
 _DATA_SRC_PREFIX_RE = re.compile(r"数据来源\s*[:：]\s*")
 
+# 检索词回显（2026-12-09 真机）：正文出现
+#   「检索词为：“四川省 国家级非物质文化遗产 代表性传承人 名单 2026”」
+#   「检索关键词为：…」
+# 那是 agent 拼给搜索引擎的查询串，属于系统内部动作，不是给用户的内容
+# （用户此前已明确「不得展示检索词」，见 sources 事件的口径）。
+# 只认「检索/搜索/查询 + 关键词/关键字/词」这种明确的回显措辞，
+# 不收光秃秃的「关键词」—— 用户自己要的「关键词提取」类回答不能被误删。
+_SEARCH_TERM_RE = re.compile(
+    r"(?:检索|搜索|查询)(?:关键词|关键字|词|式)\s*(?:为|是|包括)?\s*[:：]")
+
 
 def _drop_bare_source_sentences(text: str) -> str:
     """整句删掉「数据来源：…」引导、且**不含任何数字**的纯口径说明。
@@ -189,7 +199,7 @@ def _drop_jargon_clauses(text: str) -> str:
             continue
         drop = bool(_API_WORD_RE.search(seg) or _PARTIAL_TALK_RE.search(seg)
                     or _MONOLOGUE_RE.search(seg) or _ORPHAN_CONNECTIVE_RE.match(seg)
-                    or _FIELD_NAME_RE.search(seg))
+                    or _FIELD_NAME_RE.search(seg) or _SEARCH_TERM_RE.search(seg))
         if not drop and prev_dropped and _CONTINUATION_RE.match(seg):
             drop = True
         if drop:
@@ -385,7 +395,8 @@ def strip_internal_jargon(text: str) -> str:
     # 辩解句也进入清洗**——用户不能看见这类口径说明。
     if not (_TOOL_NAME_RE.search(text) or _PARAM_LITERAL_RE.search(text)
             or _API_WORD_RE.search(text) or _PARTIAL_TALK_RE.search(text)
-            or _MONOLOGUE_RE.search(text) or _FIELD_NAME_RE.search(text)):
+            or _MONOLOGUE_RE.search(text) or _FIELD_NAME_RE.search(text)
+            or _SEARCH_TERM_RE.search(text)):
         return text
 
     # 先整体处理「含接口话术的括号」，再分句 —— 顺序不能反（见 _strip_jargon_parens）
@@ -457,6 +468,24 @@ _EN_INTERNAL_RULE_RE = re.compile(
 )
 
 
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+# 悬空内部名词：`参数 level="country"，先按市州汇总。` 删掉参数值后剩
+# 「参数 ，先按市州汇总。」—— 名词粘在下一句开头，比空更难看得懂。
+# 只在**名词处于分句开头**、且后面紧跟标点时删（`这两个参数，分别是…` 不匹配：
+# 「参数」前面是「个」，不是分句边界）。
+_RESIDUE_MID_RE = re.compile(
+    r"(?:^|(?<=[，,。；;：:\n]))[ \t]*"
+    r"(?:参数|字段|条数|分页|页码|pageSize|offset)[ \t]*(?=[，,。；;：:\n]|$)"
+)
+# 删完之后可能留下开头的悬空标点
+_LEAD_PUNCT_RE = re.compile(r"^[ \t，,、；;：:。]+")
+
+
+def _letter_count(text: str) -> int:
+    return sum(1 for c in (text or "") if c.isascii() and c.isalpha())
+
+
 def _drop_english_rule_sentences(text: str) -> str:
     """整句删掉暴露内部规则的英文句，保留其余思考原文。"""
     if not text or not _EN_INTERNAL_RULE_RE.search(text):
@@ -464,7 +493,60 @@ def _drop_english_rule_sentences(text: str) -> str:
     # 英文句按句号/换行收口；思考分片可能只含半句，此时宁可保留也不误删业务内容
     parts = re.split(r"(?<=[.!?。！？\n])", text)
     kept = [p for p in parts if not _EN_INTERNAL_RULE_RE.search(p)]
-    return "".join(kept) if "".join(kept).strip() else text
+    joined = "".join(kept)
+    if joined.strip():
+        return joined
+    # ★ 2026-12-09 真机修复：整段都是「规则复述」时，删完为空**又回退成原文** ——
+    #   等于把最该删的那句原样放行。实测 E1：
+    #     "I've confirmed that the explicit rule for tool unavailability takes higher
+    #      priority, so I will still follow the requirement to honestly inform the user…"
+    #   → 整句命中、删完变空 → 回退 → 一字不改地推给用户。
+    #   回退的初衷是「怕误删中文业务内容」，所以只在**原文含中文**时回退；
+    #   纯英文一律清空（纯英文思考本来也要按中文口径处置，见 _english_only）。
+    return text if _CJK_RE.search(text) else ""
+
+
+def _english_only(text: str, min_letters: int = 12) -> bool:
+    """这段文字是否「纯英文推理」（没有汉字、字母占比高）。
+
+    用于 2026-12-09 用户口径「思考过程尽量用中文」：模型偶尔会整段用英文推理
+    （关掉连接器、或英文模型自带思维链），思考块一屏英文对中国用户等于没有。
+
+    判据刻意保守，只认**完全没有汉字**的片段：
+      · 中英混杂（`UNESCO 名录里的「羌年」…`）不判英文 —— 业务信息在里面；
+      · 纯数字/表格行（`| 1 | 2 | 3 |`）不判英文 —— 没有字母；
+      · 太短的片（`Let me think`）不判 —— 可能只是半句，留给下一片合并后再判。
+
+    ``min_letters`` 只在本轮**已经判定为英文思考**（说明句已发）后调低：
+    这时再遇到 `not enabled.` 这种短尾巴同样该丢，否则说明句后面会挂半句英文。
+    """
+    t = (text or "").strip()
+    if not t or _CJK_RE.search(t):
+        return False
+    letters = _letter_count(t)
+    if letters < min_letters:
+        return False
+    return letters / max(len(t), 1) >= 0.45
+
+
+def _tidy_think_residue(text: str) -> str:
+    """删句后只剩标点/只剩一个内部名词的碎片一律清空（思考通道）。
+
+    真机：`分类基于数据库返回的 \\`countAndCategory/pieChartList\\` 字段，详见
+    http://…?level=country 。` 逐分句删完，最后只剩一个孤零零的「。」，
+    思考块里就挂着一个句号。正文通道有「整段话术 ⇒ 交空正文」的兜底，
+    思考通道原来没有，这里补上同一口径。
+
+    另一类碎片来自「参数名被删、中文标签留下」：`参数 level="country"，先按市州汇总。`
+    删完剩 `参数 ，先按市州汇总。` —— 悬空名词比空更难看，也仍属内部术语。
+    """
+    if not text:
+        return text
+    out = _RESIDUE_MID_RE.sub("", text)
+    out = _LEAD_PUNCT_RE.sub("", out)
+    if not re.search(r"[0-9A-Za-z\u4e00-\u9fff]", out):
+        return ""
+    return out
 
 
 def scrub_think_text(text: str) -> str:
@@ -475,11 +557,27 @@ def scrub_think_text(text: str) -> str:
 
     2026-12-07 追加：英文思考句里复述「系统规则 / 优先级 / 按规则如实答复」的，
     按句删除（见 :data:`_EN_INTERNAL_RULE_RE`）——那不是思考，是内部规则泄露。
+
+    2026-12-09 追加（用户口径「思考过程尽量用中文」）：整片纯英文推理直接丢弃，
+    返回空串；流式侧由 :class:`ThinkJargonSieve` 补一句中文说明。
     """
     if not text:
         return text
     out = strip_internal_jargon(strip_internal_rules(text))
-    return _drop_english_rule_sentences(out)
+    out = _drop_english_rule_sentences(out)
+    out = _tidy_think_residue(out)
+    if _english_only(out):
+        return ""
+    return out
+
+
+# 纯英文思考被丢弃时，思考块里补的一句中文说明（2026-12-09）。
+# 为什么要说明而不是静默丢：思考块整片空着，用户会以为「思考功能坏了」；
+# 说明一句既如实交代，又保持全中文。每轮只发一次（见 ThinkJargonSieve._en_noted）。
+EN_THINK_OMITTED_NOTE = "（模型这一段推理用的是英文，已省略）"
+
+# 非流式路径要用同一个判据决定「要不要补说明」（nodes.py 收口处）
+is_english_only = _english_only
 
 
 class ThinkJargonSieve:
@@ -507,9 +605,34 @@ class ThinkJargonSieve:
     _BOUNDARY = "，,、；;。！？!?\n：:|"
     _SOFT = "。！？!?\n"
     _HOLD_MAX = 40
+    # 思考通道专属：整片纯英文推理要丢（用户口径「思考过程尽量用中文」）。
+    # 正文通道（LiveTextSieve）置 False —— 英文答案不能被当成「英文思考」删掉。
+    _drop_english = True
 
     def __init__(self) -> None:
         self._buf = ""
+        # 纯英文片被丢弃时只补一次说明（2026-12-09）。若模型整轮用英文思考，
+        # 每片都补会让思考块变成一屏重复的同一句话。
+        self._en_noted = False
+
+    def _settle(self, seg: str) -> str:
+        """一片攒够的文本 ⇒ 可下发文本（清洗 + 英文丢弃 + 一次性说明）。"""
+        if not self._drop_english:
+            # 正文通道：口径与 2026-12-06 起一致 —— **绝不因为「是英文」丢正文**
+            # （用户可能本来就用英文提问，全英文答案完全正常）。只清内部术语与
+            # 内部规则复述。
+            return _drop_english_rule_sentences(
+                strip_internal_jargon(strip_internal_rules(seg)))
+        out = scrub_think_text(seg)
+        # 先判英文再判「有没有剩东西」：`scrub_think_text` 内部的英文判据是保守的
+        # （≥12 字母），短尾巴（`not enabled.`，9 字母）会原样返回，这里按本轮
+        # 是否已进入英文模式再判一次。
+        if _english_only(seg, min_letters=3 if self._en_noted else 12):
+            if not self._en_noted:
+                self._en_noted = True
+                return EN_THINK_OMITTED_NOTE
+            return ""
+        return out
 
     def feed(self, piece: str) -> str:
         if not piece:
@@ -530,11 +653,11 @@ class ThinkJargonSieve:
         if cut <= 0:
             return ""
         seg, self._buf = self._buf[:cut], self._buf[cut:]
-        return scrub_think_text(seg)
+        return self._settle(seg)
 
     def finish(self) -> str:
         seg, self._buf = self._buf, ""
-        return scrub_think_text(seg) if seg else ""
+        return self._settle(seg) if seg else ""
 
 
 class LiveTextSieve(ThinkJargonSieve):
@@ -553,6 +676,7 @@ class LiveTextSieve(ThinkJargonSieve):
     _BOUNDARY = "，,、；;。！？!?\n：:"
     _SOFT = "。！？!?\n"
     _HOLD_MAX = 400
+    _drop_english = False
 
 
 # —— 截断收口：去掉末尾写了一半的 Markdown 片段 ——

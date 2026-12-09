@@ -1,6 +1,15 @@
 # -*- coding: utf-8 -*-
 """「回答前先显示分析思路」真机验收：两形态（经典/OA）各验一遍。
 
+★★ 2026-12-09 标注：**本脚本已退役，不要拿它当回归门槛**。
+   「回答思路」块在 2026-12-06 按用户口径删除（见 user-client/index.html 里
+   `thinkSetModel / thinkToWait / thinkToError 三个函数一并退役` 的注释），
+   本脚本的 T2 依赖的 `window.thinkSetModel` 因此不存在 —— 跑起来必然
+   `FAIL OA-HOOK 思路块模型留痕可挂载`，那是**功能已下线**，不是回归。
+   思考通道现在由 `_verify_think_render_mock.py`（渲染+时长）、
+   `_verify_think_dsml_clean.py`（DSML/接口话术）与
+   `agent/tests/test_think_channel_sanitize.py`（清洗口径）守。
+
 判据（全部来自真实 DOM / 页面内函数实调，不放宽、不读后端接口编造）：
   T1 提问后、正文到达前：.think 可见，含「理解角度/关注信息/执行路径」
   T2 run.started 到达时：页面确实把真实模型名写进思路块的目标节点

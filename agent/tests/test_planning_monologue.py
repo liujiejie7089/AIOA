@@ -129,11 +129,18 @@ def _src() -> str:
 
 
 def test_mid_round_planning_goes_to_think_not_body():
-    """中间轮独白：转 think.delta，且 round_text 置空 ⇒ 不进 content_parts。"""
+    """中间轮独白：转 think.delta，且 round_text 置空 ⇒ 不进 content_parts。
+
+    2026-12-09 变更：两条「转进思考过程」的出口（planning_suppressed 分支与
+    `elif calls` 兜底分支）原来**裸发 round_text**，绕过了思考通道的出口清洗 ——
+    真机 chunks=0 时思考块里那几行全是从这里来的，英文/接口话术原样透传。
+    现在必须先过 `scrub_think_text` 再发；断言跟着改成新契约。
+    """
     src = _src()
     assert "planning_suppressed" in src
-    # 有 calls 时走 think.delta 并清空 round_text
-    assert '_emit("think.delta", {"text": round_text})' in src
+    # 有 calls 时走 think.delta（经思考通道清洗）并清空 round_text
+    assert src.count("scrub_think_text(round_text)") >= 2, "两条转思考路径都要过清洗"
+    assert '_emit("think.delta", {"text": _vis})' in src
     assert "round_text = \"\"" in src
     # 且 append 前有 `if round_text:` 守卫（空串不进正文）
     assert "if round_text:\n            content_parts.append(round_text)" in src

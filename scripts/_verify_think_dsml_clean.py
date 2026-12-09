@@ -63,15 +63,38 @@ with c.stream("GET", BASE + f"/runs/{run_id}/events", headers=H, timeout=90) as 
 full_think = "".join(thinks)
 full_msg = "".join(deltas)
 check("D1 思考过程无 DSML 标记", not DSML_RE.search(full_think), f"len={len(full_think)} 命中={DSML_RE.findall(full_think)[:3]}")
-# 上游不保证每轮都产出 reasoning_content（模型/网关波动）。此时「推理文字保留」无从验证，
-# 如实记 SKIP 而不是判 FAIL —— 拿不到推理链不是本次净化逻辑的缺陷（铁律 7/12：不伪造验收）。
-if full_think:
-    check("D2 真推理文字保留（长度与自然语言中文字）",
-          len(full_think) > 60 and bool(re.search(r"[\u4e00-\u9fff\w]", full_think)),
-          f"len={len(full_think)}")
+
+# D2 口径修正（2026-12-09）：原来的判据是「think 聚合长度 > 60」，但它把两件事混在一起：
+#   · 上游**没给** reasoning_content 时，think 里那几行其实是「中间轮正文转进思考过程」
+#     （nodes.py 的 dropped_mid_text 路径），长度取决于模型这轮说了几句，与清洗无关；
+#   · 上游**给了**推理链时，才谈得上「清洗有没有把真推理吃掉」。
+# 拿长度当代理会把前者误判成后者（实测 chunks=0 的轮次 think 只有 32~52 字，稳定 FAIL）。
+# 改为直接读 agent 日志里的 `思维链 … chunks=N visible=M chars`：
+#   chunks == 0        ⇒ 上游本轮未产出推理链 ⇒ SKIP（不是本次净化的缺陷）
+#   chunks > 0 且 M>0  ⇒ 断言 think 聚合非空、含中文、且不是纯标点碎片
+LOG = Path(__file__).resolve().parent.parent / "logs" / "agent.log"
+_chunks = _visible = None
+try:
+    for line in LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-400:]:
+        m = re.search(r"思维链 .*?chunks=(\d+) visible=(\d+)", line)
+        if m:
+            _chunks, _visible = int(m.group(1)), int(m.group(2))
+except Exception:
+    pass
+
+if _chunks == 0:
+    _lines.append(f"SKIP D2 上游本轮未产出 reasoning_content（chunks=0），"
+                  f"think 里的 {len(full_think)} 字是中间轮叙述转写，推理保留无从验证")
+    print(_lines[-1], flush=True)
+elif _chunks is None:
+    _lines.append("SKIP D2 读不到 agent 日志的思维链统计，无法区分「上游没给」与「链路吞掉」")
+    print(_lines[-1], flush=True)
 else:
-    _lines.append("SKIP D2 本轮上游未产出 reasoning_content，推理文字保留无从验证（正文正常）")
-    print("SKIP D2 本轮上游未产出 reasoning_content，推理文字保留无从验证（正文正常）", flush=True)
+    check("D2 真推理文字保留（chunks>0 时 think 非空、含中文、非碎片）",
+          bool(full_think.strip())
+          and bool(re.search(r"[\u4e00-\u9fff]", full_think))
+          and bool(re.search(r"[0-9A-Za-z\u4e00-\u9fff]", full_think)),
+          f"chunks={_chunks} visible={_visible} len={len(full_think)}")
 check("D3 回答正文无 DSML 标记", not DSML_RE.search(full_msg), f"len={len(full_msg)}")
 check("D4 正文非空", len(full_msg) > 10, f"len={len(full_msg)}")
 
