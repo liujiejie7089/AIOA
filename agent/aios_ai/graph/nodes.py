@@ -1342,6 +1342,11 @@ async def agent(state: dict) -> dict:
         _fast_rounds_cap = 2
     _rounds_cap = (_fast_rounds_cap if getattr(_req(state), "thinking", None) is False
                    and _fast_rounds_cap > 0 else MAX_TOOL_ROUNDS)
+    # 深度模式的工具轮上限（2026-12-10 提速旋钮）：0 = 沿用 MAX_TOOL_ROUNDS(4)。
+    # 深度模式原先无上限时，模型可能连查 3~4 轮才动笔 —— 每轮都是「模型 + 工具」两段耗时。
+    if (getattr(_req(state), "thinking", None) is True
+            and int(getattr(settings, "agent_deep_max_tool_rounds", 0) or 0) > 0):
+        _rounds_cap = min(_rounds_cap, int(getattr(settings, "agent_deep_max_tool_rounds", 0)))
     allow_tools = rounds < _rounds_cap and not continuation
     provider = gateway.resolve(req.model_ref, credential=req.model_credential)
     # 与 prepare 同口径：关思考时换非推理模型并下发 thinking=disabled
@@ -1371,6 +1376,11 @@ async def agent(state: dict) -> dict:
         # 2026-12-10：deep 也必须有时限，否则长尾会等满 120s 硬护栏后报错。
         limit = float(getattr(settings, "agent_deep_deadline_seconds", 0) or 0)
         deep_deadline = limit if limit > 0 else 0.0
+        # 推理档位（提速旋钮）：只有模型配置里声明了 reasoning_effort 才下发，
+        # 避免不认识的网关因未知字段 400。留空 = 不下发（现状）。
+        _deep_eff = str(getattr(settings, "agent_deep_reasoning_effort", "") or "").strip()
+        if _deep_eff and getattr(provider, "reasoning_effort", ""):
+            provider = _dc_replace(provider, reasoning_effort=_deep_eff)
     if fast_mode:
         limit = float(getattr(settings, "agent_fast_deadline_seconds", 0) or 0)
         fast_deadline = (clock.started + limit) if limit > 0 else 0.0
@@ -1379,6 +1389,11 @@ async def agent(state: dict) -> dict:
         if getattr(provider, "reasoning_effort", ""):
             provider = _dc_replace(provider, reasoning_effort="low")
     fast_max_tokens = (int(getattr(settings, "agent_fast_max_tokens", 0) or 0) or None) if fast_mode else None
+    # 深度模式也允许给 max_tokens（提速旋钮，0 = 不限 = 现状）。
+    # ★ 只有真的配了值才多传这个参数：既有哨兵用 6 参桩替换 _post_stream，
+    #   无条件多传会直接 TypeError（与 fast_max_tokens 同源约束）。
+    deep_max_tokens = (int(getattr(settings, "agent_deep_max_tokens", 0) or 0) or None) if deep_mode else None
+    _max_tokens_kw = {"max_tokens": fast_max_tokens or deep_max_tokens} if (fast_max_tokens or deep_max_tokens) else {}
 
     # —— 联网搜索轮次上限（2026-12-05 用户要求：最多 3 轮，防无限循环搜索）——
     # 达到上限后**从工具表里摘掉联网搜索工具**（确定性闸，不靠提示词自觉），
@@ -1512,9 +1527,10 @@ async def agent(state: dict) -> dict:
             quality_clean = LiveQualitySieve(enabled=is_data_question(req.text))
             think_chunks = 0     # 上游给了多少片思维链（排障用：区分「上游没给」与「链路丢了」）
             think_visible = 0    # 过筛后真正外发多少字
-            # 只有快速模式才多传 max_tokens：非快速路径的调用签名与改造前**逐字一致**
+            # 只有「配了 max_tokens」才多传这个参数：未配时调用签名与改造前**逐字一致**
             # （既有哨兵用 6 参桩替换 _post_stream，多传一个参数会直接 TypeError）。
-            _fast_kw = {"max_tokens": fast_max_tokens} if fast_max_tokens else {}
+            # 快速模式默认有值（1536）；深度模式默认 0 = 不传（现状）。
+            _fast_kw = _max_tokens_kw
             async for item in _post_stream(http, provider, api_key, messages, use_tools,
                                             temperature, **_fast_kw):
                 # ★ docs/126 §1：取消检查点（模型流分片）—— 用户点停止后不再消费后续分片，
@@ -1748,7 +1764,7 @@ async def agent(state: dict) -> dict:
                 message = {"role": "assistant", "content": "".join(round_parts)}
             round_text = "".join(round_parts)
         else:
-            _fast_kw2 = {"max_tokens": fast_max_tokens} if fast_max_tokens else {}
+            _fast_kw2 = _max_tokens_kw
             message, u = await _post_non_stream(http, provider, api_key, messages, use_tools,
                                                 temperature, **_fast_kw2)
             # 非流式路径同样把思维链透出（否则「关掉流式就没有思考过程」，两形态不一致）

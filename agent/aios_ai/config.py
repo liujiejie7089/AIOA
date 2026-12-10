@@ -85,6 +85,18 @@ class Settings(BaseModel):
     # 到该时限后停止本轮生成、保留已生成正文并收口，不再开新工具轮/补齐轮。
     # 60s 覆盖正常深度问答（实测 30–51s），同时把长尾截在 120s 硬护栏之前。
     agent_deep_deadline_seconds: float = Field(default=60.0, alias="AIOS_DEEP_DEADLINE_SECONDS")
+
+    # ---- 深度模式提速三旋钮（2026-12-10 用户反馈「思考模式太慢」）----
+    # 深度模式原先**三样都没有上限**：max_tokens 不限、工具轮最多 4 轮、推理档位不下发，
+    # 长尾可以跑到 60s 软截止。三个旋钮默认都是「不改变现状」，只有显式配置才生效，
+    # 因此不会影响任何既有行为；给运维留的是「按机器/模型调快」的口子。
+    #   · AIOS_DEEP_MAX_TOKENS      0 = 不限（沿用模型配置）；建议 2500~3500
+    #   · AIOS_DEEP_MAX_TOOL_ROUNDS 0 = 用 MAX_TOOL_ROUNDS(4)；建议 2~3
+    #   · AIOS_DEEP_REASONING_EFFORT "" = 不下发；可填 low / medium / high
+    #     （仅当模型配置里声明了 reasoning_effort 时才下发，避免不认识的网关 400）
+    agent_deep_max_tokens: int = Field(default=0, alias="AIOS_DEEP_MAX_TOKENS")
+    agent_deep_max_tool_rounds: int = Field(default=0, alias="AIOS_DEEP_MAX_TOOL_ROUNDS")
+    agent_deep_reasoning_effort: str = Field(default="", alias="AIOS_DEEP_REASONING_EFFORT")
     # 快速模式最多允许几轮工具调用。
     # ★ 2026-12-09 由 1 改为 2：真机发现「1 轮」会让模型在第二轮**把工具调用写成正文**
     #   （它还想查一次），正文被抑制后只能再补一轮 —— 三轮里有一轮完全白烧。

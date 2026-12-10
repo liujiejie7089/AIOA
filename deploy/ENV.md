@@ -105,6 +105,15 @@ cp deploy/.env.development .env      # 在 .env 里填真实密钥；.env 已被
 | `AGENT_STREAM` / `AGENT_PARALLEL_TOOLS` | 流式 / 并行工具 | `true` | `true` | — |
 | `AGENT_MAX_CONCURRENCY` | agent 并发上限 | `4` | `8`（按容器规格） | — |
 | `AIOS_DEEP_DEADLINE_SECONDS` | 深度思考软截止（秒）；到点停止生成并用快模型兜底，避免 120s 硬护栏报错 | `60` | `60`（想更快可设 `45`） | — |
+| `AIOS_DEEP_MAX_TOKENS` | 深度模式单轮生成上限 | `0`=不限 | `0`；**嫌慢就设 `2500~3500`** | 2026-12-10 新增 |
+| `AIOS_DEEP_MAX_TOOL_ROUNDS` | 深度模式工具轮上限 | `0`=沿用 4 轮 | `0`；**嫌慢就设 `2~3`** | 2026-12-10 新增 |
+| `AIOS_DEEP_REASONING_EFFORT` | 深度模式推理档位 | 空=不下发 | 空；可 `low`（仅模型声明了该字段才下发） | 2026-12-10 新增 |
+
+> **深度模式为什么慢**（2026-12-10 用户反馈）：它原先**三样都没有上限** —— max_tokens 不限、
+> 工具轮最多 4 轮、推理档位不下发，长尾会一直跑到 60s 软截止。上面三个旋钮默认值都是
+> 「不改变现状」，只有显式配置才生效，所以配之前/之后行为可随时回退。
+> 典型提速组合：`AIOS_DEEP_MAX_TOOL_ROUNDS=2` + `AIOS_DEEP_MAX_TOKENS=3000`
+> + `AIOS_DEEP_DEADLINE_SECONDS=45`（**改完 `docker compose up -d agent` 即生效，不用重建镜像**）。
 | `PG_DSN` | agent 直连库（当前未用） | 空 | 空 | ★ |
 
 ### 3.5 模型

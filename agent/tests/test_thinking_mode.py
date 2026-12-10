@@ -323,6 +323,52 @@ def test_header_only_table_is_treated_as_no_output():
     assert _has_header_only_table("| A | B |\n|---|---|\n| 1 | 2 |\n\n| 类别 | 数量 |\n|---|---|")
 
 
+def test_deep_max_tokens_is_passed_only_when_configured(monkeypatch):
+    """深度模式提速旋钮：配了才下发 max_tokens；不配时调用签名与改造前逐字一致。"""
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    monkeypatch.setattr(settings, "agent_deep_max_tokens", 3000, raising=False)
+    seen = {}
+
+    async def fake_stream(http, provider, api_key, messages, tools,
+                          temperature=0.3, max_tokens=None):
+        seen["max_tokens"] = max_tokens
+        yield ("delta", "结论：四川国家级非遗共 153 项。")
+        yield ("done", {"role": "assistant", "content": "结论：四川国家级非遗共 153 项。"}, {})
+
+    ctx = _stub(fake_stream)
+    for c in ctx:
+        c.start()
+    try:
+        asyncio.run(_collect(_req("四川省有哪些国家级非遗代表性项目？", thinking=True)))
+    finally:
+        for c in ctx:
+            c.stop()
+    assert seen["max_tokens"] == 3000
+
+
+def test_deep_max_tokens_absent_by_default(monkeypatch):
+    """不配（默认 0）时**不传** max_tokens —— 6 参哨兵桩不能被多传的参数打爆。"""
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    monkeypatch.setattr(settings, "agent_deep_max_tokens", 0, raising=False)
+    seen = {}
+
+    async def fake_stream(http, provider, api_key, messages, tools,
+                          temperature=0.3, max_tokens=None):
+        seen["max_tokens"] = max_tokens
+        yield ("delta", "结论：四川国家级非遗共 153 项。")
+        yield ("done", {"role": "assistant", "content": "结论：四川国家级非遗共 153 项。"}, {})
+
+    ctx = _stub(fake_stream)
+    for c in ctx:
+        c.start()
+    try:
+        asyncio.run(_collect(_req("四川省有哪些国家级非遗代表性项目？", thinking=True)))
+    finally:
+        for c in ctx:
+            c.stop()
+    assert seen["max_tokens"] is None
+
+
 def test_fast_mode_deadline_falls_back_to_fast_answer(monkeypatch):
     """快速模式到时限且正文没成形 ⇒ 也走快模型兜底，不能只回一句「没有产出可用内容」。
 

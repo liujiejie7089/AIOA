@@ -373,6 +373,14 @@ services:
       # 深思考软截止：到点停止本轮生成、保留/快模型兜底已生成内容，
       # 避免模型长尾直接撞 120s 硬护栏后报「生成失败」。正常深度问答 30–51s 不受影响。
       AIOS_DEEP_DEADLINE_SECONDS: ${AIOS_DEEP_DEADLINE_SECONDS:-60}
+      # ---- 深度模式提速三旋钮（2026-12-10）----
+      # 默认值全部是「不改变现状」：0/空 = 不限/不下发，只有显式配置才生效。
+      #   MAX_TOKENS      0=不限；建议 2500~3500（深度模式原先无上限，长尾会跑到软截止）
+      #   MAX_TOOL_ROUNDS 0=沿用 4 轮；建议 2~3（每轮都是「模型 + 工具」两段耗时）
+      #   REASONING_EFFORT 空=不下发；可填 low/medium/high（仅模型声明了该字段才下发）
+      AIOS_DEEP_MAX_TOKENS: ${AIOS_DEEP_MAX_TOKENS:-0}
+      AIOS_DEEP_MAX_TOOL_ROUNDS: ${AIOS_DEEP_MAX_TOOL_ROUNDS:-0}
+      AIOS_DEEP_REASONING_EFFORT: ${AIOS_DEEP_REASONING_EFFORT:-}
       AIOS_FAST_MAX_TOOL_ROUNDS: ${AIOS_FAST_MAX_TOOL_ROUNDS:-2}
       AIOS_FAST_MAX_TOKENS: ${AIOS_FAST_MAX_TOKENS:-1536}
       # 快速模式固定用哪个模型（留空 = 按路由自动选）。config.py 按 alias 读它，
