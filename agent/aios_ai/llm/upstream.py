@@ -132,10 +132,28 @@ def _sampling_params(provider, temperature: float, max_tokens: int | None = None
     if fp:
         body["frequency_penalty"] = fp
     # 推理档位：显式传参优先，否则用模型配置里的值；都没有就不下发。
+    # ★ 2026-12-11：下发前按 `_supports_reasoning_effort` 收窄 —— 显式配了
+    #   `AIOS_DEEP_REASONING_EFFORT` 时不再要求模型配置先声明该字段（否则旋钮恒空转），
+    #   但仍不允许对不认这个字段的网关下发（会 400）。
     effort = reasoning_effort if reasoning_effort is not None else getattr(provider, "reasoning_effort", "")
-    if effort:
+    if effort and _supports_reasoning_effort(provider):
         body["reasoning_effort"] = str(effort)
     return body
+
+
+def _supports_reasoning_effort(provider) -> bool:
+    """这个网关认不认 `reasoning_effort`（下发前必须判，否则不认识的网关直接 400）。
+
+    两条判据任一成立即可：
+      1. 管理端在模型配置里**显式声明**过该字段 ⇒ 网关认（那是运营的判断）；
+      2. base_url 指向 DeepSeek —— 官方文档明确支持 `reasoning_effort: low/high/max`
+         且**默认 high**（https://api-docs.deepseek.com/guides/thinking_mode）。
+         注意：DeepSeek 思考模式**不支持** temperature / presence_penalty /
+         frequency_penalty（传了不报错但不生效），故压 effort 是它唯一的官方提速手段。
+    """
+    if str(getattr(provider, "reasoning_effort", "") or "").strip():
+        return True
+    return "deepseek" in str(getattr(provider, "base_url", "") or "").lower()
 
 
 def _thinking_off_params(provider) -> dict:

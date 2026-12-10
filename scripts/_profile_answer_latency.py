@@ -88,6 +88,7 @@ def main() -> int:
     marks: dict[str, tuple[float, str]] = {}   # 事件名 → (首次到达秒, 摘要)
     counts: dict[str, int] = {}
     completed = ""
+    usage: dict = {}
     # 思考片按「工具调用之前 / 之后」分两桶：最终轮思考是深度模式最大的一段开销，
     # 只有分开统计才知道该压哪一段（2026-12-11 剖析）。
     think_pre: list[str] = []
@@ -128,6 +129,7 @@ def main() -> int:
                 mark("message.delta 首片（正文 TTFB）", _text_of(obj)[:40])
             elif etype == "message.completed":
                 completed = _text_of(obj)
+                usage = obj.get("usage") or (obj.get("data") or {}).get("usage") or {}
                 mark("message.completed", f"{len(completed)} 字")
             elif etype == "run.completed":
                 mark("run.completed")
@@ -149,6 +151,8 @@ def main() -> int:
     for kind, (sec, note) in sorted(marks.items(), key=lambda kv: kv[1][0]):
         print(f"  {sec:7.2f}s  {kind:<34} x{counts[kind]:<5} {note}")
     print(f"\n总耗时 {total:.2f}s")
+    if usage:
+        print(f"usage（跨轮累加）：{json.dumps(usage, ensure_ascii=False)}")
 
     pre = "".join(think_pre).strip()
     post = "".join(think_post).strip()

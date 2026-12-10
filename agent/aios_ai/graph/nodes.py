@@ -1377,10 +1377,16 @@ async def agent(state: dict) -> dict:
         # 2026-12-10：deep 也必须有时限，否则长尾会等满 120s 硬护栏后报错。
         limit = float(getattr(settings, "agent_deep_deadline_seconds", 0) or 0)
         deep_deadline = limit if limit > 0 else 0.0
-        # 推理档位（提速旋钮）：只有模型配置里声明了 reasoning_effort 才下发，
-        # 避免不认识的网关因未知字段 400。留空 = 不下发（现状）。
+        # 推理档位（提速旋钮）：**显式配了就下发**，不再要求模型配置里先声明该字段。
+        # ★ 2026-12-11 修正：旧条件 `and getattr(provider, "reasoning_effort", "")`
+        #   让这个旋钮**恒为空转** —— Java 下发的 providers 里没有 reasoning_effort 字段，
+        #   设了 env 也不生效。实测工坊分布一题 77.5s 里 69.8s 是最终轮思考（7338 字）。
+        #   DeepSeek 官方文档明确支持 `reasoning_effort: low/high/max`，**默认 high**
+        #   （https://api-docs.deepseek.com/guides/thinking_mode）⇒ 压到 low 是官方手段。
+        #   其它厂商不认这个字段会 400，故由 `upstream._supports_reasoning_effort`
+        #   按 base_url 收窄（与 `_thinking_off_params` 同一策略），不在这里判。
         _deep_eff = str(getattr(settings, "agent_deep_reasoning_effort", "") or "").strip()
-        if _deep_eff and getattr(provider, "reasoning_effort", ""):
+        if _deep_eff:
             provider = _dc_replace(provider, reasoning_effort=_deep_eff)
     if fast_mode:
         limit = float(getattr(settings, "agent_fast_deadline_seconds", 0) or 0)
