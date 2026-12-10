@@ -37,7 +37,7 @@ from aios_ai.graph.answer_sanitize import (
     strip_internal_jargon, strip_internal_rules, strip_leading_narration,
     strip_delivery_meta, strip_process_recap, trim_truncated_tail,
     drop_repeated_blocks, trim_dangling_sentence, drop_placeholder_table,
-    drop_constant_example_column)
+    drop_constant_example_column, drop_multi_question_preamble)
 from aios_ai.graph.answer_quality import LiveQualitySieve, enforce, is_data_question
 from aios_ai.graph.dsml_sieve import DsmlThinkSieve, strip_dsml
 from aios_ai.guard import WallClock, check_text_len
@@ -2535,7 +2535,11 @@ async def finalize(state: dict) -> dict:
         for _fn, _what in (
                 (trim_dangling_sentence, "截断残句"),
                 (drop_placeholder_table, "全占位表格"),
-                (drop_constant_example_column, "举例列全列同值")):
+                (drop_constant_example_column, "举例列全列同值"),
+                # ⑥ 2026-12-10 用户截图：多轮里答成上一轮的问题，开头写「两个问题的数据
+                #    都已拿到，分别作答。」。源头已加【只回答本轮问题】硬规则，这里兜底删掉
+                #    这类跨问题措辞，至少不让用户看到「两个问题」这种明显错误。
+                (drop_multi_question_preamble, "跨问题措辞")):
             _out = _fn(content)
             if _out != content:
                 logger.warning("run 收口时发现%s ⇒ 已清理（%d → %d 字）",

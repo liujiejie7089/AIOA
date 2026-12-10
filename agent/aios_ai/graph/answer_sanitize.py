@@ -1316,6 +1316,31 @@ def _is_table_row(line: str) -> bool:
     return s.startswith("|") and s.count("|") >= 2
 
 
+# —— 跨问题措辞清洗（2026-12-10 用户截图）——
+# 真机：多轮对话里问「各市州传承人数量前 10 名」，模型答的是上一轮的「工坊市州分布」，
+# 开头还写「两个问题的数据都已拿到，分别作答。」—— 它把历史里的旧问题当成了本轮任务。
+# 源头已加【只回答本轮问题】硬规则（builder.py）；这里是出口兜底：
+# 这类措辞是「答错问题」的可观测信号，删掉至少不让用户看到「两个问题」这种明显错误。
+# 只删**整句**，且只认下面这些明确信号词，宁漏勿误删。
+_MULTI_QUESTION_SIGNALS = (
+    "两个问题", "三个问题", "多个问题", "这两个问题", "这三个问题", "两个方面的数据",
+    "分别作答", "分别回答", "先回答上一个", "先回答之前", "关于你之前问的", "关于你前面问的",
+)
+
+
+def drop_multi_question_preamble(text: str) -> str:
+    """删除「把历史问题当本轮任务」时冒出来的跨问题措辞（整句删）。
+
+    判据刻意保守：只有句子里出现 :data:`_MULTI_QUESTION_SIGNALS` 里的明确信号词才删，
+    「两个问题」以外的正常表述（如「这个问题分两点」）一律不动。
+    """
+    if not text or not any(sig in text for sig in _MULTI_QUESTION_SIGNALS):
+        return text
+    parts = re.split(r"(?<=[。！？!?\n])", text)
+    kept = [p for p in parts if not any(sig in p for sig in _MULTI_QUESTION_SIGNALS)]
+    return "".join(kept)
+
+
 # —— 思考通道的表格抑制（2026-12-10 用户截图）——
 # 真机现象：「思考过程」块里出现一屏裸表格源码，且**全部挤在一行**：
 #   `| 类别 | 数量 | 代表项目 ||---|---|| 传统技艺 | 38 | 藏族碉楼营造技艺 || ...`

@@ -374,3 +374,79 @@ def test_body_sieve_keeps_tables():
     out += sieve.finish()
     assert "| 类别 | 数量 |" in out, out
     assert "| 传统技艺 | 38 |" in out, out
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-10 用户截图：多轮里答成上一轮的问题（问传承人答工坊）
+# ---------------------------------------------------------------------------
+from aios_ai.graph.answer_sanitize import drop_multi_question_preamble  # noqa: E402
+
+
+def test_multi_question_preamble_is_removed():
+    """「两个问题的数据都已拿到，分别作答。」必须整句删掉。"""
+    text = "两个问题的数据都已拿到，分别作答。\n\n一、四川非遗工坊市州分布（按数量降序）"
+    out = drop_multi_question_preamble(text)
+    assert "两个问题" not in out, out
+    assert "分别作答" not in out, out
+    # 真正的答案内容不能跟着丢
+    assert "四川非遗工坊市州分布" in out, out
+
+
+def test_normal_text_is_never_touched():
+    """正常表述一律逐字不变（宁漏勿误删）。"""
+    for text in (
+        "这个问题分两点回答。",
+        "两个市州的传承人数量分别是 263 和 192。",
+        "四川共 153 项国家级非遗项目。",
+        "数据来自两个来源：非遗数据库与知识库。",
+    ):
+        assert drop_multi_question_preamble(text) == text, text
+
+
+def test_only_the_offending_sentence_is_removed():
+    """同一段里其它句子必须保留。"""
+    text = "两个问题的数据都已拿到。全省合计 1532 人。传承人最多的是甘孜州。"
+    out = drop_multi_question_preamble(text)
+    assert "全省合计 1532 人。" in out, out
+    assert "传承人最多的是甘孜州。" in out, out
+    assert "两个问题" not in out, out
+
+
+# ---------------------------------------------------------------------------
+# 提示词：只答本轮问题 + 三处规则冲突已消解
+# ---------------------------------------------------------------------------
+from aios_ai.contracts import RunRequest, UserContext  # noqa: E402
+from aios_ai.prompt import builder  # noqa: E402
+
+
+def _system(thinking=None, text="四川非遗工坊分布如何？"):
+    req = RunRequest(run_id="r1", conversation_id=1, text=text,
+                     user_context=UserContext(user_id=1, tenant_id=1),
+                     thinking=thinking)
+    return builder.build_messages(req)[0]["content"]
+
+
+def test_prompt_requires_answering_only_current_question():
+    sys = _system()
+    assert "只回答本轮问题" in sys
+    assert "历史里问过的问题一律不再回答" in sys
+    assert "两个问题的数据都已拿到" in sys          # 反例写进提示词，模型认得
+
+
+def test_fast_mode_no_longer_forbids_tables():
+    """★ 回归保护：快速模式曾写「不要输出大表格」，与「统计类必须用表格」直接对撞。"""
+    fast = _system(thinking=False)
+    assert "必须给出表格" in fast
+    assert "不要输出大表格" not in fast
+
+
+def test_fast_mode_drops_the_useless_thinking_hint():
+    """原第 7 条要求模型自己加「此问题开启思考可获得更完整分析」——状态说明，已删。"""
+    fast = _system(thinking=False)
+    assert "此问题开启思考可获得更完整分析" not in fast
+
+
+def test_six_section_structure_is_disabled_in_fast_mode():
+    """六段结构与快速模式「不超过 3 段」冲突，提示词必须写明以快速模式为准。"""
+    fast = _system(thinking=False)
+    assert "不要套这六段" in fast
