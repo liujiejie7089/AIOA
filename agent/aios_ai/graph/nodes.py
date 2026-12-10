@@ -73,6 +73,39 @@ _DEEP_GRACE_SECONDS = 15.0
 _IMAGE_INTENT_RE = re.compile(r"图片|照片|配图|图像|贴图|看看长什么样|找几张图")
 _MD_IMG_URL_RE = re.compile(r"!\[[^\]\n]*\]\(\s*(https?://[^\s)]+|/[^\s)]+)\s*\)")
 
+# Markdown 表格的分隔行：`|---|---|` / `| :--- | ---: |`
+_TABLE_SEP_RE = re.compile(r"^\|[\s:|-]+\|$")
+
+
+def _has_header_only_table(text: str) -> bool:
+    """文本里是否存在「只有表头 + 分隔行、零数据行」的表格。
+
+    2026-12-10 真机（H5 快捷问「请用一张表汇总…」）：到时限时模型只写出了表头和分隔线，
+    `trim_truncated_tail` 剪掉半截行后剩下 `| 类别 | 数量 |` + `|---|---|`。
+    这种内容 `_kept` **非空**，所以原先的「无正文 ⇒ 快模型兜底」不会触发；
+    而前端对零数据行的表会渲染成「本轮只列出了表头，没有取得可展示的数据。」
+    —— 用户看到的是一句抱怨，不是他要的表。判定口径必须与前端一致（零数据行才算空）。
+    """
+    if not text or "|" not in text:
+        return False
+    lines = [ln.strip() for ln in text.split("\n")]
+    i, n = 0, len(lines)
+    while i < n:
+        if lines[i].startswith("|"):
+            j = i
+            while j < n and lines[j].startswith("|"):
+                j += 1
+            block = [x for x in lines[i:j] if x]
+            sep_at = next((k for k, x in enumerate(block)
+                           if _TABLE_SEP_RE.match(x)), -1)
+            if sep_at >= 0 and len(block) - sep_at - 1 <= 0:
+                return True
+            i = j
+        else:
+            i += 1
+    return False
+
+
 
 def _collect_image_items(value: Any, out: list[dict] | None = None) -> list[dict]:
     """收集「图片地址 + 所属名称」，供补图时写有意义的 alt（`![锅庄舞](url)`）。
@@ -1633,7 +1666,9 @@ async def agent(state: dict) -> dict:
                 # 不能只留一个标注——那等于给了个空答案。
                 _kept = "".join(round_parts).strip()
                 _rescued = False   # 是否由「快模型兜底」产出了完整答案（决定要不要贴「已简化」标注）
-                if (deep_truncated or fast_truncated) and not _kept:
+                # ★ 2026-12-10：判定从「没有正文」扩到「只剩表头」——见 _has_header_only_table。
+                if (deep_truncated or fast_truncated) and (not _kept
+                                                           or _has_header_only_table(_kept)):
                     # 到时限仍没有正文：用快模型基于已有工具结果补一段可用答案，
                     # 避免用户只看到「没有产出可用内容」。
                     #
@@ -1666,7 +1701,7 @@ async def agent(state: dict) -> dict:
                                        req.run_id, "深度" if deep_truncated else "快速",
                                        str(exc)[:300])
                         _fast_body = ""
-                    if _fast_body:
+                    if _fast_body and not _has_header_only_table(_fast_body):
                         logger.info("run %s: %s时限无正文 ⇒ 快模型兜底产出 %d 字",
                                     req.run_id, "深度" if deep_truncated else "快速",
                                     len(_fast_body))
@@ -1674,6 +1709,15 @@ async def agent(state: dict) -> dict:
                         _kept = _fast_body
                         _rescued = True
                         _emit("message.delta", {"text": _fast_body})
+                    elif _fast_body:
+                        # 兜底模型自己也只写了表头：不能把它当成「有产出」交给前端
+                        # （前端会渲染成「本轮只列出了表头」），按失败处理。
+                        logger.warning("run %s: 快模型兜底只产出了表头（无数据行）⇒ 按无产出处理",
+                                       req.run_id)
+                # 兜底没成功、而 _kept 只是表头 ⇒ 前端会渲染成「本轮只列出了表头」，
+                # 那句话对用户毫无用处；按无产出处理，走下面的兜底文案。
+                if not _rescued and _kept and _has_header_only_table(_kept):
+                    _kept = ""
                 if not _kept or (len(_kept) < 10 and _kept[-1] not in "。！？!?."):
                     _has_imgs = bool(state.get("tool_image_urls")) and bool(
                         _IMAGE_INTENT_RE.search(req.text or ""))

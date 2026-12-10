@@ -308,6 +308,21 @@ def test_deep_mode_deadline_falls_back_to_fast_answer(monkeypatch):
     assert "已到思考时限" not in done["content"]
 
 
+def test_header_only_table_is_treated_as_no_output():
+    """只有表头、零数据行的表格 = 没产出（前端会渲染成「本轮只列出了表头」）。"""
+    from aios_ai.graph.nodes import _has_header_only_table
+
+    assert _has_header_only_table("| 类别 | 数量 |\n|---|---|")
+    assert _has_header_only_table("结论先行。\n\n| 类别 | 数量 |\n| :--- | ---: |")
+    # 有数据行的表不算
+    assert not _has_header_only_table("| 类别 | 数量 |\n|---|---|\n| 传统技艺 | 38 |")
+    # 纯正文 / 没有表格
+    assert not _has_header_only_table("四川省国家级非遗共 153 项。")
+    assert not _has_header_only_table("")
+    # 两张表：一张有数据、一张只有表头 ⇒ 仍然算「有残表」
+    assert _has_header_only_table("| A | B |\n|---|---|\n| 1 | 2 |\n\n| 类别 | 数量 |\n|---|---|")
+
+
 def test_fast_mode_deadline_falls_back_to_fast_answer(monkeypatch):
     """快速模式到时限且正文没成形 ⇒ 也走快模型兜底，不能只回一句「没有产出可用内容」。
 

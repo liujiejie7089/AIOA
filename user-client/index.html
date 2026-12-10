@@ -8809,9 +8809,38 @@ function chartDetect(rows, sep, splitRow, ctxBefore, fullText){
   }
   if(!title) title = (head[0] || '分类') + ' · ' + (head[valCol] || '数值');
 
+  /* ★ 2026-12-10 用户口径：**不要「见到数值列就画图」** —— 表格本身就是合格的回答形式，
+     上一版把任何「首列分类 + 某列纯数值」的表都换成 SVG 图、并把原表折叠进 <details>，
+     结果「之前优化好的表格版式」在页面上消失了（用户原话：格式没显示出来）。
+     现在只有两种情况才画图：
+       ① 显式要图：问题/正文里出现「柱状图/饼图/图表/可视化/趋势」等词；
+       ② 纯分布/排名：只有 1 个数值列且其余列也全是数值（没有备注/说明文字列）、
+          类目 3~12 个、类目名 ≤8 字、数值列表头像「数量/家/项/人/占比/金额」这类度量。
+     名单表、字段说明表、多指标表、带备注的表一律保留表格。 */
+  var explicit = /(柱状图|柱形图|条形图|饼图|饼状图|环形图|折线图|趋势图|图表|可视化|图示|bar\s*chart|pie\s*chart|line\s*chart)/i.test(ft);
+  if(!explicit){
+    if(dataRows.length < 3 || dataRows.length > 12) return null;
+    // 其余列必须也全是数值 —— 「带备注/说明的表」画成图等于把文字列丢了
+    for(var c2 = 1; c2 < ncol; c2++){
+      if(c2 === valCol) continue;
+      for(var i2 = 0; i2 < dataRows.length; i2++){
+        if(chartNum(dataRows[i2][c2]) === null) return null;
+      }
+    }
+    // 类目名要短：项目名/人名/保护区全称画成柱状图只会糊成一片
+    for(var k2 = 0; k2 < dataRows.length; k2++){
+      var lb = ansPlainText(dataRows[k2][0]);
+      if(lb && lb.length > 8) return null;
+    }
+    // 数值列表头必须像「度量」，不是「序号/级别/编号」这类
+    var vh = ansPlainText(head[valCol] || '');
+    if(!/(数量|个数|家|项|人|条|件|次|部|场|占比|比例|百分比|%|金额|销售额|总数|合计|数)/.test(vh)) return null;
+  }
+
   return {
     type: type, cats: cats, vals: vals,
-    catHead: head[0] || '类别', valHead: head[valCol] || '数值', title: title.slice(0,44)
+    catHead: head[0] || '类别', valHead: head[valCol] || '数值', title: title.slice(0,44),
+    explicit: explicit
   };
 }
 
@@ -9067,9 +9096,13 @@ function chartWrap(spec, tableHtml){
   var axis = spec.type === 'pie'
     ? esc(spec.valHead) + ' 构成 · 共 ' + spec.cats.length + ' 类'
     : '横轴：' + esc(spec.catHead) + '　纵轴：' + esc(spec.valHead);
+  /* ★ 2026-12-10：用户明确要图时原表折叠（他要看的是图）；
+     图是**推断**出来的（用户没点名要图）时原表默认展开 —— 表格才是数据本体，
+     不能因为多画了一张图就把优化好的表格版式藏起来。 */
+  var open = spec.explicit ? '' : ' open';
   return '<div class="ans-chart"><div class="ans-chart-title">' + esc(spec.title) + '</div>' +
     '<div class="ans-chart-sub">' + axis + '</div>' + svg +
-    '<details><summary>查看原始数据</summary>' + tableHtml + '</details></div>';
+    '<details' + open + '><summary>查看原始数据</summary>' + tableHtml + '</details></div>';
 }
 
 /* ===== 思考模式（2026-11-27 用户要求「用户端问答，打开思考模式」）=====
