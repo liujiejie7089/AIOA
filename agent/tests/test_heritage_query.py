@@ -165,11 +165,21 @@ def test_city_short_name_normalized_to_upstream_official_name():
 
 
 def test_level_question_also_fetches_category_stats():
-    """宽泛「按类别」问题：一次工具调用就带上门类统计，避免模型再单独调一次。"""
+    """宽泛「按类别」问题：一次工具调用就带上门类统计，避免模型再单独调一次。
+
+    ★ 2026-12-10 P0 起多一步 categoryExample：project_list_by_area 的行**没有门类字段**，
+    而 project_type_data 只给「门类 + 数量」，两者无法关联 ⇒ 模型只能猜「哪个项目属于
+    哪个门类」，猜不出来就把同一行复制到所有行（用户截图：8 行代表项目全是「藏族唐卡」）。
+    故补一步带门类字段的 nmch 明细，把「门类 → 真实项目」的映射交给代码合成。
+    """
     plan = hq.build_plan({"level": "country"})
-    assert [s["purpose"] for s in plan] == ["project", "levelCount", "categoryCount"]
+    assert [s["purpose"] for s in plan] == [
+        "project", "levelCount", "categoryCount", "categoryExample"]
     assert plan[2]["tool"] == "mcp__scfy__project_type_data"
     assert plan[2]["args"]["level"] == "country"
+    # 该接口 area 必填，全省必须显式传「四川省」（不传静默返回 0 条）
+    assert plan[3]["tool"] == "mcp__scfy__nmch_project_type_circular_info_list"
+    assert plan[3]["args"]["area"] == "四川省"
 
 
 def test_empty_filters_still_yield_one_list_call():
@@ -373,7 +383,8 @@ def test_one_step_exception_does_not_kill_other_results():
 
     out = asyncio.run(hq.invoke(filters, invoke_fn=invoke_fn))
     assert out["ok"] is True, out
-    assert count == 3, "项目搜索 + 级别统计 + 门类统计三步都执行；单步异常不拖垮其余"
+    # 2026-12-10 P0 起是 4 步（多了 categoryExample 的门类→项目映射）
+    assert count == 4, "项目搜索 + 级别统计 + 门类统计 + 门类映射四步都执行；单步异常不拖垮其余"
     assert any("调用失败" in w for w in out["warnings"])
     assert any("蜀锦织造技艺" in str(r) for r in out["results"])
 
@@ -411,3 +422,38 @@ def test_web_good_results_still_return_web_fallback():
     out = run({"projectName": "蜀锦"}, {}, search_fn=good)
     assert out["mode"] == "web_fallback", out
     assert out["relevance"]["verdict"] == "good"
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-10 P0：门类 → 真实代表项目的确定性聚合
+# ---------------------------------------------------------------------------
+def test_category_aggregates_pair_authoritative_count_with_real_example():
+    """count 来自门类统计接口（权威），example 来自带门类字段的明细（真实）。
+
+    真机缺陷：project_list_by_area 的行没有门类字段，模型只能猜项目属于哪个门类，
+    猜不出就复制同一行（8 行代表项目全是「藏族唐卡」）。聚合由代码合成后，
+    模型照抄即可。
+    """
+    agg = hq._build_category_aggregates(
+        {"data": [{"name": "传统技艺", "value": 38},
+                  {"name": "传统美术", "value": 25},
+                  {"name": "民俗", "value": 16}]},
+        {"传统技艺": ["蜀锦织造技艺", "成都漆艺"],
+         "传统美术": ["藏族唐卡（郎卡杰唐卡）"],
+         "民俗": []})
+    assert agg is not None
+    items = agg["byCategory"]
+    # 按数量降序（模型不必自己排，也不许排错）
+    assert [i["category"] for i in items] == ["传统技艺", "传统美术", "民俗"]
+    assert items[0]["count"] == 38 and items[0]["example"] == "蜀锦织造技艺"
+    assert items[0]["exampleCount"] == 2
+    assert items[1]["example"] == "藏族唐卡（郎卡杰唐卡）"
+    # 没有明细的门类：example 留空但**不丢这一行**（用户问到的维度必须有交代）
+    assert items[2]["category"] == "民俗" and items[2]["example"] == ""
+    assert "不要自己从项目清单里挑" in agg["note"]
+
+
+def test_category_aggregates_none_without_examples():
+    """没拿到门类映射就不给聚合块 —— 宁可不给，也绝不让模型自己猜。"""
+    assert hq._build_category_aggregates({"data": [{"name": "传统技艺", "value": 38}]}, {}) is None
+    assert hq._build_category_aggregates(None, {"传统技艺": ["蜀锦"]}) is None

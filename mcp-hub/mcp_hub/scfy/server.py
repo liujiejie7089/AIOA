@@ -24,6 +24,7 @@ import logging
 import os
 import re
 import time
+import asyncio
 from typing import Annotated, Any
 
 import httpx
@@ -764,9 +765,103 @@ async def _hint_city_total(data: Any, kwargs: dict, base_override: "str | None")
     return extra
 
 
+async def _hint_category_example(data: Any, kwargs: dict, base_override: "str | None") -> dict:
+    """给「按门类的项目数量」补上每个门类**真实存在**的一个代表项目。
+
+    ★ 2026-12-10 用户截图（数据错乱）：「代表项目」列 8 行全是「藏族唐卡」——
+    那是**传统美术**那一行的值被复制到了所有行。
+
+    根因是数据源缺一块拼图，不是模型笨：
+      · ``project_list_by_area`` 返回的行只有 project_base_id / project_name /
+        project_level / level_name **四个字段，没有门类**；
+      · 本接口（``project_type_data``）只给「门类 + 数量」。
+    两者**无法关联** ⇒ 模型只能猜「哪个项目属于哪个门类」，猜不出来就复制同一行。
+
+    这里用唯一带门类字段（``name_``）的 ``nmch_project_type_circular_info_list``
+    补上映射，代表项目由代码确定性选取。挂在本接口而不是 agent 侧，是因为真机实测
+    模型会**直接调本接口绕过编排工具** —— 纠偏必须落在数据离开 hub 的这一跳。
+
+    该接口 area 必填，全省要显式传「四川省」（不传静默返回 0 条，不报错）。
+    """
+    if not isinstance(data, dict):
+        return {}
+    rows = data.get("data")
+    if not isinstance(rows, list) or not rows:
+        return {}
+    try:
+        # 并发扫前 3 页：只扫第 1 页时曲艺/民俗等小门类可能一条都没有（实测 8/10），
+        # 缺的那两行会逼模型回到「自己猜」的老路。3 页 ×100 条足以覆盖十大门类。
+        pages = await asyncio.gather(*[
+            _call("nmch_project_type_circular_info_list",
+                  _base_override=base_override,
+                  area="四川省", pageNum=p, pageSize=100)
+            for p in (1, 2, 3)
+        ], return_exceptions=True)
+    except Exception as exc:        # noqa: BLE001 —— 纠偏失败不能影响主结果
+        logger.warning("scfy 取门类代表项目失败（%s）：%s", "project_type_data", exc)
+        return {}
+    items: list = []
+    for res in pages:
+        if isinstance(res, Exception) or not isinstance(res, dict):
+            continue
+        detail = res.get("data")
+        page_items = detail.get("data") if isinstance(detail, dict) else None
+        if isinstance(page_items, list):
+            items.extend(page_items)
+    if not items:
+        return {}
+
+    examples: dict[str, list[str]] = {}
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        cat = str(it.get("name_") or "").strip()
+        name = str(it.get("project_name") or "").strip()
+        if not cat or not name:
+            continue
+        bucket = examples.setdefault(cat, [])
+        if name not in bucket:
+            bucket.append(name)
+
+    enriched: list[dict] = []
+    filled = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            enriched.append(row)
+            continue
+        cat = str(row.get("name") or row.get("name_") or "").strip()
+        names = examples.get(cat) or []
+        new_row = dict(row)
+        if names:
+            new_row["example"] = names[0]
+            new_row["exampleCount"] = len(names)
+            filled += 1
+        else:
+            new_row["example"] = ""
+            new_row["exampleCount"] = 0
+        enriched.append(new_row)
+    if not filled:
+        return {}
+
+    new_data = dict(data)
+    new_data["data"] = enriched
+    return {
+        "data": new_data,
+        "notice": (
+            f"已为 {filled}/{len(enriched)} 个门类补上 example（该门类真实存在的一个项目名，"
+            f"由系统从项目明细中确定性选取）。回答「每类举一个代表项目」请**直接引用 example**，"
+            f"**不要自己从项目清单里挑，也不要把同一项目填到多个门类** —— "
+            f"项目清单接口返回的行没有门类字段，模型自行匹配必然出错。"
+        ),
+    }
+
+
 # 出口纠偏挂钩：endpoint_id -> async (data, kwargs, base_override) -> dict
 # 只挂「会导致用户拿到错数」的接口，别把这里变成通用后处理层。
-_POST_HINTS = {"inheritor_count_by_area": _hint_city_total}
+_POST_HINTS = {
+    "inheritor_count_by_area": _hint_city_total,
+    "project_type_data": _hint_category_example,
+}
 
 
 async def _call(endpoint_id: str, _base_override: "str | None" = None,

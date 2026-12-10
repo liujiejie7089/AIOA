@@ -96,7 +96,9 @@ _LEVEL_LABELS = {
     "un": ("联合国", "教科文"), "country": ("国家级", "国家"),
     "province": ("省级", "省"), "city": ("市级", "市"), "county": ("区县级", "县级"),
 }
-_MAX_CALLS = 4
+# ★ 2026-12-10 P0：由 4 提到 5 —— 新增的 categoryExample（门类→真实项目映射）
+# 排在 plan 末尾，4 的上限会把它截掉，聚合就永远拿不到代表项目。
+_MAX_CALLS = 5
 # 分页搜索一次多取一些候选（hub 上限 50），供本地级别/门类/时间二次过滤后再截到 limit。
 _SEARCH_FETCH = 50
 
@@ -128,7 +130,9 @@ def _upstream_list(payload: dict) -> list:
     if isinstance(data, list):
         return [x for x in data if isinstance(x, dict)]
     if isinstance(data, dict):
-        for key in ("dataList", "list", "records", "items", "listData"):
+        # ★ 2026-12-10：`nmch_project_type_circular_info_list` 的行数组就放在
+        #   `data.data` 下（不是 dataList）—— 不加这个键，P0 拿到的映射恒为空。
+        for key in ("dataList", "list", "records", "items", "listData", "data"):
             v = data.get(key)
             if isinstance(v, list):
                 return [x for x in v if isinstance(x, dict)]
@@ -225,6 +229,18 @@ def build_plan(filters: dict) -> list[dict]:
         plan.append({"tool": "mcp__scfy__project_type_data",
                      "args": {"level": _category_level or "country"},
                      "purpose": "categoryCount"})
+        # ★ 2026-12-10 P0：同时取「门类 → 真实项目」的映射，让代码自己挑代表项目。
+        #   真机缺陷（用户截图）：`project_list_by_area` 返回的行只有
+        #   project_base_id / project_name / project_level / level_name **四个字段，
+        #   没有门类**；而 `project_type_data` 只给「门类 + 数量」。两者无法关联 ⇒
+        #   模型只能**猜**哪个项目属于哪个门类，猜不出来就把同一行复制到所有行
+        #   （截图里 8 行「代表项目」全是「藏族唐卡」—— 那是传统美术那一行的值）。
+        #   `nmch_project_type_circular_info_list` 是唯一带 `name_`（门类）字段的
+        #   项目明细接口，用它做映射，代表项目由代码确定性选取，不交给模型。
+        #   注意该接口 **area 必填**，全省要显式传「四川省」（不传静默返回 0 条）。
+        plan.append({"tool": "mcp__scfy__nmch_project_type_circular_info_list",
+                     "args": {"area": area or "四川省", "pageNum": 1, "pageSize": 100},
+                     "purpose": "categoryExample"})
     if filters.get("timeRange"):
         t = str(filters["timeRange"]).strip()
         if re.fullmatch(r"20\d{2}", t):
@@ -261,6 +277,63 @@ def _match_time(row: dict, time_range: str) -> bool:
     return needle in _text(blob) if needle else True
 
 
+def _build_category_aggregates(category_count: Any,
+                               examples: dict[str, list[str]]) -> dict | None:
+    """把「门类 + 权威计数」与「门类 → 真实项目」合成一张**确定性**聚合表。
+
+    为什么必须由代码合成（2026-12-10 P0）：
+      · ``project_type_data`` 只给 ``[{name: 门类, value: 数量}]``；
+      · ``project_list_by_area`` 的行**没有门类字段**；
+      两者无法关联，模型只能猜「哪个项目属于哪个门类」—— 猜不出来就把同一行复制到
+      所有行（用户截图：8 行代表项目全是「藏族唐卡」）。这里用唯一带门类字段的
+      ``nmch_project_type_circular_info_list`` 补上映射，代表项目由代码选取。
+
+    返回的每一项都带 ``example``（该门类真实存在的一个项目名）与 ``exampleCount``
+    （本次扫描到的该门类项目数），模型照抄即可，**不需要也不应该自己挑**。
+    """
+    if not category_count or not examples:
+        return None
+    rows: list[dict] = []
+    if isinstance(category_count, dict):
+        for key in ("data", "dataList", "list"):
+            v = category_count.get(key)
+            if isinstance(v, list):
+                rows = [x for x in v if isinstance(x, dict)]
+                break
+    elif isinstance(category_count, list):
+        rows = [x for x in category_count if isinstance(x, dict)]
+    if not rows:
+        return None
+
+    items: list[dict] = []
+    for row in rows:
+        cat = str(row.get("name") or row.get("name_") or "").strip()
+        if not cat:
+            continue
+        try:
+            count = int(row.get("value") or row.get("count") or 0)
+        except (TypeError, ValueError):
+            continue
+        names = examples.get(cat) or []
+        items.append({
+            "category": cat,
+            "count": count,
+            # 代表项目：**由代码从真实明细里取**，不是模型挑的
+            "example": names[0] if names else "",
+            "exampleCount": len(names),
+        })
+    if not items:
+        return None
+    items.sort(key=lambda x: -x["count"])
+    return {
+        "byCategory": items,
+        "sortedBy": "count desc",
+        "note": ("count 为门类统计接口的权威计数；example 为该门类真实存在的一个项目名，"
+                 "由系统从项目明细中确定性选取，**请直接引用，不要自己从项目清单里挑**；"
+                 "exampleCount 为本次扫描到的该门类明细条数。"),
+    }
+
+
 async def invoke(
     arguments: dict | None = None,
     *,
@@ -288,6 +361,9 @@ async def invoke(
     denied = False
     upstream_error = ""
     stats: dict = {}
+    # ★ P0：门类 → 该门类真实项目名列表（来自 nmch 明细接口），收口时与
+    #   project_type_data 的权威计数合成 aggregates.byCategory。
+    category_examples: dict[str, list[str]] = {}
 
     # 2026-12-08：并发执行**独立的** scfy 只读接口（最多 4 个），逐项结果仍按 plan 顺序
     # 消费 —— 结果顺序、sources 顺序、warnings 去重口径与串行版逐字一致。
@@ -334,6 +410,19 @@ async def invoke(
             sources.append(src)
         rows = _upstream_list(payload)
         purpose = step["purpose"]
+
+        if purpose == "categoryExample":
+            # ★ P0：门类 → 真实项目的映射。**只进聚合、不进 results** ——
+            # 这些行与项目清单大量重复，混进 results 只会让模型在两份数据间摇摆。
+            for row in rows:
+                cat = str(row.get("name_") or "").strip()
+                name = str(row.get("project_name") or "").strip()
+                if not cat or not name:
+                    continue
+                bucket = category_examples.setdefault(cat, [])
+                if name not in bucket:
+                    bucket.append(name)
+            continue
 
         if purpose in ("project", "inheritor"):
             data = payload.get("data")
@@ -433,6 +522,8 @@ async def invoke(
 
     return {"ok": True, "tool": TOOL_NAME, "mode": "api", "query": filters,
             "results": results, "sources": sources, "stats": stats,
+            "aggregates": _build_category_aggregates(stats.get("categoryCount"),
+                                                     category_examples),
             "warnings": warnings, "callCount": len(plan), "concurrent": True}
 
 
