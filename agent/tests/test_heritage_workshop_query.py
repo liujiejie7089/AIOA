@@ -137,6 +137,58 @@ def test_all_upstream_failures_are_explicit_error():
     assert out["ok"] is False and out["mode"] == "error"
 
 
+# ------------------------------------------------------------------ hub 汇总透传
+def test_hub_workshop_aggregates_are_passed_through():
+    """★ 2026-12-10：hub 算好的「按市州降序 + 合计」必须原样到达模型。
+
+    回归场景：hub 把 workshopByCity 放在回包**顶层**，本工具原先只读 payload["data"]
+    ⇒ 纠偏字段被静默丢弃，模型又回到「自己猜哪一档、自己加总、自己排序」
+    （真机答案只列出 5 个市州，还把店铺数 532 与工坊数 338 混用）。
+    """
+    responses = dict(RESPONSES)
+    responses["mcp__scfy__shop_map_chart"] = {
+        "ok": True,
+        "data": {"type1": [{"city": "成都市", "level": "国家级", "account": 32}]},
+        "workshopByCity": [{"city": "阿坝藏族羌族自治州", "count": 36},
+                           {"city": "成都市", "count": 32}],
+        "workshopByLevel": {"国家级": 60},
+        "workshopTotal": 338,
+        "countyLevelCities": [{"city": "崇州市", "count": 2}],
+        "inheritorTotal": 502,
+        "notice": "只能用 type1",
+    }
+    invoke_fn, _ = _runner(responses)
+    out = asyncio.run(hwq.invoke({}, invoke_fn=invoke_fn))
+    agg = out["aggregates"]
+    assert agg["workshopByCity"][0] == {"city": "阿坝藏族羌族自治州", "count": 36}
+    assert agg["workshopTotal"] == 338
+    assert agg["countyLevelCities"] == [{"city": "崇州市", "count": 2}]
+    assert agg["inheritorTotal"] == 502
+    assert agg["notice"] == "只能用 type1"
+    # 明细被 limit 截断这件事必须明说，否则模型会拿残缺明细当全集
+    assert "不完整" in agg["truncatedNote"]
+    assert "workshopByCity" in agg["truncatedNote"]
+
+
+def test_no_aggregates_key_when_hub_gives_none():
+    """上游没给纠偏字段时不要凭空造一个 aggregates 出来。"""
+    invoke_fn, _ = _runner(RESPONSES)
+    out = asyncio.run(hwq.invoke({}, invoke_fn=invoke_fn))
+    assert "aggregates" not in out
+
+
+def test_aggregates_only_come_from_area_distribution_step():
+    """别的步骤回包里同名键不得混进 aggregates（口径会串）。"""
+    responses = dict(RESPONSES)
+    responses["mcp__scfy__shop_category_sum"] = {
+        "ok": True, "data": {"offlineSales": 1.0},
+        "workshopTotal": 999,          # 故意放一个假值在错误的步骤上
+    }
+    invoke_fn, _ = _runner(responses)
+    out = asyncio.run(hwq.invoke({}, invoke_fn=invoke_fn))
+    assert "aggregates" not in out
+
+
 # ------------------------------------------------------------------ 提示词
 def test_prompt_routes_workshop_question_to_orchestrator():
     req = RunRequest(

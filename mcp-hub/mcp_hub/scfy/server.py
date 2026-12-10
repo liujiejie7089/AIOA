@@ -861,11 +861,141 @@ async def _hint_category_example(data: Any, kwargs: dict, base_override: "str | 
     }
 
 
+# 四川省 21 个市州（上游 mapChart 用**全称**，如「阿坝藏族羌族自治州」）。
+# 只用来把「21 市州」与「库里单独成行的县级市（崇州市等）」分开，不做归属推断。
+_SICHUAN_CITIES = frozenset((
+    "成都市", "自贡市", "攀枝花市", "泸州市", "德阳市", "绵阳市", "广元市", "遂宁市",
+    "内江市", "乐山市", "南充市", "眉山市", "宜宾市", "广安市", "达州市", "雅安市",
+    "巴中市", "资阳市", "阿坝藏族羌族自治州", "甘孜藏族自治州", "凉山彝族自治州",
+))
+
+
+def _sum_account(rows: Any) -> "tuple[dict[str, int], int]":
+    """把「city/level + account」的行按 city 汇总，返回 (城市->数量, 合计)。"""
+    by_city: dict[str, int] = {}
+    total = 0
+    if not isinstance(rows, list):
+        return by_city, total
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        city = str(row.get("city") or "").strip()
+        try:
+            acc = int(row.get("account") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not city:
+            continue
+        by_city[city] = by_city.get(city, 0) + acc
+        total += acc
+    return by_city, total
+
+
+async def _hint_workshop_map(data: Any, kwargs: dict, base_override: "str | None") -> dict:
+    """给工坊地图分布补**确定性汇总**，并标明 type1/type2/type3 三档各自是什么。
+
+    ★ 2026-12-10 用户反馈（数据错乱）：问「工坊主要分布在哪些市州、按数量排序」，
+    得到的表**没按数量排序**、混入县级市「崇州市」，正文还说「共 532 家」而表内数字
+    加起来只有 337 —— 三个数字互相矛盾。
+
+    根因是这个接口一次返回**三档语义完全不同**的数据，而回包里没有任何字段说明它们
+    是什么（实测，2026-12-10）：
+      · ``type1`` = 工坊按**项目级别**（国家级/省级/市（州）级/区（县）级），全省合计 338；
+      · ``type2`` = 市州所属**文化旅游经济带**（字段 yhwd），**没有数量**；
+      · ``type3`` = **传承人**按级别，比 type1 多一档「非代表性传承人」（全省 287 人），
+        合计 502 —— **它不是工坊数**。
+    用 ``shop_category_sum`` 的字段可以对上：projectLevelCountry/Province/City/Area
+    之和 = 338 = type1；inheritorLevel* 之和 ≈ type3。
+
+    模型看到三档同名的 city/level/account，只能自己猜该用哪一档、自己加总、自己排序 ——
+    三件事每一件都会出错。这里把「用哪一档、合计多少、怎么排」全部由代码定好放进回包。
+    """
+    if not isinstance(data, dict):
+        return {}
+    t1 = data.get("type1")
+    if not isinstance(t1, list) or not t1:
+        return {}
+
+    by_city_all, total = _sum_account(t1)
+    if not by_city_all or total <= 0:
+        return {}
+
+    cities = {c: n for c, n in by_city_all.items() if c in _SICHUAN_CITIES}
+    county = {c: n for c, n in by_city_all.items() if c not in _SICHUAN_CITIES}
+    # 降序；同数量按城市名排序 ⇒ 同一份数据每次排出来的顺序完全一致（确定性）
+    ranked = sorted(cities.items(), key=lambda kv: (-kv[1], kv[0]))
+
+    by_level: dict[str, int] = {}
+    for row in t1:
+        if not isinstance(row, dict):
+            continue
+        try:
+            acc = int(row.get("account") or 0)
+        except (TypeError, ValueError):
+            continue
+        level = str(row.get("level") or "").strip() or "未标注级别"
+        by_level[level] = by_level.get(level, 0) + acc
+
+    extra: dict[str, Any] = {
+        "workshopByCity": [{"city": c, "count": n} for c, n in ranked],
+        "workshopByLevel": by_level,
+        "workshopTotal": total,
+        "notice": (
+            f"本接口一次返回三档**语义不同**的数据，回答工坊分布**只能用 type1**："
+            f"① type1 = 工坊按项目级别，全省合计 **{total}** 家；"
+            f"② type2 = 市州所属文化旅游经济带（字段 yhwd），**没有数量**，不要当分布用；"
+            f"③ type3 = **传承人**按级别（比 type1 多一档「非代表性传承人」），"
+            f"**不是工坊数**，回答工坊数量时严禁引用。"
+            f"各市州工坊数已按**数量降序**算好放在 workshopByCity（{len(ranked)} 个市州），"
+            f"回答「主要分布在哪些市州/按数量排序」请**直接照抄这个顺序和数字**，"
+            f"不要自己加总、不要自己排序（会算错也会排乱）。"
+            f"口径：{total} 是「按项目级别登记的工坊数」，与店铺数（stores）是两个口径，"
+            f"两者不可混用、不可相加。"
+        ),
+    }
+    if county:
+        extra["countyLevelCities"] = [{"city": c, "count": n} for c, n in
+                                     sorted(county.items(), key=lambda kv: (-kv[1], kv[0]))]
+        extra["notice"] += (
+            f"另有 {len(county)} 个**县级市在库中单独成行**（见 countyLevelCities，"
+            f"如崇州市），**未并入所属市州**，也不计入 {len(ranked)} 个市州的排名；"
+            f"回答时须在口径提示里说明这一点，不要把它们当成一个市州参与排名。"
+        )
+    t3 = data.get("type3")
+    if isinstance(t3, list) and t3:
+        _, t3_total = _sum_account(t3)
+        if t3_total > 0:
+            extra["inheritorTotal"] = t3_total
+            extra["notice"] += (
+                f"（参考：type3 传承人合计 {t3_total} 人，仅在用户问传承人时才用。）"
+            )
+    return extra
+
+
+async def _hint_shop_stores(data: Any, kwargs: dict, base_override: "str | None") -> dict:
+    """标明 ``stores`` 是**店铺数**，与工坊数不是同一个口径。
+
+    ★ 2026-12-10 真机：成都市 ``stores`` = 58，而 mapChart 的 type1 工坊合计只有 32。
+    模型把 stores 当成「工坊数」写进正文，就会出现「共 532 家」与表内 337 互相矛盾。
+    """
+    if not isinstance(data, dict) or "stores" not in data:
+        return {}
+    return {
+        "notice": (
+            "stores 是**店铺数**（电商/线下店铺口径），**不是工坊数**。"
+            "工坊数请用 shop_map_chart 的 workshopTotal（按项目级别登记的工坊数）。"
+            "两个口径数字不同、不可互换、不可相加；如需同时给出，必须在口径提示里写明各自口径。"
+        ),
+    }
+
+
 # 出口纠偏挂钩：endpoint_id -> async (data, kwargs, base_override) -> dict
 # 只挂「会导致用户拿到错数」的接口，别把这里变成通用后处理层。
 _POST_HINTS = {
     "inheritor_count_by_area": _hint_city_total,
     "project_type_data": _hint_category_example,
+    "shop_map_chart": _hint_workshop_map,
+    "shop_pie_and_stores": _hint_shop_stores,
 }
 
 

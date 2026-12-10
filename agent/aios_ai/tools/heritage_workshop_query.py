@@ -225,6 +225,13 @@ async def invoke(
         *[invoke_fn(step["tool"], step["args"]) for step in plan],
         return_exceptions=True)
 
+    # hub 侧确定性汇总（工坊市州分布）：必须原样透传给模型。
+    # ★ 2026-12-10：hub 的 `_hint_workshop_map` 把「用 type1 而不是 type3、合计多少、
+    # 按数量降序」都算好放在回包**顶层**，但这里原先只读 `payload["data"]` ⇒ 纠偏字段
+    # 被静默丢弃，模型又回到「自己猜哪一档、自己加总、自己排序」的老路
+    # （实测答案只列出 5 个市州，还把店铺数 532 与工坊数 338 混用）。
+    aggregates: dict = {}
+
     for step, outcome in zip(plan, raw_outcomes):
         if isinstance(outcome, BaseException):
             logger.warning("workshop step raised: tool=%s err=%s",
@@ -251,6 +258,12 @@ async def invoke(
             sources.append(src)
         purpose = step["purpose"]
         stats[purpose] = payload.get("data")
+        # hub 的确定性汇总只对「区域分布」这一步有意义，原样带出（见上方 aggregates 说明）
+        if purpose == "areaDistribution":
+            for key in ("workshopByCity", "workshopByLevel", "workshopTotal",
+                        "countyLevelCities", "inheritorTotal", "notice"):
+                if key in payload:
+                    aggregates[key] = payload[key]
         scalars = _scalar_fields(payload)
         if scalars:
             stat_results.append(_item(purpose + "Summary", scalars, src))
@@ -291,6 +304,16 @@ async def invoke(
                 "error": "非遗工坊数据源暂时不可用，请稍后重试"}
     if not results and not any(stats.values()):
         warnings.append("非遗数据源本次未返回工坊数据")
-    return {"ok": True, "tool": TOOL_NAME, "mode": "api", "query": query,
-            "results": results, "sources": sources, "stats": stats,
-            "warnings": warnings, "callCount": len(plan)}
+    out = {"ok": True, "tool": TOOL_NAME, "mode": "api", "query": query,
+           "results": results, "sources": sources, "stats": stats,
+           "warnings": warnings, "callCount": len(plan)}
+    if aggregates:
+        if aggregates.get("workshopByCity"):
+            aggregates["truncatedNote"] = (
+                f"results 里的区域分布明细按 limit={limit} 截断，**不完整**；"
+                f"回答「工坊分布在哪些市州 / 按数量排序」请只用 aggregates.workshopByCity"
+                f"（已按数量降序、覆盖全部市州）与 aggregates.workshopTotal，"
+                f"不要从 results 的明细行里挑，也不要自己加总。"
+            )
+        out["aggregates"] = aggregates
+    return out
