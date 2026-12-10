@@ -276,3 +276,101 @@ def test_constant_non_example_column_is_kept():
     text = ("| 名称 | 级别 | 数量 |\n|---|---|---|\n"
             "| 甲 | 国家级 | 1 |\n| 乙 | 国家级 | 2 |\n| 丙 | 国家级 | 3 |")
     assert drop_constant_example_column(text) == text
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-10 用户截图：「思考过程」块里出现裸表格源码（且被压成一行）
+# ---------------------------------------------------------------------------
+from aios_ai.graph.answer_sanitize import (  # noqa: E402
+    drop_think_tables, scrub_think_text, ThinkJargonSieve, LiveTextSieve)
+
+# 真机形态（截图原文）：表头、分隔线、数据行全部挤在一行
+FLATTENED = ("| 类别 | 数量 | 代表项目 ||---|---|| 传统技艺 | 38 | 藏族碉楼营造技艺 || "
+             "传统美术 | 25 | 毕摩绘画 || 传统音乐 | 23 | 巴山背二歌 |")
+
+
+def test_flattened_table_in_think_is_removed():
+    out = drop_think_tables(FLATTENED)
+    assert "|" not in out, out
+    assert "---" not in out, out
+
+
+def test_multiline_table_removes_header_too():
+    """正常多行表格：表头已经在输出里，删的时候必须回溯删掉，否则留下残表。"""
+    text = ("先看数据。\n"
+            "| 类别 | 数量 |\n"
+            "|---|---|\n"
+            "| 传统技艺 | 38 |\n"
+            "| 传统美术 | 25 |\n"
+            "结论是传统技艺最多。")
+    out = drop_think_tables(text)
+    assert "|" not in out, out
+    assert "类别" not in out, out          # 表头不能残留
+    assert "先看数据。" in out and "结论是传统技艺最多。" in out, out
+
+
+def test_text_without_separator_is_never_touched():
+    """没有分隔线就不认定是表格 —— 单个竖线、伪表格一律原样保留。"""
+    for text in (
+        "用 A|B 两种口径对比。",
+        "路径 /a/b|c 不变。",
+        "| 传统技艺 | 38 |",                       # 无分隔线的孤立行
+        "四川共 153 项，传统技艺 38 项。",
+    ):
+        assert drop_think_tables(text) == text, text
+
+
+def test_scrub_think_text_drops_table():
+    """出口清洗必须带上表格删除（非流式路径靠这条）。
+
+    前后句刻意用带业务数字的句子：思考通道本来就会删掉「先核对门类。」这类
+    计划/元叙述短句（既有行为），用它们做断言会误判成表格删除吃掉了正文。
+    """
+    out = scrub_think_text("四川共 153 项国家级项目。\n" + FLATTENED + "\n传统技艺 38 项最多。")
+    assert "|" not in out, out
+    assert "---" not in out, out
+    assert "153" in out and "38" in out, out
+
+
+def test_streaming_sieve_holds_table_until_separator_seen():
+    """流式：表格片必须先压住，看到分隔线再整段丢 —— 吐出去就收不回来了。"""
+    sieve = ThinkJargonSieve()
+    emitted = ""
+    for piece in ("| 类别 | 数量 ", "| 代表项目 |", "|---|---", "| 传统技艺 | 38 |",
+                  "| 传统美术 | 25 |"):
+        emitted += sieve.feed(piece)
+    emitted += sieve.finish()
+    assert "|" not in emitted, emitted
+    assert "---" not in emitted, emitted
+
+
+def test_streaming_sieve_passes_normal_text_through():
+    """正常思考不受闸门影响，仍逐片吐出。
+
+    （句子刻意写长：思考通道有 `_drop_think_fragments`，≤5 字且无数字的短碎片
+    本来就会被清掉，那是既有行为，与表格闸门无关。）
+    """
+    sieve = ThinkJargonSieve()
+    out = (sieve.feed("先核对门类口径是否一致，")
+           + sieve.feed("再确认合计数字。") + sieve.finish())
+    assert "核对门类口径" in out and "确认合计数字" in out, out
+
+
+def test_streaming_sieve_releases_long_non_table_content():
+    """压住超过上限还没等到分隔线 ⇒ 当普通文本放行，绝不丢内容。"""
+    sieve = ThinkJargonSieve()
+    long_text = "| " + "甲" * 700 + " |"
+    out = sieve.feed(long_text) + sieve.finish()
+    assert "甲" in out, out[:80]
+
+
+def test_body_sieve_keeps_tables():
+    """★ 回归保护：正文通道绝不能走表格闸门 —— 正文的表格要交给前端渲染。"""
+    assert LiveTextSieve._table_gate_on is False
+    sieve = LiveTextSieve()
+    out = ""
+    for piece in ("| 类别 | 数量 |\n", "|---|---|\n", "| 传统技艺 | 38 |\n"):
+        out += sieve.feed(piece)
+    out += sieve.finish()
+    assert "| 类别 | 数量 |" in out, out
+    assert "| 传统技艺 | 38 |" in out, out

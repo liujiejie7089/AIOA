@@ -1090,6 +1090,10 @@ def scrub_think_text(text: str) -> str:
     """
     if not text:
         return text
+    # ★ 2026-12-10：思考块不渲染 Markdown，表格源码会原样显示成一屏竖线（用户截图）。
+    #   必须放在**最前面**：后面的分句清洗（按 ，。； 切）会把压扁的表格拆散，
+    #   表头与分隔线一旦分到不同片段就再也认不出是表格了。
+    text = drop_think_tables(text)
     # ★ 图片 URL 先抠成占位：不然下面的 `_THINK_URL_RE` 会把 `![alt](url)` 洗成 `![alt]`。
     #   占位串是 `\x00IMG0\x00`（无空格/无标点/无汉字），不会被后续任何分句或词级判据拆开。
     text, _md_images = _protect_md_images(text)
@@ -1163,6 +1167,10 @@ class ThinkJargonSieve:
     # 思考通道专属：整片纯英文推理要丢（用户口径「思考过程尽量用中文」）。
     # 正文通道（LiveTextSieve）置 False —— 英文答案不能被当成「英文思考」删掉。
     _drop_english = True
+    # 表格暂存闸门（2026-12-10 用户截图）：思考块不渲染 Markdown，表格源码会原样显示。
+    # ★ 正文通道必须关掉 —— 正文的表格要保留并交给前端渲染。
+    _table_gate_on = True
+    _TABLE_HOLD_MAX = 600
 
     def __init__(self) -> None:
         self._buf = ""
@@ -1173,6 +1181,42 @@ class ThinkJargonSieve:
         # 否则它会插在句子中间（真机：`…第六批国家级传承人 （模型这一段推理用的是英文，
         # 已省略） 第五批…`），比不补更难看。
         self._emitted = False
+        # 疑似表格的暂存区：确认是表格就整段丢，确认不是才放行。
+        self._tbl_buf = ""
+        # 已确认处于表格中：后续连续的表格行继续抑制（见 _table_gate）。
+        self._in_table = False
+
+    def _table_gate(self, seg: str) -> str:
+        """表格暂存闸门。
+
+        为什么不能直接 `_settle`：``_BOUNDARY`` 含 ``|``，表格会被切成很多片，
+        逐片清洗看不到分隔线 ⇒ 永远认不出是表格，而表格源码一旦吐出去就收不回来
+        （流式已推给前端）。所以疑似表格的片先压在这里，等看到分隔线再决定丢还是放。
+
+        压住的上限是 ``_TABLE_HOLD_MAX``：超过就当普通文本放行，绝不因为拿不准而丢内容。
+        """
+        if not self._table_gate_on:
+            return self._settle(seg)
+        # ★ 抑制延续：上一段已确认是表格，后续**连续的表格行**必须继续丢。
+        #   否则数据行会因为「自己这段里没有分隔线」被当成普通文本放行 ——
+        #   首版实现踩过这个坑，实测表头被删了、数据行原样吐出。
+        if self._in_table:
+            if _looks_like_table_chunk(seg):
+                return ""
+            self._in_table = False          # 表格结束，恢复正常
+            return self._settle(seg)
+        if not self._tbl_buf and not _looks_like_table_chunk(seg):
+            return self._settle(seg)
+        self._tbl_buf += seg
+        if _has_table_separator(self._tbl_buf):
+            rest = drop_think_tables(self._tbl_buf)
+            self._tbl_buf = ""
+            self._in_table = True
+            return self._settle(rest) if rest.strip() else ""
+        if len(self._tbl_buf) >= self._TABLE_HOLD_MAX:
+            out, self._tbl_buf = self._tbl_buf, ""
+            return self._settle(out)
+        return ""
 
     def _settle(self, seg: str) -> str:
         """一片攒够的文本 ⇒ 可下发文本（清洗 + 英文丢弃 + 一次性说明）。"""
@@ -1203,6 +1247,12 @@ class ThinkJargonSieve:
         if not piece:
             return ""
         self._buf += piece
+        # ★ 表格闸门必须在**切分之前**判断：`_BOUNDARY` 含 `|`，
+        #   表格行会被切成只剩 1 个竖线的片（如 `| 类别 `），切完再判据就失效了
+        #   —— 首版实现踩过这个坑，实测表格片段被逐片原样吐出。
+        if self._table_gate_on and (self._tbl_buf or _looks_like_table_chunk(self._buf)):
+            seg, self._buf = self._buf, ""
+            return self._table_gate(seg)
         cut = 0
         for i in range(len(self._buf) - 1, -1, -1):
             if self._buf[i] in self._BOUNDARY:
@@ -1218,11 +1268,17 @@ class ThinkJargonSieve:
         if cut <= 0:
             return ""
         seg, self._buf = self._buf[:cut], self._buf[cut:]
-        return self._settle(seg)
+        return self._table_gate(seg)
 
     def finish(self) -> str:
         seg, self._buf = self._buf, ""
-        return self._settle(seg) if seg else ""
+        out = self._table_gate(seg) if seg else ""
+        if self._tbl_buf:
+            # 收口时还没等到分隔线 ⇒ 不是表格（或表格没写完），照常放行，不丢内容
+            tail, self._tbl_buf = self._tbl_buf, ""
+            out += self._settle(tail)
+        self._in_table = False
+        return out
 
 
 class LiveTextSieve(ThinkJargonSieve):
@@ -1242,6 +1298,8 @@ class LiveTextSieve(ThinkJargonSieve):
     _SOFT = "。！？!?\n"
     _HOLD_MAX = 400
     _drop_english = False
+    # ★ 正文表格要保留并交给前端渲染，绝不能走思考通道的表格闸门。
+    _table_gate_on = False
 
 
 # —— 截断收口：去掉末尾写了一半的 Markdown 片段 ——
@@ -1256,6 +1314,71 @@ def _is_table_row(line: str) -> bool:
     """是否为 Markdown 表格行（以 ``|`` 开头且至少两列）。"""
     s = line.strip()
     return s.startswith("|") and s.count("|") >= 2
+
+
+# —— 思考通道的表格抑制（2026-12-10 用户截图）——
+# 真机现象：「思考过程」块里出现一屏裸表格源码，且**全部挤在一行**：
+#   `| 类别 | 数量 | 代表项目 ||---|---|| 传统技艺 | 38 | 藏族碉楼营造技艺 || ...`
+# 思考块是 `textContent` 逐字渲染的（user-client thinkLiveAppend），**不渲染 Markdown**
+# ⇒ 表格源码原样显示，用户看到的是一屏竖线。
+# 「偶尔」是因为只有模型在思维链里列草稿表时才会出现。
+# 两头都要治：源头靠提示词（_DEEP_THINK_RULE 第 8 条），出口靠这里确定性删除。
+
+# 表格分隔线，允许与表头/数据**挤在同一行**（压扁形式 `||---|---||`）。
+_HAS_TABLE_SEP_RE = re.compile(r"\|[\s:]*-{2,}[\s:|-]*\|")
+
+
+def _has_table_separator(text: str) -> bool:
+    """文本里是否出现表格分隔线（``|---|---|``，含压扁成一行的情况）。"""
+    return bool(_HAS_TABLE_SEP_RE.search(text or ""))
+
+
+def _looks_like_table_chunk(seg: str) -> bool:
+    """这一片是否像表格的一部分。
+
+    判据刻意保守（宁可漏判也不误压）：必须含 ≥2 个竖线，且以竖线开头或结尾。
+    单个竖线（``A|B``、正则、路径）不算，避免把正常思考压住不发。
+    """
+    s = (seg or "").strip()
+    if s.count("|") < 2:
+        return False
+    return s.startswith("|") or s.endswith("|")
+
+
+def drop_think_tables(text: str) -> str:
+    """删除思考文本里的 Markdown 表格（表头 + 分隔线 + 数据行）。
+
+    两种形态都处理：
+      · 正常多行表格：表头行在前，删的时候要**回溯**把已加入的表头行一起删掉，
+        否则会留下「只有表头没有数据」的残表；
+      · 压扁成一行（真机形态）：整行都是表格，直接删整行。
+
+    只在出现**分隔线**时才认定是表格 —— 没有分隔线的 ``| a | b |`` 可能是模型随口写的
+    竖线分隔，删掉会丢信息。表格前后的正常文字一律保留。
+    """
+    if not text or "|" not in text:
+        return text
+    if not _has_table_separator(text):
+        return text
+    lines = text.split("\n")
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if _has_table_separator(line) or _is_table_separator(line):
+            # 两种形态共用一条路径，区别只在表头在哪：
+            #   · 压扁（真机形态）：表头 + 分隔线 + 数据行在同一行 ⇒ 整行删；
+            #   · 正常多行：表头已经在 out 里 ⇒ 必须**回溯**删掉，否则留下只有表头的残表。
+            while out and _is_table_row(out[-1]):
+                out.pop()
+            i += 1
+            while i < len(lines) and (_is_table_row(lines[i])
+                                      or _has_table_separator(lines[i])):
+                i += 1
+            continue
+        out.append(line)
+        i += 1
+    return "\n".join(out)
 
 
 # 「以下为完整表格，」「详见下表：」——指向后续内容的引导句。
