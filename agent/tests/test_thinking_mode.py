@@ -302,7 +302,49 @@ def test_deep_mode_deadline_falls_back_to_fast_answer(monkeypatch):
     done = next(d for _, t, d in events if t == "message.completed")
     assert "153 项" in done["content"]
     assert "没有产出可用内容" not in done["content"]
-    assert "已到思考时限" in done["content"]
+    # ★ 2026-12-10 改口径：兜底救援产出的是一段**完整**答案，不是被截断的半截，
+    #   所以不再贴「已到思考时限，以下为已生成内容」——那句话会让人以为表格被砍了一半。
+    #   （快速模式同款救援见 test_fast_mode_deadline_falls_back_to_fast_answer。）
+    assert "已到思考时限" not in done["content"]
+
+
+def test_fast_mode_deadline_falls_back_to_fast_answer(monkeypatch):
+    """快速模式到时限且正文没成形 ⇒ 也走快模型兜底，不能只回一句「没有产出可用内容」。
+
+    真机（2026-12-10 生产 H5 快捷问「请用一张表汇总…」）：2 个工具轮把 12s 吃光，
+    24s 硬上限到点时正文只有半截表头，`trim_truncated_tail` 剪完什么都不剩 ⇒
+    用户看到「本次生成被时限中断」。数据其实已经取到了，要的是那张表。
+    """
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    monkeypatch.setattr(settings, "agent_fast_deadline_seconds", 0.001, raising=False)
+
+    async def fake_stream(http, provider, api_key, messages, tools,
+                          temperature=0.3, max_tokens=None):
+        # 必须真发一片正文：否则 round_parts 为空，快速模式的到点分支根本不会触发。
+        # 内容用「缺列的半截表格行」，收口处会被 trim_truncated_tail 剪空 ⇒ 逼出兜底。
+        yield ("delta", "| 类别 | 数量")
+        for _ in range(5):
+            await asyncio.sleep(0.001)
+            yield ("delta", "…")
+        yield ("done", {"role": "assistant", "content": ""}, {})
+
+    async def fast_ok(*args, **kwargs):
+        return ({"role": "assistant",
+                 "content": "| 类别 | 数量 |\n|---|---|\n| 传统技艺 | 38 |\n| 传统美术 | 25 |"}, {})
+
+    ctx = _stub(fake_stream) + [patch("aios_ai.graph.nodes._post_non_stream", fast_ok)]
+    for c in ctx:
+        c.start()
+    try:
+        events = asyncio.run(_collect(_req("请用一张表汇总四川国家级非遗项目", thinking=False)))
+    finally:
+        for c in ctx:
+            c.stop()
+    done = next(d for _, t, d in events if t == "message.completed")
+    assert "传统技艺" in done["content"], done["content"]
+    assert "没有产出可用内容" not in done["content"]
+    # 救援产出的是完整答案，不该再贴「回答已简化」的截断标注
+    assert "回答已简化" not in done["content"]
 
 
 def test_fast_mode_skips_delivery_continuation(monkeypatch):

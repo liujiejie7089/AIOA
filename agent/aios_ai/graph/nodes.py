@@ -1632,28 +1632,47 @@ async def agent(state: dict) -> dict:
                 # 极端兜底：剪完什么都不剩（整段只有一句悬空引导语）时，
                 # 不能只留一个标注——那等于给了个空答案。
                 _kept = "".join(round_parts).strip()
-                if deep_truncated and not _kept:
-                    # deep 到时限仍只有思考：用快模型基于已有工具结果补一段可用答案，
-                    # 避免用户等到 60–75s 只看到「没有产出可用内容」。
+                _rescued = False   # 是否由「快模型兜底」产出了完整答案（决定要不要贴「已简化」标注）
+                if (deep_truncated or fast_truncated) and not _kept:
+                    # 到时限仍没有正文：用快模型基于已有工具结果补一段可用答案，
+                    # 避免用户只看到「没有产出可用内容」。
+                    #
+                    # ★ 2026-12-10 扩到快速模式（原先是 deep 专用）。真机现象：
+                    #   H5 快捷问「请用一张表汇总…」在快速模式下 2 个工具轮把 12s 吃光，
+                    #   24s 硬上限到点时正文还没成形 ⇒ 剪掉半截表头后什么都不剩 ⇒
+                    #   兜底成「本次生成被时限中断」。可数据其实已经取到了，
+                    #   用户要的是那张表，不是一句道歉。
+                    #   快速模式的救援提示词更严：不列表、限行数、禁止再调工具。
                     _fast_provider = (provider if req.model_credential
                                       else gateway.fast_provider(provider))
                     _fast_provider = _dc_replace(_fast_provider, thinking_off=True)
+                    if fast_truncated:
+                        _rescue_hint = ("请直接基于以上工具结果给出最终答案："
+                                        "一张表，最多 10 行，每类最多 1 个例子，表格后一句总结；"
+                                        "不要开场白，不要解释过程，不要再调用任何工具。")
+                        _rescue_tokens = min(int(fast_max_tokens or 1200), 1200)
+                    else:
+                        _rescue_hint = ("请直接基于以上工具结果给出简洁、可读的最终答案；"
+                                        "不要继续思考，不要列全量，每类最多 3 个例子。")
+                        _rescue_tokens = fast_max_tokens or 1200
                     try:
                         _fm, _ = await _post_non_stream(
                             http, _fast_provider, _fast_provider.api_key(),
-                            list(messages) + [{
-                                "role": "user",
-                                "content": ("请直接基于以上工具结果给出简洁、可读的最终答案；"
-                                            "不要继续思考，不要列全量，每类最多 3 个例子。")}],
-                            None, temperature, fast_max_tokens or 1200)
+                            list(messages) + [{"role": "user", "content": _rescue_hint}],
+                            None, temperature, _rescue_tokens)
                         _fast_body = str(_fm.get("content") or "").strip()
                     except Exception as exc:  # noqa: BLE001
-                        logger.warning("run %s: 深度时限后的快速兜底失败：%s",
-                                       req.run_id, str(exc)[:300])
+                        logger.warning("run %s: %s时限后的快速兜底失败：%s",
+                                       req.run_id, "深度" if deep_truncated else "快速",
+                                       str(exc)[:300])
                         _fast_body = ""
                     if _fast_body:
+                        logger.info("run %s: %s时限无正文 ⇒ 快模型兜底产出 %d 字",
+                                    req.run_id, "深度" if deep_truncated else "快速",
+                                    len(_fast_body))
                         round_parts = [_fast_body]
                         _kept = _fast_body
+                        _rescued = True
                         _emit("message.delta", {"text": _fast_body})
                 if not _kept or (len(_kept) < 10 and _kept[-1] not in "。！？!?."):
                     _has_imgs = bool(state.get("tool_image_urls")) and bool(
@@ -1671,10 +1690,15 @@ async def agent(state: dict) -> dict:
                 else:
                     # 独立成段：直接粘在表格单元/句尾会破坏 Markdown（真机截断在表格中间，
                     # 结果最后一行变成 `| 曲艺 | 6 | 四川省非遗数据库（回答已简化）`）。
-                    _note = ("\n\n（回答已简化）" if fast_truncated
-                             else "\n\n（已到思考时限，以下为已生成内容）")
-                    round_parts.append(_note)
-                    _emit("message.delta", {"text": _note})
+                    # ★ 兜底救援产出的是一段**完整**答案，不是被截断的半截，别再贴标注。
+                    if _rescued:
+                        _note = ""
+                    else:
+                        _note = ("\n\n（回答已简化）" if fast_truncated
+                                 else "\n\n（已到思考时限，以下为已生成内容）")
+                    if _note:
+                        round_parts.append(_note)
+                        _emit("message.delta", {"text": _note})
                 # 截断轮没有 tool_calls 语义：合成一条 assistant 消息，让后续
                 # _parse_tool_calls 拿到空表（否则 message 还是 {}，行为不确定）。
                 message = {"role": "assistant", "content": "".join(round_parts)}
