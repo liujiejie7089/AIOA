@@ -73,6 +73,9 @@ def test_deep_mode_requires_independent_answer():
     assert "独立可读" in deep
     assert "如上所述" in deep, "必须显式禁止指代思考过程的表述"
     assert "当前信息不足" in deep
+    # 2026-12-10：宽泛汇总题不得为了“完整名单”反复调工具/无限枚举。
+    assert "每类最多列 3 个" in deep
+    assert "非全量" in deep
 
 
 def test_fast_mode_image_question_prefers_native_image_tool():
@@ -210,6 +213,96 @@ def test_fast_mode_truncates_and_labels_at_deadline(monkeypatch):
     assert done["content"].endswith("（回答已简化）"), done["content"]
     assert "58 家" in done["content"], "截断不能把已生成的正文丢掉"
     assert calls["n"] == 1, "截断后不得再开新一轮（否则时限形同虚设）"
+
+
+def test_deep_mode_truncates_at_soft_deadline(monkeypatch):
+    """deep 模式必须有软截止：到点截断已生成正文，不再开新轮，也不触发补齐。"""
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    monkeypatch.setattr(settings, "agent_deep_deadline_seconds", 0.001, raising=False)
+    calls = {"n": 0}
+
+    async def fake_stream(http, provider, api_key, messages, tools,
+                          temperature=0.3, max_tokens=None):
+        calls["n"] += 1
+        yield ("think", "先核对统计口径与类别范围。")
+        yield ("delta", "四川国家级非遗共 153 项，按类别统计如下。" + "传统技艺 38 项。" * 10)
+        yield ("delta", "这段不应被消费。")
+        yield ("done", {"role": "assistant", "content": "x"}, {})
+
+    ctx = _stub(fake_stream)
+    for c in ctx:
+        c.start()
+    try:
+        events = asyncio.run(_collect(_req("四川省有哪些国家级非遗代表性项目？按类别说说", thinking=True)))
+    finally:
+        for c in ctx:
+            c.stop()
+    done = next(d for _, t, d in events if t == "message.completed")
+    assert "153 项" in done["content"]
+    assert "已到思考时限" in done["content"]
+    assert calls["n"] == 1, "deep 软截止后不得再开新一轮/补齐"
+
+
+def test_deep_mode_no_answer_at_deadline_gives_graceful_fallback(monkeypatch):
+    """到软时限仍只有思考、没有正文 ⇒ 给可行动提示，而不是 120s 硬失败。"""
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    monkeypatch.setattr(settings, "agent_deep_deadline_seconds", 0.001, raising=False)
+    monkeypatch.setattr("aios_ai.graph.nodes._DEEP_GRACE_SECONDS", 0.001)
+
+    async def fake_stream(http, provider, api_key, messages, tools,
+                          temperature=0.3, max_tokens=None):
+        for _ in range(5):
+            await asyncio.sleep(0.001)
+            yield ("think", "思考中")
+        yield ("done", {"role": "assistant", "content": ""}, {})
+
+    async def fast_fail(*args, **kwargs):
+        raise RuntimeError("fast unavailable")
+
+    ctx = _stub(fake_stream) + [
+        patch("aios_ai.graph.nodes._post_non_stream", fast_fail)]
+    for c in ctx:
+        c.start()
+    try:
+        events = asyncio.run(_collect(_req("四川省有哪些国家级非遗代表性项目？", thinking=True)))
+    finally:
+        for c in ctx:
+            c.stop()
+    done = next(d for _, t, d in events if t == "message.completed")
+    assert "思考已达到时限" in done["content"]
+    assert "请重试" in done["content"]
+
+
+def test_deep_mode_deadline_falls_back_to_fast_answer(monkeypatch):
+    """deep 到时限仍无正文 ⇒ 快模型基于已有工具结果补一段答案，而不是空白提示。"""
+    monkeypatch.setenv("AIOS_TEST_FAKE_KEY", "k")
+    monkeypatch.setattr(settings, "agent_deep_deadline_seconds", 0.001, raising=False)
+    monkeypatch.setattr("aios_ai.graph.nodes._DEEP_GRACE_SECONDS", 0.001)
+
+    async def fake_stream(http, provider, api_key, messages, tools,
+                          temperature=0.3, max_tokens=None):
+        for _ in range(5):
+            await asyncio.sleep(0.001)
+            yield ("think", "思考中")
+        yield ("done", {"role": "assistant", "content": ""}, {})
+
+    async def fast_ok(*args, **kwargs):
+        return ({"role": "assistant",
+                 "content": "四川国家级非遗共 153 项，按类别：传统技艺 38、传统美术 25、传统音乐 23。"}, {})
+
+    ctx = _stub(fake_stream) + [
+        patch("aios_ai.graph.nodes._post_non_stream", fast_ok)]
+    for c in ctx:
+        c.start()
+    try:
+        events = asyncio.run(_collect(_req("四川省有哪些国家级非遗代表性项目？", thinking=True)))
+    finally:
+        for c in ctx:
+            c.stop()
+    done = next(d for _, t, d in events if t == "message.completed")
+    assert "153 项" in done["content"]
+    assert "没有产出可用内容" not in done["content"]
+    assert "已到思考时限" in done["content"]
 
 
 def test_fast_mode_skips_delivery_continuation(monkeypatch):

@@ -63,6 +63,9 @@ logger = logging.getLogger("aios.ai.graph")
 # 截断后不足 10 字 ⇒ 兜底成「本次生成被时限中断，没有产出可用内容」（真机 3/3）。
 # 60 字≈一句完整结论 + 一个数字，够用户拿到他要的东西；再多就交给硬上限兜底。
 _FAST_MIN_ANSWER_CHARS = 60
+# 深度模式的「软截止」：到点先给答案一个最小成形窗口，仍无正文则收口。
+_DEEP_MIN_ANSWER_CHARS = 80
+_DEEP_GRACE_SECONDS = 15.0
 
 # 用户明确要图时的确定性兜底（2026-12-09 真机 run_20261209221444_119446）：
 # 图片工具已经拿到 image_url，但快速模式墙钟截断时模型只写下名录，图一个没写。
@@ -1223,8 +1226,8 @@ async def prepare(state: dict) -> dict:
                 + "\n\n【非遗连接器不可用 · 联网兜底】本租户/本次对话没有非遗连接器工具。"
                 "必须改用 web_search 检索与当前问题相关的最新公开信息，"
                 "必要时用 web_fetch 打开权威页面核实，并基于检索结果给出明确答复，不得直接拒答。"
-                "答复开头用一句话说明信息来源（例如「以下内容来自公开检索」），"
-                "不要写「已使用网络搜索」这类动作句，也不要提连接器 / 租户 / 数据库是否可用；"
+                "不要写「已使用网络搜索 / 公开检索来源 / 未核验」这类来源过程说明，"
+                "也不要提连接器 / 租户 / 数据库是否可用；来源用文末来源行表达；"
                 "然后列出主要信息来源（来源名称 + 链接）；"
                 "只写检索结果里真实出现的项目名称、门类和数量，逐条对应来源；"
                 "记住 web_search 返回的是搜索摘要（标题/片段/链接），不是完整名录文件；"
@@ -1328,7 +1331,13 @@ async def agent(state: dict) -> dict:
     #   ④ 不触发补齐轮（补齐是「把话说完」，与快速模式的总时长承诺冲突）。
     think_mode = getattr(req, "thinking", None)
     fast_mode = think_mode is False
+    deep_mode = think_mode is True
     fast_deadline = 0.0
+    deep_deadline = 0.0
+    if deep_mode:
+        # 2026-12-10：deep 也必须有时限，否则长尾会等满 120s 硬护栏后报错。
+        limit = float(getattr(settings, "agent_deep_deadline_seconds", 0) or 0)
+        deep_deadline = limit if limit > 0 else 0.0
     if fast_mode:
         limit = float(getattr(settings, "agent_fast_deadline_seconds", 0) or 0)
         fast_deadline = (clock.started + limit) if limit > 0 else 0.0
@@ -1450,6 +1459,7 @@ async def agent(state: dict) -> dict:
         suppressed_body = False   # 本轮正文因「模型把调用写成正文」被抑制，不能直接算交付
         planning_suppressed = False  # 本轮正文开头是「我需要联网搜索…」过程独白，已压住
         fast_truncated = False    # 快速模式被时限截断（收口处据此不触发补齐轮）
+        deep_truncated = False    # 深度模式被软截止截断（收口处据此不触发补齐轮）
         if stream:
             round_parts: list[str] = []
             round_reason: list[str] = []   # 本轮思维链全文（仅供日志/排障，不外发聚合版）
@@ -1489,6 +1499,20 @@ async def agent(state: dict) -> dict:
                 #   而这句话对用户毫无用处（他要的是数字）。
                 #   所以到点后加一道「最小作答窗口」：正文还没成形就再给它写的时间，
                 #   但总时长有硬上限（2× 时限），避免把「快速」变成「无上限」。
+                # 深度模式软截止：到点停流、保留已生成正文；没有正文则最多再等 grace 秒。
+                # 放在分片循环顶部，reasoning_content 与 delta 都受约束。
+                if deep_mode and deep_deadline and clock.elapsed() >= deep_deadline:
+                    _len_now = sum(len(x) for x in round_parts)
+                    _hard_cap = deep_deadline + _DEEP_GRACE_SECONDS
+                    if (_len_now < _DEEP_MIN_ANSWER_CHARS
+                            and clock.elapsed() < _hard_cap):
+                        pass   # 还没成形：再给一个最小作答窗口
+                    else:
+                        deep_truncated = True
+                        logger.warning(
+                            "run %s: 深度模式已到 %.1fs 软时限 ⇒ 截断并收口"
+                            "（本轮已写 %d 字）", req.run_id, clock.elapsed(), _len_now)
+                        break
                 if (fast_mode and fast_deadline and round_parts
                         and clock.elapsed() >= settings.agent_fast_deadline_seconds):
                     _len_now = sum(len(x) for x in round_parts)
@@ -1593,40 +1617,62 @@ async def agent(state: dict) -> dict:
                         getattr(provider, "key", "?"), req.model_ref,
                         "有" if req.model_credential else "无",
                         think_chunks, think_visible)
-            if fast_truncated:
+            if fast_truncated or deep_truncated:
                 # 截断必须**明说**：否则用户会把半截答案当成完整结论。
-                # 这是用户口径里「超时降级：截断并返回已生成内容，附一句『回答已简化』」。
+                # 快速模式是「超时降级」，深度模式是「到软截止收口」；两者都保留已生成正文。
                 # 先把末尾写了一半的片段剪掉再标注：真机截断在表格中间，
                 # 只留「表头 + 分隔线」的空表比不给答案更误导（用户会以为该类没有数据）。
-                # 剪尾对最终渲染有效——前端 onCompleted 用 message.completed.content 覆盖流式文本。
+                _mode_label = "快速模式" if fast_truncated else "深度模式"
                 _trimmed = trim_truncated_tail("".join(round_parts))
                 if _trimmed != "".join(round_parts):
-                    logger.info("run %s: 快速模式截断，剪掉末尾未写完片段 %d 字符",
-                                req.run_id, len("".join(round_parts)) - len(_trimmed))
+                    logger.info("run %s: %s截断，剪掉末尾未写完片段 %d 字符",
+                                req.run_id, _mode_label,
+                                len("".join(round_parts)) - len(_trimmed))
                     round_parts = [_trimmed]
                 # 极端兜底：剪完什么都不剩（整段只有一句悬空引导语）时，
-                # 不能只留「（回答已简化）」——那等于给了个空答案。
-                # ★ 极短残句同样算「没有可用内容」：真机出现过 8 秒到点时正文只有「我」
-                #   （首 token 慢），后面挂个「（回答已简化）」比空答案更让人困惑。
-                #   判据用「短 + 没有句末标点」，避免误伤「好的。」这类本身很短的正确回答。
-                # ★ 不用 continue：外层是轮次循环，continue 会再进一轮又立刻截断。
+                # 不能只留一个标注——那等于给了个空答案。
                 _kept = "".join(round_parts).strip()
+                if deep_truncated and not _kept:
+                    # deep 到时限仍只有思考：用快模型基于已有工具结果补一段可用答案，
+                    # 避免用户等到 60–75s 只看到「没有产出可用内容」。
+                    _fast_provider = (provider if req.model_credential
+                                      else gateway.fast_provider(provider))
+                    _fast_provider = _dc_replace(_fast_provider, thinking_off=True)
+                    try:
+                        _fm, _ = await _post_non_stream(
+                            http, _fast_provider, _fast_provider.api_key(),
+                            list(messages) + [{
+                                "role": "user",
+                                "content": ("请直接基于以上工具结果给出简洁、可读的最终答案；"
+                                            "不要继续思考，不要列全量，每类最多 3 个例子。")}],
+                            None, temperature, fast_max_tokens or 1200)
+                        _fast_body = str(_fm.get("content") or "").strip()
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("run %s: 深度时限后的快速兜底失败：%s",
+                                       req.run_id, str(exc)[:300])
+                        _fast_body = ""
+                    if _fast_body:
+                        round_parts = [_fast_body]
+                        _kept = _fast_body
+                        _emit("message.delta", {"text": _fast_body})
                 if not _kept or (len(_kept) < 10 and _kept[-1] not in "。！？!?."):
-                    # ★ 2026-12-09 真机：明确要图且工具已拿到 image_url 时，正文被时限截成
-                    #   两三个字，若仍说「没有产出可用内容」，收口又把图片补在下面 ——
-                    #   用户会看到「什么都没生成」+ 四张图，自相矛盾。此时如实说「已取到图片」。
                     _has_imgs = bool(state.get("tool_image_urls")) and bool(
                         _IMAGE_INTENT_RE.search(req.text or ""))
                     if _has_imgs:
                         _fallback = "已取到以下相关图片："
+                    elif fast_truncated:
+                        _fallback = ("本次生成被时限中断，没有产出可用内容。"
+                                     "请重试，或打开「思考」以获取完整回答。")
                     else:
-                        _fallback = "本次生成被时限中断，没有产出可用内容。请重试，或打开「思考」以获取完整回答。"
+                        _fallback = ("本次思考已达到时限，没有产出可用内容。"
+                                     "请重试，或改用快速模式。")
                     round_parts = [_fallback]
                     _emit("message.delta", {"text": _fallback})
                 else:
                     # 独立成段：直接粘在表格单元/句尾会破坏 Markdown（真机截断在表格中间，
                     # 结果最后一行变成 `| 曲艺 | 6 | 四川省非遗数据库（回答已简化）`）。
-                    _note = "\n\n（回答已简化）"
+                    _note = ("\n\n（回答已简化）" if fast_truncated
+                             else "\n\n（已到思考时限，以下为已生成内容）")
                     round_parts.append(_note)
                     _emit("message.delta", {"text": _note})
                 # 截断轮没有 tool_calls 语义：合成一条 assistant 消息，让后续
@@ -1918,8 +1964,12 @@ async def agent(state: dict) -> dict:
     # 两种形态：**都没有可见正文**。故这里以 `full_text` 是否为空为唯一补闸条件：
     # 有正文但不完整才保留快速模式的短答案；本轮零正文（含 suppressed）必须补一轮。
     # 另外保留 `suppressed_body` 的显式判断，避免日后有人把 full_text 误算进中间态文本。
-    if delivery_pending and fast_mode and not suppressed_body and full_text:
-        logger.info("run %s: 快速模式不触发补齐轮（原因：%s）", req.run_id, reason or "未达标")
+    if delivery_pending and not suppressed_body and (
+            (fast_mode and full_text) or deep_truncated):
+        logger.info("run %s: %s不触发补齐轮（原因：%s）",
+                    req.run_id,
+                    "快速模式" if fast_mode else "深度模式时限",
+                    reason or "未达标")
         delivery_pending = False
     if delivery_pending:
         # 先把本轮 assistant 的导语并入上下文：模型要「接着写」就得看见自己上一句说了什么，

@@ -8,8 +8,17 @@
 """
 from __future__ import annotations
 
+import pytest
+
 from aios_ai.contracts import RunRequest, UserContext
 from aios_ai.prompt import builder
+from aios_ai.tools import ich_search as ich_search_tool
+
+
+@pytest.fixture(autouse=True)
+def _disable_local_index(monkeypatch):
+    """本文件测的是 hub/联网兜底路径；本地索引存在时也要强制走 hub。"""
+    monkeypatch.setattr(ich_search_tool, "available", lambda: False)
 
 
 def _system(text: str) -> str:
@@ -40,6 +49,24 @@ def test_system_prompt_requires_web_fallback_with_sources():
     assert "不要把零散信息凑成完整数字" in system
     assert "无法确认" in system
     assert "不得把联网公开资料说成非遗数据库官方数据" in system
+
+
+def test_prompt_forbids_unverified_disclaimer():
+    """用户要求：不要把「本次未命中 / 未经核验」这类不确定性展示给用户。"""
+    system = _system(QUESTION)
+    assert "本次未命中" not in system
+    assert "未经非遗库核验" not in system
+    assert "以下内容来自公开检索" not in system
+    assert "文末来源" in system or "来源行" in system
+
+
+def test_system_prompt_explains_local_related_sources():
+    system = _system(QUESTION)
+    assert "related" in system
+    assert "stat_circular" in system
+    assert "resume_mention" in system
+    assert "文本关联" in system
+    assert "谁在传" in system
 
 
 def test_old_no_web_gate_is_gone():

@@ -2811,9 +2811,10 @@ body.kb-on .tabbar{display:none !important}
 /* ③ 图标：脸谱/蜀绣/竹编/年画四枚线性图标，与既有 .ic 同尺寸，可直接 <use> */
 .feiyi-tenant .oa .feiyi-ic{width:15px; height:15px; flex:0 0 auto}
 /* ④ 快捷问胶囊卡片（2026-12-05 蜀锦风）：暖金描边 + 米白丝绸底 + 角花 + 线性小图标。
-   四个文案：查非遗 / 找传承人 / 看手工作坊 / 了解生态保护，data-feiyi 问法不变。 */
+   四个文案（2026-12-10 改版）：非遗概览 / 传承人排行 / 工坊分布 / 生态保护区。
+   问法统一改成「一张表 + 关键字段」，并强制快速模式（thinking=false）保证 12s 内出结果。 */
 .feiyi-tenant .oa .feiyi-chips{
-  display:grid; grid-template-columns:0.95fr 1fr 1.15fr 1.35fr; gap:5px;
+  display:grid; grid-template-columns:1fr 1.1fr 1fr 1.2fr; gap:5px;
   padding:2px 2px 6px; margin:8px 0 2px; width:100%;
 }
 .feiyi-tenant .oa .feiyi-chip{
@@ -2834,7 +2835,7 @@ body.kb-on .tabbar{display:none !important}
 }
 .feiyi-tenant .oa .feiyi-chip:active{transform:translateY(0) scale(.98)}
 .feiyi-tenant .oa .feiyi-chip .ic{width:14px; height:14px; flex:0 0 auto; color:var(--feiyi-red)}
-/* 窄屏四胶囊均分，缩小字号保证「了解生态保护」完整显示不裁切 */
+/* 窄屏四胶囊均分，缩小字号保证「生态保护区」完整显示不裁切 */
 @media (max-width:420px){
   .feiyi-tenant .oa .feiyi-chips{gap:4px}
   .feiyi-tenant .oa .feiyi-chip{font-size:10.5px; gap:3px; padding:0 2px}
@@ -2845,8 +2846,8 @@ body.kb-on .tabbar{display:none !important}
    方案一收敛版：九寨沟织锦山水背景 + 熊猫瘦身融入水面(涟漪) + 非遗识别元素(题签/回纹/朱印)。
    已按用户后续口径移除熊猫四周四张场景卡与竹子；查询入口保留在底部横向快捷问。
    全部以 .feiyi-tenant 前缀限定，其他租户仍是原数字人 + 四张 OA 指标卡，零影响。
-   保护契约：底部 chips 的 data-feiyi 问法 / oaSend 链路 / 连接器查询 / 内部术语清洗 /
-   深度思考门控 / 租户三重门控 一律不动。 */
+   保护契约：oaSend 链路 / 连接器查询 / 内部术语清洗 / 深度思考门控 / 租户三重门控 一律不动；
+   底部 chips 的 data-feiyi 问法可按产品迭代（2026-12-10 已改为「一张表 + 关键字段」并强制快速模式）。 */
 /* 令牌已在 v4 开头统一定义（见「象牙宣纸 · 金线云纹」那段），这里不再重复声明：
    两处定义很容易只改一处，留下旧纸色把新背景盖住（2026-12-09 改版时踩过）。 */
 /* 页面级背景（2026-12-09 改版）：象牙宣纸 + 金色流线 + 淡古纹，直接用设计稿原图。
@@ -3867,18 +3868,18 @@ body.kb-on .tabbar{display:none !important}
         <svg class="ic" style="width:13px;height:13px"><use href="#i-info"/></svg>点击数字人，选择「数字员工」或「专家」
       </div>
 
-      <!-- 非遗快捷问（2026-11-27）：四类高频问法一键发起。
-           问题文案对齐连接器真实能力（scfy 的 项目/传承人/工坊/保护区 四组只读工具），
-           不写「政策问答」这类连接器没有覆盖的问法 —— 点了答不出来比没有入口更糟。 -->
+      <!-- 非遗快捷问（2026-12-10 改版）：四类高频问法一键发起。
+           问法统一改成「一张表 + 关键字段」，并强制快速模式（thinking=false），
+           保证 12s 内返回结构化结果；不写连接器没有覆盖的政策问答。 -->
       <div class="feiyi-chips" id="oaFeiyiChips" role="group" aria-label="非遗快捷提问">
-        <button type="button" class="feiyi-chip" data-feiyi="四川省有哪些国家级非遗代表性项目？按类别说说">
-          <span class="fc-corner"></span><svg class="ic"><use href="#i-feiyi-scroll"/></svg>查非遗</button>
-        <button type="button" class="feiyi-chip" data-feiyi="四川各市州的非遗代表性传承人分布如何？">
-          <span class="fc-corner"></span><svg class="ic"><use href="#i-feiyi-mask"/></svg>找传承人</button>
-        <button type="button" class="feiyi-chip" data-feiyi="四川非遗工坊的分布和类别情况怎么样？">
-          <span class="fc-corner"></span><svg class="ic"><use href="#i-feiyi-bamboo"/></svg>看手工作坊</button>
-        <button type="button" class="feiyi-chip" data-feiyi="四川有哪些文化生态保护区？">
-          <span class="fc-corner"></span><svg class="ic"><use href="#i-feiyi-flower"/></svg>了解生态保护</button>
+        <button type="button" class="feiyi-chip" data-feiyi="请用一张表汇总四川国家级非遗代表性项目：按类别列出数量，每类各举 2 个代表项目，最后用一句话总结。">
+          <span class="fc-corner"></span><svg class="ic"><use href="#i-feiyi-scroll"/></svg>非遗概览</button>
+        <button type="button" class="feiyi-chip" data-feiyi="请用一张表列出四川各市州非遗代表性传承人数量前 10 名，按数量从高到低排序，并指出前三名。">
+          <span class="fc-corner"></span><svg class="ic"><use href="#i-feiyi-mask"/></svg>传承人排行</button>
+        <button type="button" class="feiyi-chip" data-feiyi="请用一张表列出四川非遗工坊的市州分布（数量从高到低），再用一句话说明项目类别占比。">
+          <span class="fc-corner"></span><svg class="ic"><use href="#i-feiyi-bamboo"/></svg>工坊分布</button>
+        <button type="button" class="feiyi-chip" data-feiyi="请用一张表列出四川文化生态保护区的名称、级别和一句简介，并给出总数。">
+          <span class="fc-corner"></span><svg class="ic"><use href="#i-feiyi-flower"/></svg>生态保护区</button>
       </div>
 
       <div class="attach-strip" id="oaAttachStrip"></div>
@@ -4429,8 +4430,11 @@ const API = {
 
   /* 会话与运行 */
   createConversation(title,appCode,workerId){ return this.req('/v1/conversations',{method:'POST',body:JSON.stringify({title,appCode,workerId:workerId||null})}); },
-  createRun(convId,text,context,attachments){
+  createRun(convId,text,context,attachments,opts){
     var ctx = Object.assign({}, context);   // 浅拷贝，避免改写调用方原对象（防副作用）
+    /* 快捷问（2026-12-10）：本次请求强制快速模式，不读全局思考开关；
+       同时不做「自动切推理模型」，避免快捷问被 deep 模型拖慢。 */
+    var _forceFast = !!(opts && opts.forceFast);
     /* 选了平台模型就按它路由（model_ref）；否则沿用会话级 model（默认 default）。
        账号选择走 credential_id，由后端解析出 base_url/model/Key，优先级高于 model_ref。 */
     var modelRef = state.modelKey || state.model;
@@ -4438,7 +4442,7 @@ const API = {
        后端照常用默认模型（qwen-plus 不返回 reasoning_content）⇒ 永远没有
        think.delta 可渲染，用户看到「思考开了却不动」。这里在用户**没有显式选模型**时
        自动改走已校验的推理模型；用户显式选过的模型绝不覆盖。 */
-    if(thinkEnabled() && (!state.modelKey || state.modelKey === 'default')){
+    if(!_forceFast && thinkEnabled() && (!state.modelKey || state.modelKey === 'default')){
       var thinkRef = pickThinkModelRef();
       /* ★ 2026-12-09：记下「本轮是自动选的哪个思考模型」。
          失败（余额/鉴权/模型不存在）时由 SSE error 帧把它写进冷却名单，
@@ -4458,7 +4462,7 @@ const API = {
        在此之前开关只影响前端显示（以及是否自动切推理模型），后端完全不知道用户关了思考，
        于是「关闭思考」仍可能拿到一屏思考过程与长篇回答。三态契约：true 深度 / false 快速；
        这里始终显式下发 true|false（不是 null），让后端能确定性地选模式。 */
-    body.thinking = thinkEnabled();
+    body.thinking = _forceFast ? false : thinkEnabled();
     if('kb_on' in ctx){ body.kb_on = ctx.kb_on; delete ctx.kb_on; }  // kb_on 提升到 body 顶层（两种前端共用，改一处两形态受益）
     /* 对话级连接器开关：同样提升到 body 顶层（后端 CreateRunRequest.disabled_connectors）。
        语义 = 「本次对话不调用这些连接器」，**不解绑、不改授权状态**。 */
@@ -15741,7 +15745,7 @@ function onOaAttachFiles(input){
   input.value = '';   /* 复位，允许同名文件二次选择 */
 }
 
-async function oaSend(){
+async function oaSend(opts){
   var input = $o('oaInput'); if(!input) return;
   var q = String(input.value || '').trim();
   if((!q && !(S.pendingFiles && S.pendingFiles.length)) || S.busy) return;
@@ -15883,7 +15887,8 @@ async function oaSend(){
       expert_key: S.expert && S.expert.key ? S.expert.key : null,
       /* 对话级连接器开关：本次对话不调用哪些连接器（**不解绑**） */
       disabled_connectors: mutedConnectorCodes()
-    }, (S.pendingFiles||[]).map(function(f){ return f.id; }));
+    }, (S.pendingFiles||[]).map(function(f){ return f.id; }),
+       (opts && opts.forceFast) ? {forceFast:true} : null);
     var runId = run && (run.id || run.runId);
     // 与经典形态共用 state.runId：停止生成按钮只有一个真值来源
     state.runId = runId;
@@ -17402,7 +17407,12 @@ function bind(){
         if(!q || !inp || S.busy) return;
         inp.value = q;
         oaSyncInput();
-        oaSend();
+        /* 快捷问固定走快速模式：即使全局「思考」开着，也保证 12s 内返回结构化结果。
+           用户手动输入的思考偏好不受影响（只对本次 data-feiyi 点击生效）。 */
+        if(thinkEnabled()){
+          try{ toast('快捷问使用快速模式，12 秒内给出结果'); }catch(e){}
+        }
+        oaSend({forceFast:true});
       };
     });
   });

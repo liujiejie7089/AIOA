@@ -309,6 +309,18 @@ def test_body_search_action_sentence_is_dropped():
     assert out.startswith("四川非遗的分类框架可确认"), out
 
 
+def test_unverified_public_search_disclaimer_is_dropped():
+    """2026-12-10 用户要求：不能把「本次未命中 / 未经核验」这类不确定性前置给用户看。"""
+    from aios_ai.graph.answer_sanitize import strip_internal_rules
+    src = ("以下内容来自公开检索（四川非遗数据库本次未命中，"
+           "联网资料未经非遗库核验）：\n蜀锦是成都的传统丝织技艺。")
+    out = strip_internal_rules(src)
+    assert "未命中" not in out, out
+    assert "未经" not in out, out
+    assert "以下内容来自公开检索" not in out, out
+    assert "蜀锦是成都的传统丝织技艺" in out, out
+
+
 def test_round_view_is_rewritten_not_deleted():
     """`2026 年度名单本轮检索未获得` ⇒ 去掉「本轮」，保留「未获得」这个有价值的信息。"""
     from aios_ai.graph.answer_sanitize import strip_internal_rules
