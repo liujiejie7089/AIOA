@@ -40,9 +40,11 @@ SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
 DEPLOY_DIR="$(cd "$SELF_DIR/.." && pwd)"
 
 # 需要搬运的镜像（全部由本仓库构建；名称由 compose 的 `name: aios` 决定）
-BUILT_IMAGES=(aios-server aios-agent)
+# ★ 2026-12-10 补 aios-mcp-hub：scfy（非遗）/ qq_mail / wecom_cli 三个连接器**全部**走 hub，
+#   漏搬这张 ⇒ 目标机起得来、但所有连接器能力静默消失（工具清单里没有 mcp__*）。
+BUILT_IMAGES=(aios-server aios-agent aios-mcp-hub)
 # 需要构建的 compose 服务名
-BUILD_SERVICES=(server agent)
+BUILD_SERVICES=(server agent mcp-hub)
 # ★ 可选镜像：入口 nginx（deploy/nginx/aios-entry.conf，提供 /web、/user 短路径，见手册 §0.1）。
 #   它是**外部镜像**（Docker Hub），目标机往往拉不到 ⇒ 默认不搬。
 #   要短路径入口就在导出时加 --with-nginx，把它一起打进包。

@@ -1,0 +1,14 @@
+# agent 镜像构建上下文 = `agent/`（compose: context: ../agent）。
+# Dockerfile.agent 只 COPY 三样：pyproject.toml / aios_ai / app —— 其余全部不需要。
+# ★ 缺这份文件的后果（2026-12-10 实测）：每次 build 都要把 1.4 GB 的 .models
+#   （ASR 模型，运行时挂卷）和 .venv 一起 tar 给 daemon，构建慢、还可能撑爆磁盘。
+.venv/
+venv/
+.models/
+/data/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+*.log

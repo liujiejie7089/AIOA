@@ -1,0 +1,9 @@
+# mcp-hub 镜像构建上下文 = `mcp-hub/`（compose: context: ../mcp-hub）。
+# Dockerfile 只 COPY 三样：requirements.txt / run.py / mcp_hub —— 其余不需要。
+__pycache__/
+*.py[cod]
+.pytest_cache/
+tests/
+_verify_*.py
+_verify_*.txt
+*.log

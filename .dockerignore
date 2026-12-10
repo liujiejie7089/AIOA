@@ -49,6 +49,17 @@ logs/
 #   `pnpm -r build` 报 `Cannot find module '@/data/tickets'`。与 .gitignore 同源缺陷，两处必须同步。
 /data/
 
+# ---- 构建上下文必须瘦身（2026-12-10）----
+# ★ 根上下文 = `..`（server 镜像用整仓），而下面这些**从来不进任何镜像**：
+#   · agent/.models  1.4 GB（ASR 模型，运行时挂卷，Dockerfile 不 COPY）
+#   · agent/data     2.6 MB（本地非遗索引，运行时挂卷）
+#   · docs/          109 MB（文档与截图）
+#   不排除时 `docker compose build server` 每次都要把这 1.5 GB tar 给 daemon，
+#   慢且可能把 /var/lib/docker 撑爆；这些路径 Dockerfile.server 一个都不读。
+agent/.models/
+agent/data/
+docs/
+
 # ---- Docs temp ----
 *.tmp
 
