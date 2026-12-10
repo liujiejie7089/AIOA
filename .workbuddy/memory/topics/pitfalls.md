@@ -3105,3 +3105,24 @@ agent(config.py)，**hub 侧（`os.environ` 直读）不在覆盖范围，要自
 ⇒ 连接器**开**时 D1 硬要求；连接器**关**时分级为「有数据 **或** 明确交代了
 连接器已关闭 + 怎么拿到」，0 行但说明了原因的记观测项不判 FAIL。
 ★ 兜底文案必须用 MCP manifest 的**展示名**，不能写内部 key（首版写 `scfy` 被 D4 判泄漏）。
+
+## 203. `add_init_script` 注入 session 必须双重 json.dumps（2026-12-11）
+
+`ctx.add_init_script("localStorage.setItem('aios_session', %s)" % json.dumps(obj))`
+注入的是 `setItem(k, {"token":…})` —— 传的是**对象**，被隐式转成 `"[object Object]"`，
+页面 `init()` 里 `JSON.parse` 失败 ⇒ 静默退回登录页（现象：`#oaInput` 存在但 hidden，
+所有 `/api/*` 401）。必须 `json.dumps(json.dumps(obj))`：内层序列化成 JSON 文本，
+外层转成 **JS 字符串字面量**。
+★ `scripts/_verify_switch_matrix.py` 的渲染层只借页面里的排版函数、不依赖登录态，
+所以它同样的一层写法**没暴露**这个问题 —— 做真实流式验证必须自己踩这一脚。
+
+## 204. 表格尾行粘连正文 ⇒ 整行渲染成裸竖线（2026-12-11）
+
+`| 白马文化生态保护实验区 | 省级 | 以… |总数：7 个（…）。` —— 行尾 `|` 后直接粘正文，
+该行不以 `|` 结束，前端不认，表格因此少一行。
+`repair_flattened_tables` 的入口守卫 `"||" in line` 挡住了它（行内分隔符是单个 `| `），
+`_TAIL_AFTER_PIPE_RE`（本来就是为「表格尾部接正文」写的）永远跑不到。
+⇒ 新增独立路径 `_split_stuck_tail_row`。
+★ 判据不能用 `^(\|.*\|)(?=[^\s|])(.+)$`：`.*` 贪婪**回溯**会退到行中间的管道，
+把 `|---|---|` 拆成 `|---|--` + `-`（分隔线断成两行）。
+必须「取**最后一个**管道，看后面有没有非空白文字」，不做回溯匹配。
