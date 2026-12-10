@@ -84,7 +84,7 @@ def test_format_rules_cover_all_seven_sections():
         "来源分级（L1–L4）": ["L1｜政府官网", "L2｜官方通讯社", "L3｜正规主流媒体", "L4｜券商报告"],
         "三类口径（✅⚠️📌）": ["✅ 已官宣", "⚠️ 公示草案", "📌 市场预测"],
         "自适应结构（五类问题）": ["定义类", "数据/数量类", "方案/推荐类", "报告/文件/白皮书类", "政策/新职业/名录类"],
-        "风险板块": ["【补充说明 / 口径提示】"],
+        "风险板块": ["【补充说明 / 提示】"],
         "禁止清单": ["内部思考过程", "检索日志", "编造不存在的文件", "发布会名称", "无来源直接给出关键数据"],
         "双端阅读目标": ["电脑端", "手机端"],
     }
@@ -123,7 +123,7 @@ def test_format_rules_injected_into_system_prompt():
     system = builder.build_messages(req)[0]["content"]
     assert "【通用输出与排版规范" in system
     assert "L1｜政府官网" in system
-    assert "【补充说明 / 口径提示】" in system
+    assert "【补充说明 / 提示】" in system
     # rules()（答什么）不能被 format_rules 挤掉
     # 2026-12-11 口径变更同 test_prompt_still_requires_tables_for_stats：新列式取代旧三列。
     assert "维度 | 数量 | 占比" in system

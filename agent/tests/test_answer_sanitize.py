@@ -450,3 +450,78 @@ def test_six_section_structure_is_disabled_in_fast_mode():
     """六段结构与快速模式「不超过 3 段」冲突，提示词必须写明以快速模式为准。"""
     fast = _system(thinking=False)
     assert "不要套这六段" in fast
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-10 用户截图：「口径提示」改「提示」+ `introduction` 字段名泄漏
+# ---------------------------------------------------------------------------
+from aios_ai.graph.answer_sanitize import normalize_caliber_heading  # noqa: E402
+
+
+def test_lowercase_field_name_is_caught():
+    """`introduction` 是全小写单词，驼峰/下划线判据都认不出 ⇒ 必须靠「…字段」上下文认。"""
+    text = "简介栏逐字取自名录库的 introduction 字段，该字段内容仅为保护区名称本身。"
+    out = strip_internal_jargon(text)
+    assert "introduction" not in out, out
+    assert "字段" not in out, out
+
+
+def test_field_word_context_does_not_false_positive():
+    """没有「字段/键/参数」上下文的正常英文一律不动。"""
+    for text in (
+        "该保护区的 introduction 介绍了它的历史。",
+        "Python 是常用的数据分析语言。",
+        "这个 json 文件里有两个字段。",          # 有「字段」但前面不是英文标识符
+    ):
+        assert strip_internal_jargon(text) == text, text
+
+
+def test_caliber_heading_becomes_hint():
+    assert normalize_caliber_heading("## 口径提示\n\n- 统计口径为国家级。") == \
+        "## 提示\n\n- 统计口径为国家级。"
+    assert normalize_caliber_heading("### 补充说明 · 口径提示\n内容") == "### 提示\n内容"
+    assert normalize_caliber_heading("【补充说明 / 口径提示】内容") == "【提示】内容"
+
+
+def test_empty_hint_section_is_dropped():
+    """字段口径句被删后留下的空标题必须一起去掉。"""
+    text = "## 提示\n\n## 结论\n\n保护区共 12 个。"
+    assert normalize_caliber_heading(text) == "## 结论\n\n保护区共 12 个。"
+
+
+def test_non_empty_hint_section_is_kept():
+    text = "## 口径提示\n\n- 统计口径为国家级。\n\n## 结论\n\n共 12 个。"
+    out = normalize_caliber_heading(text)
+    assert "## 提示" in out
+    assert "统计口径为国家级。" in out
+
+
+def test_text_without_caliber_heading_is_untouched():
+    for text in ("## 结论\n\n共 12 个。", "没有任何标题的正文。", ""):
+        assert normalize_caliber_heading(text) == text, text
+
+
+def test_camel_and_snake_field_names_still_caught():
+    """回归：原有的驼峰/下划线判据不能被新正则挤掉。"""
+    out = strip_internal_jargon("以上分类基于数据库返回的 countAndCategory 字段。")
+    assert "countAndCategory" not in out, out
+    out2 = strip_internal_jargon("数据取自 project_name 字段。")
+    assert "project_name" not in out2, out2
+
+
+def test_flattened_table_keeps_trailing_sentence():
+    """★ 2026-12-10 用户截图原文：表格后面紧跟正常文字，不能一起删掉。"""
+    raw = ("|| 市州 | 店铺数 ||---|---|| 成都市 | 58 || 自贡市 | 21 || 泸州市 | 19 || "
+           "攀枝花市 | 6 |仅取得以上 4 个市州的数据，其余 17 个市州（德阳、绵阳、广元）"
+           "未取得数据，无法判断其分布。")
+    out = drop_think_tables(raw)
+    assert "|" not in out, out
+    assert "---" not in out, out
+    assert "仅取得以上 4 个市州的数据" in out, out
+    assert "无法判断其分布" in out, out
+
+
+def test_pure_table_row_keeps_nothing():
+    """纯表格行（最后一个竖线后面没有中文）不留残片。"""
+    out = drop_think_tables("| 市州 | 数量 ||---|---|| 成都市 | 58 || 自贡市 | 21 |")
+    assert out.strip() == "", out

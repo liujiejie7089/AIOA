@@ -50,6 +50,65 @@ _FIELD_NAME_RE = re.compile(
     r"|\b[a-z]{2,}(?:_[a-z0-9]{2,}){1,}\b"
 )
 
+# ★ 2026-12-10 用户截图：「简介栏逐字取自名录库的 introduction 字段」。
+#   `introduction` 是**全小写单词** —— 既不是驼峰也不是下划线，`_FIELD_NAME_RE` 三条判据
+#   一条都不匹配，所以整句原样漏了出去。裸字段名本身没有「像标识符」的形态特征，
+#   只能靠**上下文**（「…字段」「字段 …」）来认，这样又不会误伤正常英文。
+_FIELD_TALK_RE = re.compile(
+    r"\b[a-z][a-z0-9_]{2,}\b\s*(?:字段名?|键名?|参数名?|属性名?)"
+    r"|(?:字段名?|键名?|参数名?|属性名?)\s*(?:名)?\s*(?:为|是|叫)?\s*\b[a-z][a-z0-9_]{2,}\b"
+    # 指代前文字段的说法（「该字段内容仅为…」「字段返回为空」）同样是接口口径说明：
+    # 只删掉带英文标识符的那半句会留下「该字段内容仅为保护区名称本身」这种残句。
+    r"|[该此这](?:字段|键名?|参数|属性)"
+    r"|(?:字段|参数)(?:内容|值|返回|为空|缺失|未提供)"
+)
+
+# 「口径提示」统一改成「提示」（2026-12-10 用户口径）。
+# 三种形态都认：## 口径提示 / ### 补充说明 · 口径提示 / 【补充说明 / 口径提示】。
+# ★ 行尾用 `[ \t]*$` 而不是 `\s*$`：`\s` 会吃掉标题后的换行，实测替换后空行丢失。
+_CALIBER_HEADING_RE = re.compile(
+    r"^(#{1,6}[ \t]*)(?:补充说明[ \t]*[·/／][ \t]*)?口径提示[ \t]*$", re.M)
+_CALIBER_BRACKET_RE = re.compile(r"【[ \t]*(?:补充说明[ \t]*[·/／][ \t]*)?口径提示[ \t]*】")
+_EMPTY_HINT_HEADING_RE = re.compile(r"^#{1,6}[ \t]*提示[ \t]*$", re.M)
+
+
+def normalize_caliber_heading(text: str) -> str:
+    """把「口径提示」统一改成「提示」，并删掉内容为空的「提示」节。
+
+    空节也要删：字段口径清洗会先把整句删掉，留下一个只有标题的空壳更难看。
+    ★ 空节删除**不依赖**文本里还有「口径提示」—— 清洗顺序上标题可能已经被
+    改写过，此时仍要能把空壳删掉。
+    """
+    if not text:
+        return text
+    out = text
+    if "口径提示" in out:
+        out = _CALIBER_HEADING_RE.sub(r"\1提示", out)
+        out = _CALIBER_BRACKET_RE.sub("【提示】", out)
+    if not _EMPTY_HINT_HEADING_RE.search(out):
+        return out
+    lines = out.split("\n")
+    kept: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if _EMPTY_HINT_HEADING_RE.match(line):
+            j = i + 1
+            has_content = False
+            while j < len(lines) and not re.match(r"^#{1,6}[ \t]", lines[j]):
+                if lines[j].strip():
+                    has_content = True
+                    break
+                j += 1
+            if not has_content:
+                i += 1                      # 空标题：跳过
+                while i < len(lines) and not lines[i].strip():
+                    i += 1                  # 连同它后面的空行一起吃掉，不留悬空空行
+                continue
+        kept.append(line)
+        i += 1
+    return "\n".join(kept)
+
 # 整句删除的「过程说明」模式（句首/独立分句）
 _PROC_SENTENCE_RE = re.compile(
     r"[^。；\n]*"
@@ -206,7 +265,7 @@ def _strip_jargon_parens(text: str) -> str:
 
 def _has_internal_term(seg: str) -> bool:
     return bool(_TOOL_NAME_RE.search(seg) or _PARAM_LITERAL_RE.search(seg)
-                or _FIELD_NAME_RE.search(seg))
+                or _FIELD_NAME_RE.search(seg) or _FIELD_TALK_RE.search(seg))
 
 
 # 过程话术被删掉后常留下孤零零的连接词（「首先。」「然后，」），留着比删掉更像 bug
@@ -482,6 +541,7 @@ def _strip_internal_jargon_impl(text: str) -> str:
     if not (_TOOL_NAME_RE.search(text) or _PARAM_LITERAL_RE.search(text)
             or _API_WORD_RE.search(text) or _PARTIAL_TALK_RE.search(text)
             or _MONOLOGUE_RE.search(text) or _FIELD_NAME_RE.search(text)
+            or _FIELD_TALK_RE.search(text)
             or _SEARCH_TERM_RE.search(text)             or _MECHANISM_RE.search(text) or _CONNECTOR_RE.search(text)):
         return text
 
@@ -511,6 +571,18 @@ def _strip_internal_jargon_impl(text: str) -> str:
         if "接口直接返回" in seg or "数据皆为接口" in seg or "均为接口返回" in seg:
             kept.append("\n" * part.count("\n"))
             continue
+        # ★ 2026-12-10 用户截图：「简介栏逐字取自名录库的 introduction 字段」——
+        #   字段口径说明，用户要的是答案不是字段解释。
+        #   ★ 只删**分句**不删整句：首版整句删把「参数 level="country"，先按市州汇总。」
+        #   里的有效思考「先按市州汇总」一起删掉了（单测抓到的回归）。
+        if _FIELD_TALK_RE.search(seg):
+            sub_parts = re.split(r"(?<=[，,；;])", part)
+            kept_sub = [sp for sp in sub_parts if not _FIELD_TALK_RE.search(sp)]
+            if not "".join(kept_sub).strip():
+                kept.append("\n" * part.count("\n"))
+                continue
+            part = "".join(kept_sub)
+            seg = part.strip()
         # 先按**分句**丢接口话术，再做词级清洗：顺序不能反 —— 词级清洗会先把
         # 「数据源」等词删掉，导致分句判据失效、只剩半句过程话术留在正文里。
         cleaned = _drop_jargon_clauses(part)
@@ -1351,6 +1423,7 @@ def drop_multi_question_preamble(text: str) -> str:
 
 # 表格分隔线，允许与表头/数据**挤在同一行**（压扁形式 `||---|---||`）。
 _HAS_TABLE_SEP_RE = re.compile(r"\|[\s:]*-{2,}[\s:|-]*\|")
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
 def _has_table_separator(text: str) -> bool:
@@ -1396,6 +1469,12 @@ def drop_think_tables(text: str) -> str:
             #   · 正常多行：表头已经在 out 里 ⇒ 必须**回溯**删掉，否则留下只有表头的残表。
             while out and _is_table_row(out[-1]):
                 out.pop()
+            # ★ 压扁行里表格后面可能紧跟正常文字（真机截图：
+            #   `… | 攀枝花市 | 6 |仅取得以上 4 个市州的数据，其余 17 个市州…未取得数据`）。
+            #   整行删会把这句话一起丢掉 —— 取最后一个 `|` 之后的内容，汉字够多就留下。
+            tail = line.rsplit("|", 1)[-1].strip()
+            if len(_CJK_RE.findall(tail)) >= 6:
+                out.append(tail)
             i += 1
             while i < len(lines) and (_is_table_row(lines[i])
                                       or _has_table_separator(lines[i])):
