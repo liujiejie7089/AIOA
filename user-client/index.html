@@ -631,6 +631,10 @@
      计时中每 500ms 刷新，收口后冻结成「用时 12 秒」。用 tabular-nums 避免数字跳动时抖动。 */
   .think-time{font-weight:400;color:var(--text-3);font-size:11px;font-variant-numeric:tabular-nums}
   .think-time:not(:empty)::before{content:'·';margin-right:4px;color:var(--border)}
+  /* 「正在整理答案返回」（2026-12-11 用户要求）：计时冻结后挂出来，说明模型还在写正文 ——
+     否则「用时 7.0 秒」后面一片空白，用户以为卡死了。答案收口/失败/停止时清掉。 */
+  .think-sorting{font-weight:400;color:var(--text-3);font-size:11px}
+  .think-sorting:not(:empty)::before{content:'·';margin-right:4px;color:var(--border)}
 
   /* HITL 澄清单选卡（经典 + OA 两形态共用，故放经典样式区；只用 :root 令牌，不写死色值） */
   .clar-card{
@@ -8547,6 +8551,13 @@ async function send(){
     }
   }finally{
     state.busy = false;
+    /* 「正在整理答案返回」兜底清除（2026-12-11）：失败 / 用户停止 / 暂停帧提前 return
+       都不走 onCompleted ⇒ thinkLiveDone 不会执行，标记会一直挂着。
+       finally 覆盖全部路径，故清在这里（正常完成时已由 thinkLiveDone 清过，幂等）。 */
+    try{
+      var _st = bubble && bubble.querySelector && bubble.querySelector('[data-think-live] .think-sorting');
+      if(_st) _st.textContent = '';
+    }catch(_){ }
     m.scrollTop = m.scrollHeight;
     try{ state.quotaInfo = await API.quota(); applyQuota(state.quotaInfo); updateQuotaUI(); }catch(_){ }
   }
@@ -9364,6 +9375,13 @@ var _thinkClock = { startAt: 0, endAt: 0, timer: 0, host: null };
 function thinkClockReset(){
   if(_thinkClock.timer){ clearInterval(_thinkClock.timer); _thinkClock.timer = 0; }
   _thinkClock.startAt = 0; _thinkClock.endAt = 0; _thinkClock.host = null;
+  /* 新一轮开始：上一轮若因失败/停止没走到 thinkLiveDone，「正在整理答案返回」会留在块里。
+     ★ 不能走 thinkSortingMark（它靠 _thinkClock.host 找块，而 host 上面已置空）
+     ⇒ 直接遍历已挂载的块清。历史气泡里本就不该有这句，一并清掉是安全的。 */
+  try{
+    var olds = document.querySelectorAll('[data-think-live] .think-sorting');
+    for(var i=0;i<olds.length;i++) olds[i].textContent = '';
+  }catch(e){ /* 极老浏览器没有 querySelectorAll 也无妨 */ }
 }
 function thinkClockText(){
   if(!_thinkClock.startAt) return '';
@@ -9393,6 +9411,20 @@ function thinkClockStop(){
   _thinkClock.endAt = Date.now();
   if(_thinkClock.timer){ clearInterval(_thinkClock.timer); _thinkClock.timer = 0; }
   thinkClockPaint();
+  /* ★ 2026-12-11 用户要求：计时冻结 = 思维链结束、正文开始写。
+     这段时间界面上「用时 7.0 秒」后面一片空白，用户以为卡死了 ⇒ 挂一句说明。
+     清除点：thinkLiveDone（正常收口）+ 两形态的 finally（失败/停止/暂停帧）+ thinkClockReset。 */
+  thinkSortingMark(true);
+}
+
+/* 「正在整理答案返回」标记：挂在思考块摘要里、紧跟用时之后。
+   on=true 显示，on=false 清除。幂等，找不到节点就静默返回（块可能被收口重渲染换掉）。 */
+function thinkSortingMark(on){
+  var host = _thinkClock.host;
+  if(!host || !host.querySelector) return;
+  var el = host.querySelector('[data-think-live]'); if(!el) return;
+  var box = el.querySelector('.think-sorting'); if(!box) return;
+  box.textContent = on ? '正在整理答案返回' : '';
 }
 
 function thinkLiveEnsure(host){
@@ -9404,7 +9436,7 @@ function thinkLiveEnsure(host){
     el.setAttribute('data-think-live', '1');
     el.setAttribute('open', '');
     el.innerHTML = '<summary class="think-h"><span class="think-label">思考过程</span>' +
-      '<span class="think-time"></span><span class="think-dots">' +
+      '<span class="think-time"></span><span class="think-sorting"></span><span class="think-dots">' +
       '<i></i><i></i><i></i></span></summary><div class="think-body"></div>';
     host.insertBefore(el, host.firstChild);
   }
@@ -9441,6 +9473,8 @@ function thinkLiveDone(host){
   var el = host && host.querySelector('[data-think-live]'); if(!el) return;
   /* 收口即冻结时长（2026-12-09）：先 stop 再 paint，摘要里留下「用时 12 秒」 */
   if(typeof thinkClockStop === 'function') thinkClockStop();
+  /* 答案已返回 ⇒ 「正在整理答案返回」使命结束，清掉（2026-12-11） */
+  var srt = el.querySelector('.think-sorting'); if(srt) srt.textContent = '';
   var dots = el.querySelector('.think-dots'); if(dots) dots.remove();
   var s = el.querySelector('summary');
   var spent = (typeof thinkClockText === 'function') ? thinkClockText() : '';
@@ -16148,6 +16182,13 @@ async function oaSend(opts){
   }finally{
     S.busy = false;
     bubble.classList.remove('generating');
+    /* 「正在整理答案返回」兜底清除（2026-12-11）：失败 / 用户停止 / 暂停帧提前 return
+       都不走 onCompleted ⇒ thinkLiveDone 不会执行，标记会一直挂着。
+       finally 覆盖全部路径，故清在这里（正常完成时已由 thinkLiveDone 清过，幂等）。 */
+    try{
+      var _st = bubble && bubble.querySelector && bubble.querySelector('[data-think-live] .think-sorting');
+      if(_st) _st.textContent = '';
+    }catch(_){ }
     if(stopBtn && stopBtn.parentNode) stopBtn.parentNode.removeChild(stopBtn);
     oaSyncInput();          // 顺带把「发送」按当前输入内容重新显隐，无需单独复位
     oaScrollDock();

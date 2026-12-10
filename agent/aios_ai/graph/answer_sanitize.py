@@ -1466,14 +1466,55 @@ _DUP_SEP_RE = re.compile(
     r"(\|[\s:]*-{2,}[\s:|-]*\|)[ \t]*(\|[\s:]*-{2,}[\s:|-]*\|)")
 _TAIL_AFTER_PIPE_RE = re.compile(r"\|(?=[^\s|][^|]{3,})")
 
+# 表格**尾行**粘连正文（2026-12-10 用户截图）：
+#   `| 白马文化生态保护实验区 | 省级 | 以白马藏族文化为核心的… |总数：7 个（…）。`
+# 行尾 `|` 之后直接跟着正文。这一行管道数与表头一致，但**行尾不以 `|` 结束**，
+# 前端 Markdown 解析器不认 ⇒ 整行渲染成裸竖线纯文本，表格因此少一行。
+#
+# ★ 为什么不能用 `^(\|.*\|)(?=[^\s|])(.+)$` 这类正则：`.*` 贪婪**回溯**时会退到
+#   行中间的管道 —— `|---|---|` 被拆成 `|---|--` + `-`（分隔线直接断成两行）。
+#   所以判据改为「取**最后一个**管道，看它后面有没有非空白文字」，不做回溯匹配。
+def _split_stuck_tail_row(line: str) -> str:
+    """把「表格尾行 + 粘连正文」拆成两行。非表格行 / 正常表格行原样返回。"""
+    if not line.startswith("|"):
+        return line
+    idx = line.rfind("|")
+    if idx <= 0:
+        return line
+    tail = line[idx + 1:]
+    if not tail.strip():
+        return line            # 行尾就是 `|`（后面只有空白）⇒ 正常表格行
+    if tail[0] == "|":
+        return line            # `||` 压扁形态，交给原有路径
+    head = line[:idx + 1]
+    if head.count("|") < 2:
+        return line            # 至少两个管道才算表格行
+    return head + "\n" + tail
+
 
 def repair_flattened_tables(text: str) -> str:
     """把压扁成一行（含 ``||`` 行边界）的表格还原成多行，使前端能正常渲染。
 
     只处理**含分隔线**且**含 ``||``** 的行 —— 正常表格与普通文本逐字不变，
     绝不会把 ``a || b`` 这类与表格无关的写法拆开。
+
+    ★ 2026-12-10 补：另有一条**独立**路径处理「表格尾行粘连正文」
+    （见 `_split_stuck_tail_row`）—— 那种行**没有 `||`**，
+    原入口守卫会把它整行跳过，`_TAIL_AFTER_PIPE_RE` 永远跑不到。
     """
-    if not text or "||" not in text or not _HAS_TABLE_SEP_RE.search(text):
+    if not text:
+        return text
+    # ★ 独立路径（不受 `||` / 分隔线守卫限制）：表格尾行粘连正文。
+    #   必须**先**跑 —— 拆出来的行可能让后面的 `||` 路径看到完整表格。
+    _stuck_changed = False
+    _pre: list[str] = []
+    for line in text.split("\n"):
+        _new = _split_stuck_tail_row(line)
+        if _new != line:
+            _stuck_changed = True
+        _pre.append(_new)
+    text = "\n".join(_pre)
+    if "||" not in text or not _HAS_TABLE_SEP_RE.search(text):
         return text
     lines = text.split("\n")
     out: list[str] = []

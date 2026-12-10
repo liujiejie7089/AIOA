@@ -825,3 +825,41 @@ def test_dangling_comma_fix_never_touches_table_or_list_lines():
                 "## 标题，",
                 "正常一句。"):
         assert fix_dangling_line_punct(src) == src, src
+
+
+# —— 2026-12-10 用户截图：表格尾行粘连正文 ⇒ 渲染成裸竖线纯文本 ——
+
+def test_table_tail_row_with_trailing_text_is_split():
+    """★ 真机形态（用户截图）：
+
+        | 白马文化生态保护实验区 | 省级 | 以白马藏族文化为核心的… |总数：7 个（国家级 1 个 + 省级 6 个）。
+
+    行尾 `|` 之后直接粘着正文。这一行管道数与表头一致（3 列），但**行尾不以 `|` 结束**，
+    前端 Markdown 解析器不认 ⇒ 整行渲染成裸竖线纯文本，表格因此少一行。
+
+    旧实现 `_TAIL_AFTER_PIPE_RE` 本来就是为「表格尾部接正文」写的，
+    但它被 `repair_flattened_tables` 的入口守卫 `"||" in line` 挡住 ——
+    这一行**没有 `||`**（行内分隔符是单个 `| `），永远进不去。
+    """
+    from aios_ai.graph.answer_sanitize import repair_flattened_tables
+
+    src = ("| 名称 | 级别 | 简介 |\n|---|---|---|\n"
+           "| 羌族文化生态保护区 | 国家级 | 以羌族文化为核心的国家级文化生态保护区 |\n"
+           "| 白马文化生态保护实验区 | 省级 | 以白马藏族文化为核心的省级文化生态保护实验区 |"
+           "总数：7 个（国家级 1 个 + 省级 6 个）。")
+    out = repair_flattened_tables(src)
+    assert "|总数：" not in out, out
+    # 拆出来的正文必须独立成行，且表格行本身完整收尾
+    assert out.rstrip().endswith("总数：7 个（国家级 1 个 + 省级 6 个）。"), out
+    assert "| 以白马藏族文化为核心的省级文化生态保护实验区 |" in out, out
+
+
+def test_normal_table_rows_are_never_split():
+    """正常表格行（行尾就是 `|`）与行首无空格管道，一律不动。"""
+    from aios_ai.graph.answer_sanitize import repair_flattened_tables
+
+    for src in ("| 名称 | 级别 |\n|---|---|\n| 羌族 | 国家级 |",
+                "|名称|级别|\n|---|---|\n|羌族|国家级|",
+                "| 名称 | 级别 |\n|---|---|\n| 羌族 | 国家级 | 备注 |",
+                "正文里提到 a|b|c 这种写法不该被拆。"):
+        assert repair_flattened_tables(src) == src, src

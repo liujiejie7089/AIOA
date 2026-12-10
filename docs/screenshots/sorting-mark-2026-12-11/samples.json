@@ -1,0 +1,180 @@
+[
+ {
+  "live": false,
+  "_t": 0.0
+ },
+ {
+  "live": false,
+  "_t": 0.14
+ },
+ {
+  "live": false,
+  "_t": 0.27
+ },
+ {
+  "live": false,
+  "_t": 0.4
+ },
+ {
+  "live": false,
+  "_t": 0.52
+ },
+ {
+  "live": false,
+  "_t": 0.65
+ },
+ {
+  "live": false,
+  "_t": 0.78
+ },
+ {
+  "live": false,
+  "_t": 0.91
+ },
+ {
+  "live": false,
+  "_t": 1.04
+ },
+ {
+  "live": false,
+  "_t": 1.17
+ },
+ {
+  "live": false,
+  "_t": 1.29
+ },
+ {
+  "live": false,
+  "_t": 1.42
+ },
+ {
+  "live": false,
+  "_t": 1.55
+ },
+ {
+  "live": false,
+  "_t": 1.68
+ },
+ {
+  "live": false,
+  "_t": 1.81
+ },
+ {
+  "live": false,
+  "_t": 1.94
+ },
+ {
+  "live": false,
+  "_t": 2.07
+ },
+ {
+  "live": false,
+  "_t": 2.21
+ },
+ {
+  "live": false,
+  "_t": 2.33
+ },
+ {
+  "live": false,
+  "_t": 2.47
+ },
+ {
+  "live": false,
+  "_t": 2.61
+ },
+ {
+  "live": false,
+  "_t": 2.74
+ },
+ {
+  "live": true,
+  "sorting": "",
+  "time": "",
+  "thinkLen": 35,
+  "ansLen": 0,
+  "done": false,
+  "_t": 2.86
+ },
+ {
+  "live": true,
+  "sorting": "",
+  "time": "",
+  "thinkLen": 35,
+  "ansLen": 0,
+  "done": false,
+  "_t": 3.01
+ },
+ {
+  "live": true,
+  "sorting": "",
+  "time": "用时 0.3 秒",
+  "thinkLen": 51,
+  "ansLen": 0,
+  "done": false,
+  "_t": 3.13
+ },
+ {
+  "live": true,
+  "sorting": "",
+  "time": "用时 0.5 秒",
+  "thinkLen": 63,
+  "ansLen": 0,
+  "done": false,
+  "_t": 3.27
+ },
+ {
+  "live": true,
+  "sorting": "",
+  "time": "用时 0.5 秒",
+  "thinkLen": 63,
+  "ansLen": 0,
+  "done": false,
+  "_t": 3.4
+ },
+ {
+  "live": true,
+  "sorting": "",
+  "time": "用时 0.5 秒",
+  "thinkLen": 63,
+  "ansLen": 0,
+  "done": false,
+  "_t": 3.53
+ },
+ {
+  "live": true,
+  "sorting": "",
+  "time": "用时 0.9 秒",
+  "thinkLen": 137,
+  "ansLen": 0,
+  "done": false,
+  "_t": 3.66
+ },
+ {
+  "live": true,
+  "sorting": "",
+  "time": "用时 1.0 秒",
+  "thinkLen": 137,
+  "ansLen": 0,
+  "done": false,
+  "_t": 3.79
+ },
+ {
+  "live": true,
+  "sorting": "正在整理答案返回",
+  "time": "用时 1.2 秒",
+  "thinkLen": 155,
+  "ansLen": 0,
+  "done": false,
+  "_t": 3.92
+ },
+ {
+  "live": true,
+  "sorting": "",
+  "time": "用时 1.2 秒",
+  "thinkLen": 155,
+  "ansLen": 0,
+  "done": true,
+  "_t": 4.34
+ }
+]
