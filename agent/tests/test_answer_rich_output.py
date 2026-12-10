@@ -51,10 +51,21 @@ def test_prompt_self_check_covers_images():
 
 
 def test_prompt_still_requires_tables_for_stats():
-    """顺带守住原有规则：加图片规则不能把表格规则挤掉。"""
+    """顺带守住原有规则：加图片规则不能把表格规则挤掉。
+
+    ★ 2026-12-11 口径变更（用户截图「传承人数量表」）：旧断言钉的是
+    ``维度层级 | 数量 | 数据来源·备注`` 这组固定三列 —— 真机上模型把它做成 5 列、
+    备注列里塞整句（"国家级数据来自甘孜州文旅局，占全省国家级总量的15.03%…"），
+    手机上一行折成四行读不下去，还出现「数据暂缺」占位行、表后逐条复述表内数字。
+    故规则改为「最多三列 ``维度 | 数量 | 占比``，长说明一律放表外」。
+    这不是放宽判据：表格仍然必填、仍然不得删行，只是**列数与单元格长度**收紧了。
+    """
     text = _rules()
-    assert "维度层级 | 数量 | 数据来源·备注" in text
+    assert "维度 | 数量 | 占比" in text
+    assert "最多三列" in text
     assert "不得删行" in text
+    # 旧口径必须真的退场，否则模型会照旧把备注列做出来
+    assert "维度层级 | 数量 | 数据来源·备注" not in text
 
 
 # ---------------------------------------------------------------- 通用输出与排版规范（2026-12-06）
@@ -114,7 +125,8 @@ def test_format_rules_injected_into_system_prompt():
     assert "L1｜政府官网" in system
     assert "【补充说明 / 口径提示】" in system
     # rules()（答什么）不能被 format_rules 挤掉
-    assert "维度层级 | 数量 | 数据来源·备注" in system
+    # 2026-12-11 口径变更同 test_prompt_still_requires_tables_for_stats：新列式取代旧三列。
+    assert "维度 | 数量 | 占比" in system
     assert "![名称](地址)" in system
 
 

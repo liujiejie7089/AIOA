@@ -134,3 +134,68 @@ def test_strip_internal_jargon_keeps_markdown_image_url():
     assert "![羌年](" in out and "![羌族碉楼营造技艺](" in out, out
     # 接口话术仍要清掉，不能因为保护图片就整段放行
     assert "本数据由接口返回" not in out, out
+
+
+# ---------------------------------------------------------------------------
+# 跨轮重复块去重（2026-12-11 用户截图：同一段总结 + 10 条清单重复出现 3 次）
+# ---------------------------------------------------------------------------
+from aios_ai.graph.answer_sanitize import drop_repeated_blocks  # noqa: E402
+
+_SUMMARY = ("四川省现有国家级非遗代表性传承人共 153 人，按市州分布如下，"
+            "成都、泸州、宜宾三地合计占比超过四成。")
+_LIST = "\n".join(f"- 第 {i} 位传承人：某某{i}（国家级，传统技艺类）" for i in range(1, 11))
+
+
+def test_triplicated_answer_keeps_only_first_copy():
+    """真机形态：首轮正文 + 两次补齐轮把整篇重写 ⇒ 同一份内容出现 3 遍。"""
+    text = "\n\n".join([_SUMMARY, _LIST, _SUMMARY, _LIST, _SUMMARY, _LIST])
+    out = drop_repeated_blocks(text)
+    assert out.count("按市州分布如下") == 1, out
+    assert out.count("第 1 位传承人") == 1, out
+    assert "第 10 位传承人" in out, out
+
+
+def test_rewritten_paragraph_is_dropped_by_similarity():
+    """补齐轮换个说法重写（不是逐字相同）也要去掉 —— 只对散文块启用近似判据。
+
+    相似度阈值 0.95：只认「几乎逐字重写」，「成都市…26 人」与「泸州市…94 人」
+    这种同模板不同实体的段落（相似度 < 0.9）不会被误删。
+    """
+    a = ("四川省现有国家级非遗代表性传承人共 153 人，按市州分布如下，"
+         "成都、泸州、宜宾三地合计占比超过四成。")
+    b = ("四川省现有国家级非遗代表性传承人共 153 人，按市州分布如下，"
+         "成都、泸州、宜宾三市合计占比超过四成。")
+    out = drop_repeated_blocks(a + "\n\n" + b)
+    assert out.count("按市州分布如下") == 1, out
+
+
+def test_same_template_different_entities_is_kept():
+    """同模板、不同实体的两段**必须都留** —— 它们是两份不同的事实，不是重复。"""
+    a = ("成都市现有国家级非遗代表性传承人共 26 人，主要集中在传统技艺与民俗两个门类，"
+         "其中传统技艺类 15 人、民俗类 11 人。")
+    b = ("泸州市现有国家级非遗代表性传承人共 94 人，主要集中在传统技艺与曲艺两个门类，"
+         "其中传统技艺类 61 人、曲艺类 33 人。")
+    out = drop_repeated_blocks(a + "\n\n" + b)
+    assert "成都市" in out and "泸州市" in out, out
+
+
+def test_two_structurally_identical_tables_are_both_kept():
+    """两张只有市州名和数字不同的表**必须都保留** —— 表格块只认完全相同。"""
+    t1 = ("| 维度 | 数量 |\n| --- | --- |\n| 成都市 | 26 |\n| 泸州市 | 94 |\n"
+          "| 宜宾市 | 31 |\n| 绵阳市 | 18 |")
+    t2 = ("| 维度 | 数量 |\n| --- | --- |\n| 阿坝州 | 12 |\n| 甘孜州 | 47 |\n"
+          "| 凉山州 | 63 |\n| 乐山市 | 22 |")
+    out = drop_repeated_blocks(t1 + "\n\n" + t2)
+    assert "成都市" in out and "阿坝州" in out, out
+    assert out.count("| 维度 | 数量 |") == 2, out
+
+
+def test_short_repeated_blocks_are_kept():
+    """短块重复是正常的（「（回答已简化）」、来源行），不许误删。"""
+    text = "结论：共 153 项。\n\n（回答已简化）\n\n## 口径提示\n\n（回答已简化）"
+    assert drop_repeated_blocks(text) == text
+
+
+def test_no_duplication_returns_text_verbatim():
+    text = "四川省共有 153 项国家级非遗项目。\n\n| 维度 | 数量 |\n| --- | --- |\n| 成都市 | 26 |"
+    assert drop_repeated_blocks(text) == text

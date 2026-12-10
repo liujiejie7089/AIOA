@@ -698,6 +698,10 @@ async def _hint_city_total(data: Any, kwargs: dict, base_override: "str | None")
     改成确定性纠偏：这里再取一次 21 市州口径（走缓存，不额外压上游），
     把该市州那一行和一句明确结论一起放进回包。参数描述挡不住的，回包数据能挡住。
     顺带做市州行去重（见 `_dedupe_city_rows`）。
+
+    ★ 2026-12-11 追加**省级口径**的合计纠偏：回包只有 21 行分市州明细、没有合计字段，
+    模型自己加总时两次给出 33 / 34 两个数。合计由这里确定性算好放进 `totals`，
+    并在 `notice` 里要求直接引用、不要自己加总。
     """
     extra: dict[str, Any] = {}
     if isinstance(data, list) and data:
@@ -709,6 +713,29 @@ async def _hint_city_total(data: Any, kwargs: dict, base_override: "str | None")
 
     name = str(kwargs.get("name") or "").strip()
     if not name or name == "四川省" or not isinstance(data, list) or len(data) < 2:
+        # —— 省级口径：确定性补合计（2026-12-11 真机）——
+        # 真机实测：同一份 21 市州回包，快速模式答「全省共 34 人」、深度模式答「共 33 人」。
+        # 根因是回包里**没有合计字段**，模型只能自己把 21 行加总，两次算得不一样
+        # （深度模式还在思维链里逐行重抄了一遍再算）。合计是确定性计算，不该交给模型。
+        # 与上面的市州纠偏同一条纪律：参数描述挡不住的，回包数据能挡住。
+        if (not name or name == "四川省") and isinstance(data, list) and len(data) >= 2:
+            keys = ("country_inheritor", "province_inheritor", "city_inheritor",
+                    "county_inheritor", "all")
+            totals: dict[str, int] = {}
+            try:
+                for k in keys:
+                    totals[k] = sum(int(x.get(k) or 0) for x in data if isinstance(x, dict))
+            except (TypeError, ValueError):
+                logger.warning("scfy 省级合计计算失败（非数字字段），跳过纠偏")
+                return extra
+            extra["totals"] = totals
+            extra["notice"] = (
+                f"以上是 {len(data)} 个市州的**分档**人数。全省合计已算好："
+                f"国家级 {totals['country_inheritor']} 人、省级 {totals['province_inheritor']} 人、"
+                f"市级 {totals['city_inheritor']} 人、县级 {totals['county_inheritor']} 人、"
+                f"各档合计 {totals['all']} 人。"
+                f"回答「全省共多少人」请**直接引用这些数字**，不要自己把各行加总（会算错）。"
+            )
         return extra
     if any(str(x.get("short_name") or "") == name for x in data):
         return extra            # 直接返回的就是市州行，无需补

@@ -35,7 +35,8 @@ from aios_ai.graph.answer_sanitize import (
     EN_THINK_OMITTED_NOTE, is_english_only,
     fix_headerless_tables, restore_markdown_structure,
     strip_internal_jargon, strip_internal_rules, strip_leading_narration,
-    strip_delivery_meta, strip_process_recap, trim_truncated_tail)
+    strip_delivery_meta, strip_process_recap, trim_truncated_tail,
+    drop_repeated_blocks)
 from aios_ai.graph.answer_quality import LiveQualitySieve, enforce, is_data_question
 from aios_ai.graph.dsml_sieve import DsmlThinkSieve, strip_dsml
 from aios_ai.guard import WallClock, check_text_len
@@ -2489,6 +2490,14 @@ async def finalize(state: dict) -> dict:
             logger.warning("run 收口时表格缺表头 ⇒ 已降级为列表（%d 行）",
                            len(content.split("\n")) - len(_fixed.split("\n")) + 1)
             content = _fixed
+        # ④ 跨轮重复块（2026-12-11 用户截图：同一段总结 + 10 条清单重复出现 3 次）。
+        #    根因是补齐轮把整篇答案重写一遍、content_parts 逐轮累加。前端 onCompleted
+        #    会用完成帧的 content 覆盖流式累积值，所以这里去重能真正修好界面。
+        _dedup = drop_repeated_blocks(content)
+        if _dedup != content:
+            logger.warning("run 收口时正文有重复块 ⇒ 已去重（%d → %d 字）",
+                           len(content), len(_dedup))
+            content = _dedup
 
     # 可观测性：一次工具都没调、却给出「正在查询」的承诺 —— 用户那边表现就是界面停住。
     # 兜底已在 agent 节点（_rescue_textual_calls），这里只负责在漏网时留下可查的日志，

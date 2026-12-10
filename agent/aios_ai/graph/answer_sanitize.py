@@ -1561,3 +1561,76 @@ def fix_headerless_tables(text: str) -> str:
         out.append(line)
         i += 1
     return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------
+# 跨轮重复块去重（2026-12-11 用户截图：同一段总结 + 10 条清单重复出现 3 次）
+# ---------------------------------------------------------------------------
+# 根因：agent 节点每轮有正文就 ``content_parts.append(round_text)``，而「未达标 ⇒ 回 agent
+# 补齐」这条链会把上一轮 assistant 消息并回上下文、再让它「接着写」。模型收到「继续完成」
+# 指令时的常见行为不是接着写，而是**把整篇答案重写一遍**（措辞可能略有不同）⇒
+# content_parts = [首轮正文, 补齐轮重写的正文, 第二次补齐重写的正文]，用户看到同一份内容
+# 出现 3 次。
+#
+# 为什么必须确定性去重、不能只靠提示词：补齐指令（delivery.continuation_prompt）已经写得很细，
+# 模型照旧重写；流式 delta 收不回来 —— 好在前端 ``onCompleted`` 会用完成帧的 content
+# **覆盖** delta 累积值（user-client/index.html），所以在 finalize 里去重能真正修好界面。
+#
+# 判据刻意保守（三条同时满足才删）：
+#   1. 按**空行**切块，只比块级（整段/整张表/整组列表），不按行 —— 按行去重会误伤
+#      「| 成都市 | 26 |」这种在不同表里合法重复的行；
+#   2. 归一化后（去空白与 Markdown 修饰符）**完全相同**；
+#      散文块额外允许相似度 ≥ 0.95（重写时换了几个词），**表格块只认完全相同** ——
+#      两张结构相同、只有市州名和数字不同的表相似度天然很高，按近似删会丢数据；
+#   3. 块长 ≥ ``min_len``（默认 40 字符）—— 「（回答已简化）」这类短块重复是正常的。
+_BLOCK_NORM_RE = re.compile(r"[\s*_`#>|\-—]+")
+_BLOCK_SEP_RE = re.compile(r"(\n[ \t]*\n)")
+
+
+def _norm_block(block: str) -> str:
+    return _BLOCK_NORM_RE.sub("", block or "").lower()
+
+
+def drop_repeated_blocks(text: str, min_len: int = 40, ratio: float = 0.95) -> str:
+    """删掉**重复出现**的块，只保留首次出现的那一份。
+
+    一块都没删时原样返回（绝不改写、绝不删空）。
+    """
+    if not text or "\n" not in text:
+        return text
+    from difflib import SequenceMatcher
+
+    parts = _BLOCK_SEP_RE.split(text)
+    seen: list[tuple[str, bool]] = []          # (归一化文本, 是否表格块)
+    out: list[str] = []
+    dropped = 0
+    for i, part in enumerate(parts):
+        if i % 2 == 1:                          # 空行分隔符：原样保留
+            out.append(part)
+            continue
+        key = _norm_block(part)
+        if len(key) < min_len:
+            out.append(part)
+            continue
+        is_table = "|" in part
+        dup = False
+        for prev, prev_table in seen:
+            if key == prev:
+                dup = True
+                break
+            # 近似判据只给散文块用：表格块结构相同 ≠ 内容相同
+            if not is_table and not prev_table \
+                    and SequenceMatcher(None, key, prev).ratio() >= ratio:
+                dup = True
+                break
+        if dup:
+            dropped += 1
+            # 连同它**前面**那个空行分隔符一起删，否则会留双空行
+            if out and _BLOCK_SEP_RE.fullmatch(out[-1] or ""):
+                out.pop()
+            continue
+        seen.append((key, is_table))
+        out.append(part)
+    if not dropped:
+        return text
+    return "".join(out).strip()
