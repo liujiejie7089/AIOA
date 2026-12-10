@@ -251,3 +251,132 @@ def test_reasoning_effort_covers_ark_and_falls_back_when_rejected():
         replace(ark, base_url="https://api.moonshot.cn/v1",
                 model="moonshot-v1-8k", reasoning_effort="")) is False
     _EFFORT_UNSUPPORTED.clear()
+
+
+# —— 2026-12-11 生产事故：非流式 400/422 重发漏传 api_key ——
+
+def test_non_stream_resend_after_400_passes_api_key():
+    """★ 生产真机（run_20261211001529_269157，深度时限兜底零产出）：
+
+        深度时限后的快速兜底失败：
+        _post_non_stream_once() missing 1 required positional argument: 'max_tokens'
+
+    根因：`_post_non_stream_once` 的 400/422 重发分支漏传 `api_key`
+    （签名要 7 个位置参数，那里只传了 6 个）⇒ 只要非流式请求被网关以
+    `thinking` / `reasoning_effort` 拒过一次，重发**必然** TypeError。
+    深度时限的快模型兜底走的正是非流式 ⇒ 兜底 100% 失败 ⇒ 用户等 74s
+    只拿到「没有产出可用内容」。
+
+    旧测试只断言参数组装（`_thinking_off_params`），**没有真正走过重发分支**，
+    所以这个笔误没被抓到。本条用假 http client 真跑一次重发。
+    """
+    import asyncio
+
+    from aios_ai.llm import Provider
+    from aios_ai.llm.upstream import (
+        _forget_thinking_unsupported,
+        _post_non_stream_once,
+    )
+
+    class _Resp:
+        def __init__(self, status, text="", payload=None):
+            self.status_code = status
+            self.text = text
+            self._payload = payload or {}
+
+        def json(self):
+            return self._payload
+
+    class _HTTP:
+        def __init__(self, resps):
+            self.resps = list(resps)
+            self.bodies = []
+
+        async def post(self, url, json=None, headers=None, timeout=None):
+            self.bodies.append(json)
+            return self.resps.pop(0)
+
+    _forget_thinking_unsupported()
+    p = Provider(key="ark", driver="openai_compatible",
+                 base_url="https://ark.cn-beijing.volces.com/api/v3",
+                 model="doubao-seed-2-1-lite-260915",
+                 api_key_env="ARK_API_KEY", thinking_off=True)
+    http = _HTTP([
+        _Resp(400, '{"error":{"message":"unknown field thinking"}}'),
+        _Resp(200, payload={"choices": [{"message": {"content": "ok"}}], "usage": {}}),
+    ])
+
+    msg, _usage = asyncio.run(_post_non_stream_once(
+        http, p, "sk-test-key", [{"role": "user", "content": "hi"}],
+        None, 0.3, 512))
+
+    assert msg.get("content") == "ok"
+    assert len(http.bodies) == 2, http.bodies
+    # 第一次带 thinking，第二次必须去掉
+    assert "thinking" in http.bodies[0]
+    assert "thinking" not in http.bodies[1]
+    _forget_thinking_unsupported()
+
+
+def test_stream_resend_after_400_passes_api_key():
+    """流式那条重发分支同样要真跑一次 —— 两个分支是分别写的，笔误只可能出现在一处。"""
+    import asyncio
+
+    from aios_ai.llm import Provider
+    from aios_ai.llm.upstream import _forget_thinking_unsupported, _post_stream_once
+
+    class _Resp:
+        def __init__(self, status, text=""):
+            self.status_code = status
+            self.text = text
+
+        async def aread(self):
+            return self.text.encode("utf-8")
+
+        async def aiter_lines(self):
+            if False:                      # pragma: no cover - 占位，保证是 async gen
+                yield ""
+
+    class _CM:
+        def __init__(self, resp):
+            self.resp = resp
+
+        async def __aenter__(self):
+            return self.resp
+
+        async def __aexit__(self, *a):
+            return False
+
+    class _HTTP:
+        def __init__(self, resps):
+            self.resps = list(resps)
+            self.bodies = []
+
+        def stream(self, method, url, json=None, headers=None, timeout=None):
+            self.bodies.append(json)
+            return _CM(self.resps.pop(0))
+
+    _forget_thinking_unsupported()
+    p = Provider(key="ark", driver="openai_compatible",
+                 base_url="https://ark.cn-beijing.volces.com/api/v3",
+                 model="doubao-seed-2-1-lite-260915",
+                 api_key_env="ARK_API_KEY", thinking_off=True)
+    http = _HTTP([
+        _Resp(400, '{"error":{"message":"unknown field thinking"}}'),
+        _Resp(200),
+    ])
+
+    async def _drain():
+        out = []
+        async for item in _post_stream_once(http, p, "sk-test-key",
+                                            [{"role": "user", "content": "hi"}],
+                                            None, 0.3, 512):
+            out.append(item)
+        return out
+
+    # 只关心「不因漏参抛 TypeError」；第二次响应是空流也无所谓
+    asyncio.run(_drain())
+    assert len(http.bodies) == 2, http.bodies
+    assert "thinking" in http.bodies[0]
+    assert "thinking" not in http.bodies[1]
+    _forget_thinking_unsupported()

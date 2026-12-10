@@ -853,8 +853,14 @@ async def _post_non_stream_once(client_http: httpx.AsyncClient, provider, api_ke
             if _bad_eff:
                 _remember_effort_unsupported(provider, resp.text)
                 _p2 = _replace(_p2, reasoning_effort="")
+            # ★ 2026-12-11 生产事故（run_20261211001529_269157）：这里原先漏传 api_key，
+            #   签名要 7 个位置参数而只传了 6 个 ⇒ 只要非流式请求被网关以 thinking /
+            #   reasoning_effort 拒过一次，重发**必然** TypeError。
+            #   深度时限的快模型兜底走的正是非流式 ⇒ 兜底 100% 失败，
+            #   用户等 74s 只拿到「没有产出可用内容」。
+            #   与上面流式那条（674 行）逐参对齐，两个分支是分别写的，笔误只可能出现在一处。
             return await _post_non_stream_once(
-                client_http, _p2,
+                client_http, _p2, api_key,
                 messages, tools, temperature, max_tokens)
         raise UpstreamError(resp.status_code, resp.text or "", getattr(provider, "model", None))
     try:
