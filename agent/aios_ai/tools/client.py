@@ -198,6 +198,14 @@ class ToolClient:
     #   原来 token 明文当 dict key：① 进 repr/dump 就是凭据外泄；② 每个用户一份且永不清理，
     #   长跑进程内存只增不减。这里同时加容量上限（超出淘汰最早写入的）。
     _MCP_TOOLS_BY_TOKEN: dict[str, dict[str, tuple[object, str]]] = {}
+    # ★ 2026-12-10：同一份清单里**有哪些连接器**（只存 server code）。
+    #   为什么需要：租户未接入/被停用后，该连接器整块不会出现在 manifest 里，
+    #   于是工具查不到 ⇒ 旧实现只会说「MCP 工具不存在或服务器未就绪」。
+    #   这句话被 heritage_query 收敛成「非遗数据源暂时不可用，请稍后重试」，
+    #   用户（和模型）都以为是上游挂了，继续重试/降级，而不是「本租户没开这个能力」。
+    #   「清单里根本没有这个连接器」与「网关挂了」「工具名真写错了」必须区分开，
+    #   否则同一个报错文案对应三种完全不同的下一步动作。
+    _MCP_SERVERS_BY_TOKEN: dict[str, set[str]] = {}
     _MCP_CACHE_LIMIT = 256
 
     @staticmethod
@@ -216,6 +224,23 @@ class ToolClient:
         while len(cls._MCP_TOOLS_BY_TOKEN) > cls._MCP_CACHE_LIMIT:
             # dict 3.7+ 保序 ⇒ popitem(last=False) 等价于 FIFO 淘汰
             cls._MCP_TOOLS_BY_TOKEN.pop(next(iter(cls._MCP_TOOLS_BY_TOKEN)))
+
+    @classmethod
+    def _servers_put(cls, token: str | None, codes: set[str]) -> None:
+        """记录「本次 manifest 里有这些连接器」。空集也要记（区分「从没拉过」与「拉了但没有」）。"""
+        key = cls._cache_key(token)
+        if not key:
+            return
+        cls._MCP_SERVERS_BY_TOKEN[key] = set(codes)
+        while len(cls._MCP_SERVERS_BY_TOKEN) > cls._MCP_CACHE_LIMIT:
+            cls._MCP_SERVERS_BY_TOKEN.pop(next(iter(cls._MCP_SERVERS_BY_TOKEN)))
+
+    @classmethod
+    def _servers_get(cls, token: str | None) -> set[str] | None:
+        key = cls._cache_key(token)
+        if not key:
+            return None
+        return cls._MCP_SERVERS_BY_TOKEN.get(key)
 
     def __init__(self, base_url: str, user_token: str | None, timeout: float = 10.0,
                  mcp_manifest: list[dict] | None = None):
@@ -294,6 +319,7 @@ class ToolClient:
         # 任何一次 list 都先作废该 token 的跨节点缓存：开关关闭/清单拉取失败时，
         # 执行节点不得回落到上一轮的旧工具（W6 负向判据）。
         ToolClient._MCP_TOOLS_BY_TOKEN.pop(ToolClient._cache_key(self._token), None)
+        ToolClient._MCP_SERVERS_BY_TOKEN.pop(ToolClient._cache_key(self._token), None)
         # 关闭开关或无 token ⇒ 与改造前逐字节一致：不连 hub、不发 manifest 请求、不注入任何 mcp__* 工具。
         if not settings.mcp_hub_enabled or not self.enabled:
             return []
@@ -314,6 +340,11 @@ class ToolClient:
         except Exception as exc:            # noqa: BLE001 —— 统一收敛成可读原因
             self.mcp_error = f"{type(exc).__name__}: {exc}"
             return []
+        # 记下「本租户这次能看到哪些连接器」——**空集也要记**：
+        # 空集 = 平台/租户确实没授权任何连接器（接入受控），与「拉清单失败」（mcp_error）
+        # 是两件事，处理动作完全不同。放在 `not servers` 早返回之前，否则记不到。
+        ToolClient._servers_put(self._token, {str(s.get("code") or "") for s in servers
+                                            if str(s.get("code") or "").strip()})
         if not servers:
             return []
 
@@ -364,6 +395,31 @@ class ToolClient:
             ToolClient._cache_put(self._token, self._mcp_tools)
         return merged
 
+    def _missing_mcp_tool(self, name: str, args: dict) -> "ToolOutcome":
+        """``mcp__`` 工具查不到时，区分三种完全不同的原因（2026-12-10 真机）。
+
+        旧实现只有一句话「MCP 工具不存在或服务器未就绪」，于是三种情况一个文案：
+          ① 网关不可达（``mcp_error`` 有值）—— 该重试/告警；
+          ② **本租户未接入该连接器**（清单拉成功了，但里面没有这个 server）——
+             属安全闸门，必须报「接入受控」，绝不能当上游故障去重试或联网绕；
+          ③ 工具名真不存在（有该 server 的工具，但没这一个）—— 调用方写错了。
+        真机后果：租户被停用后问非遗，模型拿到 ① 的文案并据此说「数据源暂时不可用」，
+        用户以为上游挂了，实际是「你们租户没开这个能力」。
+        """
+        server = name.split("__")[1] if name.count("__") >= 2 else ""
+        known = ToolClient._servers_get(self._token)
+        if self.mcp_error:
+            return ToolOutcome(name=name, arguments=args, ok=False,
+                               error=f"MCP 网关不可用：{self.mcp_error}")
+        # known 为 None ⇒ 本轮从没成功拉过清单，无法判断是否接入，保持旧文案（不猜）。
+        if server and known is not None and server not in known:
+            return ToolOutcome(
+                name=name, arguments=args, ok=False, accessDenied=True,
+                error=f"接入受控：「{server}」未对当前租户开放（未接入或已停用），"
+                      "本次调用未执行；不得用联网结果替代")
+        return ToolOutcome(name=name, arguments=args, ok=False,
+                           error="MCP 工具不存在或服务器未就绪：" + name)
+
     async def invoke(self, name: str, arguments: dict | None = None) -> ToolOutcome:
         """执行单个工具；网络/契约异常统一收敛为 ok=False，交由模型组织失败回答。
 
@@ -399,8 +455,7 @@ class ToolClient:
                 ToolClient._MCP_TOOLS_BY_TOKEN.get(
                     ToolClient._cache_key(self._token), {}).get(name)
             if entry is None:
-                return ToolOutcome(name=name, arguments=args, ok=False,
-                                   error="MCP 工具不存在或服务器未就绪：" + name)
+                return self._missing_mcp_tool(name, args)
             tool_obj = entry[0]
             try:
                 # H6：工具调用必须设上限。docs/126 §2 收紧：旧值

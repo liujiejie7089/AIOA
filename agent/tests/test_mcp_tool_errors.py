@@ -120,7 +120,13 @@ def test_text_blocks_stay_success():
 
 
 def test_unknown_tool_still_fails_loudly():
-    """找不到映射是负向判据：必须显式报错，不能回落到 Java 网关。"""
-    out = asyncio.run(ToolClient("http://x", "tok").invoke("mcp__nope__missing", {}))
+    """找不到映射是负向判据：必须显式报错，不能回落到 Java 网关。
+
+    ★ token 必须本用例独有（2026-12-10）：`ToolClient` 的「清单里有哪些连接器」是
+    **按 token 哈希的类级缓存**，用公共的 "tok" 会被别的用例写进去的记录串到，
+    于是「从未拉过清单」被误判成「清单里没有这个连接器」，文案变成「接入受控」。
+    这里只改 token 做隔离，断言一个字没放宽。
+    """
+    out = asyncio.run(ToolClient("http://x", "tok-unknown-tool").invoke("mcp__nope__missing", {}))
     assert out.ok is False
     assert "不存在" in (out.error or "")
