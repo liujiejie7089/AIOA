@@ -57,9 +57,12 @@ class Provider:
     # 有直接 400 的风险，宁可默认不带。快速回答模式会把它压到 "low"（见 nodes.agent）。
     reasoning_effort: str = ""
     # 关闭思考（2026-12-10）：true 时向上游下发 `thinking: {"type": "disabled"}`。
-    # 这是 DeepSeek 混合模型的**官方开关**，实测 deepseek-flash：首字 0.71s / 总 1.02s、
+    # 这是混合推理模型的**官方开关**，实测 deepseek-flash：首字 0.71s / 总 1.02s、
     # 零 reasoning 片；不下发则 7.66s、1251 片思维链、正文被 max_tokens 挤没。
-    # 只对 api.deepseek.com 下发（其它网关不认这个字段，会 400；upstream 里还有兜底）。
+    # ★ 2026-12-11：下发范围从「只 DeepSeek」扩到火山方舟 —— 方舟默认 thinking=enabled，
+    #   不显式关等于没关（生产豆包 chunks=377、正文 2 字事故）。
+    #   具体哪些网关下发由 `upstream._gateway_supports_thinking_switch` 判定，
+    #   被 400 拒时 upstream 里有「去掉参数重发」兜底 + 进程内记忆。
     thinking_off: bool = False
     # ---- 传输参数 ----
     timeout_seconds: int = 120  # 单次上游请求超时

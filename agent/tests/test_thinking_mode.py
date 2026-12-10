@@ -782,6 +782,28 @@ def test_answer_looks_formed_rejects_lead_in_only_body():
         "四川非遗代表性传承人数量前 10 名如下，其中甘孜州最多，共 263")  # 断在句中
 
 
+def test_answer_looks_formed_rejects_lead_in_ending_with_colon():
+    """★ 2026-12-11 生产同形态：引导语 + 冒号结尾被旧判据误判为「成形」。
+
+    真机（思考关·知识库开·连接器关，run_...462120）：web_search 吃到 12.76s，
+    到点正文是 66 字「…以下为已核实的项目与类别：」—— 冒号在旧 `_SENTENCE_END`
+    里、正文又含数字 ⇒ 判成形 ⇒ 立刻截断，表格一行没写出来。
+    冒号是「后面还有内容」的信号，必须判未成形（继续写到硬上限）。
+    """
+    from aios_ai.graph.nodes import _answer_looks_formed
+
+    assert not _answer_looks_formed(
+        "绵阳市共有国家级非遗代表性项目 7 项，其中「羌年」同时列入联合国教科文组织"
+        "人类非物质文化遗产代表作名录。以下为已核实的项目与类别：")
+    assert not _answer_looks_formed("统计口径说明如下（国家级 33 人、省级 1062 人）：")
+    # 同样的句子写完（句号收尾且够长）才算成形 —— 判据没有被放宽，只是更严。
+    # （注意长度门槛 `_FAST_MIN_ANSWER_CHARS=60` 仍在：上面那句只有 54 字，
+    #   即使以句号收尾也不成形，这里补一句实质内容把长度带过门槛。）
+    assert _answer_looks_formed(
+        "绵阳市共有国家级非遗代表性项目 7 项，其中「羌年」同时列入联合国教科文组织"
+        "人类非物质文化遗产代表作名录，传统技艺类 3 项、传统美术类 2 项。")
+
+
 def test_answer_looks_formed_accepts_real_answers():
     from aios_ai.graph.nodes import _answer_looks_formed
     assert _answer_looks_formed(

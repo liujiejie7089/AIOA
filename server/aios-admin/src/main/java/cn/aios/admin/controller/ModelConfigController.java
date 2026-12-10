@@ -3,7 +3,7 @@ package cn.aios.admin.controller;
 import cn.aios.admin.entity.ModelConfig;
 import cn.aios.admin.service.ModelConfigService;
 import cn.aios.admin.service.ModelConfigView;
-import cn.aios.admin.support.ModelCapability;
+import cn.aios.common.support.ModelCapability;
 import cn.aios.common.exception.BizException;
 import cn.aios.common.resp.ApiResponse;
 import cn.aios.security.AuthUser;

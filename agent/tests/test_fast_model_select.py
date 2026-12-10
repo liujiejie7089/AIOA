@@ -111,26 +111,84 @@ def test_fast_mode_returns_original_when_no_alternative(registry, monkeypatch):
     assert fast_provider(current).key == "deepseek-reasoner"
 
 
-def test_thinking_off_payload_only_sent_to_deepseek():
-    """`thinking: {"type":"disabled"}` 只对 DeepSeek 下发。
+def test_thinking_off_payload_covers_deepseek_and_ark():
+    """`thinking: {"type":"disabled"}` 对 DeepSeek 与火山方舟下发，对其它网关不下发。
 
     实测（2026-12-10，deepseek-flash，同一问句）：
       · 下发 → 首字 0.71s、总 1.02s、零 reasoning 片；
       · 不下发 → 首字 7.65s、总 7.66s、1251 片思维链，且思维链**计入 max_tokens**，
         正文只剩 15 字（真机表现就是「表格只剩表头 + 回答已简化」）。
-    其它厂商不认这个字段，发了会 400，故按 base_url 收窄。
+
+    ★ 2026-12-11 生产事故：方舟原先被漏掉 —— 它默认 `thinking={"type":"enabled"}`，
+    不显式关就是没关，生产豆包 `chunks=377 visible=0`、27.8s 只写 2 字正文。
     """
     from dataclasses import replace
 
     from aios_ai.llm import Provider
-    from aios_ai.llm.upstream import _thinking_off_params
+    from aios_ai.llm.upstream import _forget_thinking_unsupported, _thinking_off_params
 
+    _forget_thinking_unsupported()
     ds = Provider(key="deepseek", driver="openai_compatible",
                   base_url="https://api.deepseek.com", model="deepseek-flash",
                   api_key_env="DEEPSEEK_API_KEY", thinking_off=True)
     assert _thinking_off_params(ds) == {"thinking": {"type": "disabled"}}
     assert _thinking_off_params(replace(ds, thinking_off=False)) == {}
-    assert _thinking_off_params(replace(ds, base_url="https://api.moonshot.cn/v1")) == {}
+
+    # 火山方舟：base_url 命中 + model 名命中，两条判据都要能触发
+    ark = Provider(key="ark", driver="openai_compatible",
+                   base_url="https://ark.cn-beijing.volces.com/api/v3",
+                   model="doubao-seed-2-1-lite-260915",
+                   api_key_env="ARK_API_KEY", thinking_off=True)
+    assert _thinking_off_params(ark) == {"thinking": {"type": "disabled"}}
+
+    # 中转网关：base_url 看不出后端，但 model 名露馅 ⇒ 仍下发
+    relay = replace(ark, key="relay", base_url="https://my-oneapi.example.com/v1")
+    assert _thinking_off_params(relay) == {"thinking": {"type": "disabled"}}
+
+    # 确实不认这个字段的网关不下发（Moonshot / 讯飞星火 spark 含 "ark" 不能误伤）。
+    # 注意要连 model 名一起换：只换 base_url 而 model 仍是 deepseek-flash 时，
+    # 新判据会按模型名正确地命中（那意味着后端确实是 DeepSeek）。
+    assert _thinking_off_params(replace(ds, base_url="https://api.moonshot.cn/v1",
+                                        model="moonshot-v1-8k")) == {}
+    assert _thinking_off_params(
+        replace(ds, base_url="https://spark-api-open.xfyun.cn/v1",
+                model="spark-max")) == {}
+    # 聚合网关（SiliconFlow）的 org/name 写法不算：它用的是 enable_thinking 布尔
+    assert _thinking_off_params(
+        replace(ds, base_url="https://api.siliconflow.cn/v1",
+                model="deepseek-ai/DeepSeek-V3")) == {}
+
+
+def test_thinking_off_skipped_after_gateway_rejected_it():
+    """被 400 拒过一次的网关，后续轮次不再白吃一次 400（快速模式只有 12s 时限）。"""
+    from dataclasses import replace
+
+    from aios_ai.llm import Provider
+    from aios_ai.llm.upstream import (
+        _forget_thinking_unsupported,
+        _remember_thinking_unsupported,
+        _thinking_off_params,
+    )
+
+    _forget_thinking_unsupported()
+    ark = Provider(key="ark", driver="openai_compatible",
+                   base_url="https://ark.cn-beijing.volces.com/api/v3",
+                   model="doubao-seed-2-1-lite-260915",
+                   api_key_env="ARK_API_KEY", thinking_off=True)
+    assert _thinking_off_params(ark) == {"thinking": {"type": "disabled"}}
+
+    _remember_thinking_unsupported(ark, '{"error":{"message":"unknown field thinking"}}')
+    assert _thinking_off_params(ark) == {}
+
+    # 换个模型不算同一条记忆
+    assert _thinking_off_params(replace(ark, model="doubao-pro-32k")) == {
+        "thinking": {"type": "disabled"}}
+
+    # 400 与 thinking 无关时不登记（否则会把别的原因误记成「不支持」）
+    _forget_thinking_unsupported()
+    _remember_thinking_unsupported(ark, '{"error":{"message":"messages is invalid"}}')
+    assert _thinking_off_params(ark) == {"thinking": {"type": "disabled"}}
+    _forget_thinking_unsupported()
 
 
 def test_fast_model_ref_override_wins(registry, monkeypatch):

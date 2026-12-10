@@ -33,7 +33,8 @@ public class ModelCatalogController {
         AuthUserContext.require();
         List<Map<String, Object>> models = jdbc.query(
                 "SELECT provider_key, name, model_name, provider_type, is_default, "
-                        + "last_check_ok, last_check_at, last_check_latency_ms "
+                        + "last_check_ok, last_check_at, last_check_latency_ms, "
+                        + "cap_reasoning, cap_tool_call, system_fit "
                         + "FROM model_config WHERE enabled = 1 "
                         + "ORDER BY CASE WHEN last_check_ok = 1 THEN 0 ELSE 1 END, "
                         + "is_default DESC, sort ASC, id ASC",
@@ -44,6 +45,14 @@ public class ModelCatalogController {
                     o.put("model", rs.getString("model_name"));
                     o.put("providerType", rs.getString("provider_type"));
                     o.put("isDefault", rs.getBoolean("is_default"));
+
+                    // V121 能力列（2026-12-11 用户要求）：用户端据此判断「当前模型能不能开思考」。
+                    // 口径与用户自建账号（ModelCredentialService.myAccounts）完全一致 ——
+                    // 平台模型读管理员可人工改的 cap_reasoning，自建账号按模型名推断，
+                    // 两边都只在「用户显式选了模型」时用于禁用思考开关。
+                    o.put("reasoning", rs.getInt("cap_reasoning") == 1);
+                    o.put("toolCall", rs.getInt("cap_tool_call") == 1);
+                    o.put("systemFit", rs.getString("system_fit"));
 
                     // V117：NULL = 从未校验，不能当成 false；用户端据此只给真通过的模型贴「已校验」。
                     Object raw = rs.getObject("last_check_ok");

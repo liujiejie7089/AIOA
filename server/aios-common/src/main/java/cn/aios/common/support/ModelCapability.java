@@ -1,4 +1,4 @@
-package cn.aios.admin.support;
+package cn.aios.common.support;
 
 import java.util.List;
 import java.util.Locale;
@@ -20,6 +20,11 @@ import java.util.regex.Pattern;
  * <p><b>口径</b>：推断只按模型名（大小写不敏感）做，<b>不联网、不调上游</b> —— 拉取列表时
  * 不能为每个模型多打一次请求。结果是「大概率对」的默认值，管理员可在表单里手工改。
  * 未知模型一律按「不具备」处理（保守方向：宁可少标一项能力，也不要让用户以为能用）。
+ *
+ * <p><b>2026-12-11 从 {@code aios-admin} 下沉到 {@code aios-common}</b>：用户端
+ * 「选了不能思考的模型，思考开关要禁用并提示」需要同一套判据给<b>用户自建账号</b>用
+ * （{@code aios-resource} 不依赖 {@code aios-admin}）。复制一份会立刻变成第二份真相
+ * 并漂移，所以移动而不是拷贝。
  */
 public final class ModelCapability {
 

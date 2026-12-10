@@ -2,6 +2,7 @@ package cn.aios.resource.service;
 
 import cn.aios.common.crypto.SecretCodec;
 import cn.aios.common.exception.BizException;
+import cn.aios.common.support.ModelCapability;
 import cn.aios.resource.entity.CredentialShare;
 import cn.aios.resource.entity.ModelCredential;
 import cn.aios.resource.mapper.CredentialShareMapper;
@@ -83,15 +84,22 @@ public class ModelCredentialService {
                                  java.math.BigDecimal temperature, java.math.BigDecimal topP,
                                  Integer maxTokens, Integer maxContext,
                                  java.math.BigDecimal presencePenalty, java.math.BigDecimal frequencyPenalty,
-                                 Integer timeoutSeconds, Integer retryAttempts, Boolean streamEnabled) {
+                                 Integer timeoutSeconds, Integer retryAttempts, Boolean streamEnabled,
+                                 boolean reasoning) {
 
         static CredentialView from(ModelCredential c, int shareCount) {
+            // 能力按模型名推断（与平台模型 cap_reasoning 同一套判据，ModelCapability 已下沉到
+            // aios-common）。用户端据此判断「这个账号能不能开思考」—— 自建账号没有 cap 列、
+            // 管理员也改不了，只能推断；未知模型按「不具备」处理（保守方向）。
+            boolean reasoning = ModelCapability
+                    .infer(c.getModelName(), c.getProviderKey(), c.getBaseUrl())
+                    .reasoning();
             return new CredentialView(c.getId(), c.getOwnerType(), c.getOwnerUserId(), c.getProviderKey(),
                     c.getProviderType(), c.getName(), c.getBaseUrl(), c.getModelName(), c.getKeyHint(),
                     c.shareAllowed(), c.isEnabled(), c.getRemark(), shareCount, c.getCreatedAt(),
                     c.getTemperature(), c.getTopP(), c.getMaxTokens(), c.getMaxContext(),
                     c.getPresencePenalty(), c.getFrequencyPenalty(),
-                    c.getTimeoutSeconds(), c.getRetryAttempts(), c.getStreamEnabled());
+                    c.getTimeoutSeconds(), c.getRetryAttempts(), c.getStreamEnabled(), reasoning);
         }
     }
 

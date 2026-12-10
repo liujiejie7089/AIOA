@@ -4,7 +4,7 @@ import cn.aios.admin.entity.ModelConfig;
 import cn.aios.admin.entity.ModelConfigSnapshot;
 import cn.aios.admin.mapper.ModelConfigMapper;
 import cn.aios.admin.mapper.ModelConfigSnapshotMapper;
-import cn.aios.admin.support.ModelCapability;
+import cn.aios.common.support.ModelCapability;
 import cn.aios.admin.support.ModelKeyCodec;
 import cn.aios.common.exception.BizException;
 import cn.aios.common.http.AgentHttpClient;

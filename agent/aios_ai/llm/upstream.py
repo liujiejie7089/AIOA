@@ -14,8 +14,10 @@ import asyncio
 import json
 import logging
 import os
+import time
 from collections.abc import AsyncIterator
 from dataclasses import replace as _replace
+from urllib.parse import urlparse
 
 import httpx
 
@@ -156,20 +158,91 @@ def _supports_reasoning_effort(provider) -> bool:
     return "deepseek" in str(getattr(provider, "base_url", "") or "").lower()
 
 
+def _gateway_supports_thinking_switch(provider) -> bool:
+    """这个网关认不认 `thinking: {"type": "disabled"}`（下发前必须判，不认的会 400）。
+
+    ★ 2026-12-11 生产事故：原先只认 base_url 含 `deepseek`，结果**火山方舟被漏掉** ——
+    方舟的 `thinking` 默认值是 `{"type":"enabled"}`（豆包默认就思考），不显式关就是
+    「关思考」完全没生效。生产日志铁证：`doubao-seed-2-1-lite-260915 chunks=377
+    visible=0` ⇒ 快速模式 27.8s 全花在思维链上，正文只挤出 2 字，兜底成
+    「本次生成被时限中断」。关掉连接器时也一样（联网检索那一轮同理）。
+
+    两条判据任一成立即可（宁可多下发一次：真有 400 会走「去掉重发」+ 记忆，不会崩）：
+      1. **主机名**指向已知支持方：DeepSeek、火山方舟（`*.volces.com` / `ark.*`）。
+         注意不能裸匹配 `ark` —— 讯飞星火是 `spark.xfyun.cn`，会误伤。
+      2. **模型名**自报家门：`doubao-*` / `deepseek-*`。这条是为**中转网关**留的
+         （base_url 是自建 one-api 之类，看不出后端是谁，但 model 名露馅）。
+         带 `/` 的 `org/name` 形式**不算** —— 那是聚合网关（SiliconFlow 等）的写法，
+         它们用的是 `enable_thinking` 布尔而不是这个对象形式。
+    """
+    base_url = str(getattr(provider, "base_url", "") or "")
+    host = (urlparse(base_url).hostname or "").lower()
+    if "deepseek" in host:
+        return True
+    if host.endswith(".volces.com") or host == "volces.com" or host.startswith("ark."):
+        return True
+    model = str(getattr(provider, "model", "") or "").lower()
+    if "/" in model:
+        return False
+    return model.startswith(("doubao-", "deepseek-"))
+
+
+# 「该网关不接受 thinking=disabled」的进程内记忆（2026-12-11）。
+# 400 兜底重发本来就能保证不崩，但快速模式只有 12s 时限 —— 每轮先吃一次 400
+# 再重发是实打实的损失，记下来之后同网关直接不发。
+# TTL 1 小时：网关后来升级支持了会自动再试，不永久锁死（同「答案缓存是进程内的」
+# 那条纪律：进程内状态，重启即清空）。
+_THINKING_UNSUPPORTED: dict[tuple[str, str], float] = {}
+_THINKING_UNSUPPORTED_TTL = 3600.0
+
+
+def _thinking_unsupported_key(provider) -> tuple[str, str]:
+    host = (urlparse(str(getattr(provider, "base_url", "") or "")).hostname or "").lower()
+    return (host, str(getattr(provider, "model", "") or "").lower())
+
+
+def _remember_thinking_unsupported(provider, err_text: str) -> None:
+    """只有响应体**确实提到 thinking** 才登记 —— 400 也可能是别的原因（messages 非法等），
+    那种情况登记了会把「不支持」误判成永久事实。"""
+    if "thinking" not in (err_text or "").lower():
+        return
+    _THINKING_UNSUPPORTED[_thinking_unsupported_key(provider)] = time.monotonic()
+
+
+def _thinking_known_unsupported(provider) -> bool:
+    hit = _THINKING_UNSUPPORTED.get(_thinking_unsupported_key(provider))
+    if hit is None:
+        return False
+    if time.monotonic() - hit > _THINKING_UNSUPPORTED_TTL:
+        _THINKING_UNSUPPORTED.pop(_thinking_unsupported_key(provider), None)
+        return False
+    return True
+
+
+def _forget_thinking_unsupported() -> None:
+    """清空记忆（单测用；线上不调）。"""
+    _THINKING_UNSUPPORTED.clear()
+
+
 def _thinking_off_params(provider) -> dict:
-    """关掉思考时附加的请求字段（2026-12-10）。
+    """关掉思考时附加的请求字段（2026-12-10；2026-12-11 扩到火山方舟）。
 
-    只对 DeepSeek 下 `thinking: {"type": "disabled"}` —— 这是它的官方开关，实测
-    deepseek-flash：下发后首字 0.71s / 总 1.02s / 零 reasoning 片；不下发则 7.66s、
-    1251 片思维链（而且**思维链会计入 max_tokens**，正文常被整段挤没，真机表现就是
-    「表格只剩表头 + 回答已简化」）。
+    对**认这个开关的网关**下 `thinking: {"type": "disabled"}`：
+      · DeepSeek：官方开关。实测 deepseek-flash 下发后首字 0.71s / 总 1.02s / 零
+        reasoning 片；不下发则 7.66s、1251 片思维链（且**思维链会计入 max_tokens**，
+        正文常被整段挤没，真机表现就是「表格只剩表头 + 回答已简化」）。
+      · 火山方舟：同样支持 `enabled` / `disabled` / `auto`，**默认 `enabled`** ——
+        不下发就是没关（2026-12-11 生产事故根因，见 `_gateway_supports_thinking_switch`）。
 
-    其它厂商不认这个字段，发了会 400，所以按 base_url 收窄；真的被拒时
-    `_post_stream_once` / `_post_non_stream_once` 里还有一次「去掉参数重发」的兜底。
+    不认识的网关发了会 400，所以按 `_gateway_supports_thinking_switch` 收窄；
+    真被拒时 `_post_stream_once` / `_post_non_stream_once` 还有一次「去掉参数重发」
+    的兜底，并把该网关记进 `_THINKING_UNSUPPORTED`，后续轮次不再白吃一次 400。
     """
     if not getattr(provider, "thinking_off", False):
         return {}
-    if "deepseek" not in str(getattr(provider, "base_url", "")).lower():
+    if not _gateway_supports_thinking_switch(provider):
+        return {}
+    if _thinking_known_unsupported(provider):
         return {}
     return {"thinking": {"type": "disabled"}}
 
@@ -554,10 +627,11 @@ async def _post_stream_once(client_http: httpx.AsyncClient, provider, api_key: s
                 text = raw.decode("utf-8", "ignore") if isinstance(raw, (bytes, bytearray)) else str(raw)
             except Exception:  # 读不出 body 也要带上状态码，便于定位
                 text = ""
-            # 「关思考」参数被网关拒（400）⇒ 去掉重发一次，绝不因为一个可选开关让整轮失败。
-            if resp.status_code == 400 and "thinking" in body:
-                logger.warning("上游不接受 thinking=disabled（400）⇒ 去掉该参数重发：%s",
-                               (text or "")[:160])
+            # 「关思考」参数被网关拒（400/422）⇒ 去掉重发一次，绝不因为一个可选开关让整轮失败。
+            if resp.status_code in (400, 422) and "thinking" in body:
+                logger.warning("上游不接受 thinking=disabled（%s）⇒ 去掉该参数重发：%s",
+                               resp.status_code, (text or "")[:160])
+                _remember_thinking_unsupported(provider, text)
                 async for item in _post_stream_once(
                         client_http, _replace(provider, thinking_off=False),
                         api_key, messages, tools, temperature, max_tokens):
@@ -729,9 +803,10 @@ async def _post_non_stream_once(client_http: httpx.AsyncClient, provider, api_ke
         timeout=_request_timeout(provider),
     )
     if resp.status_code != 200:
-        if resp.status_code == 400 and "thinking" in body:
-            logger.warning("上游不接受 thinking=disabled（400）⇒ 去掉该参数重发：%s",
-                           (resp.text or "")[:160])
+        if resp.status_code in (400, 422) and "thinking" in body:
+            logger.warning("上游不接受 thinking=disabled（%s）⇒ 去掉该参数重发：%s",
+                           resp.status_code, (resp.text or "")[:160])
+            _remember_thinking_unsupported(provider, resp.text)
             return await _post_non_stream_once(
                 client_http, _replace(provider, thinking_off=False),
                 messages, tools, temperature, max_tokens)
