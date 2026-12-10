@@ -2,7 +2,7 @@
   "verdict": "PASS",
   "rows": [
     {
-      "accessStatus": "NOT_CONNECTED",
+      "accessStatus": "ENABLED",
       "platformAllowed": false,
       "manifestScfy": false,
       "hqOk": false,
@@ -47,7 +47,7 @@
       "expect": "NO_SCFY"
     },
     {
-      "accessStatus": "NOT_CONNECTED",
+      "accessStatus": "ENABLED",
       "platformAllowed": false,
       "manifestScfy": false,
       "hqOk": false,

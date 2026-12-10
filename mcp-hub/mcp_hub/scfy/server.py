@@ -32,7 +32,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from ..transport import security_settings
-from . import catalog
+from . import catalog, search as search_mod
 
 logger = logging.getLogger("mcp_hub.scfy")
 
@@ -56,12 +56,61 @@ _HTTP_HEADERS = {
 _SCFY_HTTP_TIMEOUT = float(os.environ.get("SCFY_HTTP_TIMEOUT", "8") or 8)
 
 
+def _int_env(name: str, default: int, low: int, high: int) -> int:
+    try:
+        value = int(os.environ.get(name, str(default)) or default)
+    except (TypeError, ValueError):
+        value = default
+    return max(low, min(high, value))
+
+
+# 2026-12-10：服务端分页搜索（把 CLI 的 _iter_pages 移植进 hub）。
+# 500/页是实测平衡点：项目 1411 条 3 次请求 0.76s；传承人 1644 条 4 次请求 2.28s。
+# 100/页扫传承人要 8.69s，会顶到 8s 超时，故默认 500、下限定 100。
+_SEARCH_PAGE_SIZE = _int_env("SCFY_SEARCH_PAGE_SIZE", 500, 100, 1000)
+_SEARCH_MAX_PAGES = _int_env("SCFY_SEARCH_MAX_PAGES", 4, 1, 20)
+_SEARCH_BUDGET_MS = _int_env("SCFY_SEARCH_BUDGET_MS", 6000, 500, 30000)
+_SEARCH_MAX_RESULTS = _int_env("SCFY_SEARCH_MAX_RESULTS", 50, 1, 200)
+
+_SEARCH_PATHS = {
+    "project": "/show/project/getProjectListByArea",
+    "inheritor": "/show/inheritor/getInheritorListByArea",
+}
+
+
 async def _client_get() -> httpx.AsyncClient:
     global _client
     if _client is None or _client.is_closed:
         _client = httpx.AsyncClient(timeout=httpx.Timeout(_SCFY_HTTP_TIMEOUT),
                                     follow_redirects=False, headers=_HTTP_HEADERS)
     return _client
+
+
+async def _fetch_search_page(base: str, path: str, area: str,
+                             page: int, size: int) -> dict:
+    """拉一页列表（原始 data，不做脱敏/裁剪）。
+
+    ⚠️ 不能复用 ``_call``：那里有 24k 体积守卫，500 条一页会被裁掉，
+    搜索就永远看不到后面的行。分页只在这里做原始请求，命中子集最后才脱敏/裁剪。
+    """
+    params: dict[str, Any] = {"pageNum": page, "pageSize": size}
+    if area:
+        params["area"] = area
+    client = await _client_get()
+    resp = await client.get(base + path, params=params)
+    if resp.status_code != 200:
+        raise RuntimeError(f"非遗服务返回 HTTP {resp.status_code}")
+    try:
+        payload = resp.json()
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError("非遗服务返回非 JSON（可能是网关错误页）") from exc
+    code = payload.get("code") if isinstance(payload, dict) else None
+    if code not in (0, "0", 200, "200", None):
+        raise RuntimeError(str(payload.get("msg") or "上游业务错误"))
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if isinstance(data, list):
+        return {"dataList": data, "totalCount": len(data)}
+    return data if isinstance(data, dict) else {}
 
 
 # ---------------------------------------------------------------------------
@@ -778,6 +827,112 @@ async def _call(endpoint_id: str, _base_override: "str | None" = None,
                 "endpoint": tool["path"], "errors": "调用非遗服务失败：" + str(exc)[:200]}
 
 
+async def _run_search(ctx: "Context | None", tool_id: str, kind: str,
+                      keyword: str, area: str, level: str,
+                      category: str, limit: int) -> dict:
+    """服务端分页搜索：授权 → 翻页 → 过滤 → 脱敏/守卫 → 缓存。
+
+    对 Agent 仍是**一次** MCP 调用；翻页次数由 ``SCFY_SEARCH_MAX_PAGES`` 约束，
+    不会占用单轮 4 次的调用预算。
+    """
+    verdict = await _authorize(ctx, tool_id)
+    if not verdict.ok:
+        return {
+            "ok": False, "serverCode": SERVER_CODE, "tool": tool_id,
+            "accessDenied": True,
+            "errors": _DENIED_PREFIX + (verdict.reason or "本租户未接入该能力"),
+        }
+
+    base = (verdict.base_url or catalog.base_url()).rstrip("/")
+    keyword = str(keyword or "").strip()
+    if not keyword:
+        # 没有关键词时绝不扫全量：那会把一次误调用放大成 3–4 次上游请求。
+        return {"ok": False, "serverCode": SERVER_CODE, "tool": tool_id,
+                "errors": "缺少 keyword：请提供项目名称/传承人姓名关键词"}
+    area = search_mod.normalize_area(area)
+    try:
+        limit = max(1, min(int(limit or 20), _SEARCH_MAX_RESULTS))
+    except (TypeError, ValueError):
+        limit = 20
+
+    cache_params = {
+        "tool": tool_id, "keyword": keyword, "area": area, "level": level,
+        "category": category, "limit": limit,
+        "pageSize": _SEARCH_PAGE_SIZE, "maxPages": _SEARCH_MAX_PAGES,
+    }
+    ckey = _cache_key(base, tool_id, cache_params)
+    cached = _cache_get(ckey)
+    if cached is not None:
+        out = dict(cached)
+        out["cacheHit"] = True
+        return out
+
+    matcher = (search_mod.project_matcher(keyword, level=level, category=category)
+               if kind == "project"
+               else search_mod.inheritor_matcher(keyword, level=level))
+    path = _SEARCH_PATHS[kind]
+
+    async def _fetch(page: int, size: int) -> dict:
+        return await _fetch_search_page(base, path, area, page, size)
+
+    try:
+        result = await search_mod.paged_search(
+            _fetch, matcher, limit=limit, page_size=_SEARCH_PAGE_SIZE,
+            max_pages=_SEARCH_MAX_PAGES, budget_s=_SEARCH_BUDGET_MS / 1000.0)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("scfy search %s failed: %s", tool_id, exc)
+        return {"ok": False, "serverCode": SERVER_CODE, "tool": tool_id,
+                "errors": "调用非遗服务失败：" + str(exc)[:200]}
+
+    data: dict[str, Any] = {
+        "dataList": result["rows"],
+        "totalCount": result["total"],
+        "scannedCount": result["scanned"],
+        "pages": result["pages"],
+        "complete": result["complete"],
+        "truncated": result["truncated"],
+    }
+    # 个人信息脱敏/体积守卫只作用于**最终命中子集**；分页原始页不经过这里。
+    pii = [0]
+    data = _mask_pii(data, pii)
+    data, guard = _guard_payload(data)
+    out: dict[str, Any] = {
+        "ok": True, "serverCode": SERVER_CODE, "tool": tool_id,
+        "source": "scfy", "data": data,
+    }
+    if pii[0]:
+        out["piiMasked"] = pii[0]
+        logger.info("scfy 搜索已脱敏 %d 处个人信息（%s）", pii[0], tool_id)
+    if guard:
+        out.update(guard)
+    warnings: list[str] = []
+    if category:
+        warnings.append("类别筛选仅对返回行内含门类字段的记录生效")
+    if result["truncated"]:
+        warnings.append(f"仅扫描前 {result['scanned']} 条，未命中不代表不存在")
+    if warnings:
+        out["warnings"] = warnings
+    # 截断结果不缓存：一次网络抖动不该在 TTL 内被反复复用，重试应有机会扫完。
+    if not result["truncated"]:
+        _cache_put(ckey, out)
+    return out
+
+
+async def _project_search_tool(ctx: Context, keyword: str, area: str = "",
+                               level: str = "", category: str = "",
+                               limit: int = 20) -> dict:
+    """按名称/地区/级别/门类服务端翻页搜索项目。"""
+    return await _run_search(ctx, "project_search", "project",
+                             keyword, area, level, category, limit)
+
+
+async def _inheritor_search_tool(ctx: Context, keyword: str, area: str = "",
+                                 level: str = "", limit: int = 20) -> dict:
+    """按姓名/地区/级别服务端翻页搜索传承人。"""
+    return await _run_search(ctx, "inheritor_search", "inheritor",
+                             keyword, area, level, "", limit)
+
+
 def _param_annotation(spec: dict) -> Any:
     """把契约里的参数描述/enum/示例变成 pydantic Annotated，让它们真的进 MCP schema。
 
@@ -819,7 +974,7 @@ def _make_tool_fn(endpoint_id: str):
     """按契约 schema 构造带签名与 docstring 的协程函数，FastMCP 据此生成 inputSchema。
 
     ``ctx: Context`` 是 FastMCP 的注入参数（与 builtin.py 通用代理同款），**不会**出现在
-    生成的 inputSchema 里 —— 因此 69 个工具的对外契约零漂移，probe / catalog.json 不用改。
+    生成的 inputSchema 里 —— 因此 84 个契约工具的对外契约零漂移，probe / catalog.json 不用改。
     """
     tool = catalog.BY_NAME[endpoint_id]
     schema = tool["inputSchema"]
@@ -858,13 +1013,25 @@ def _make_tool_fn(endpoint_id: str):
 
 def build_server() -> FastMCP:
     mcp = FastMCP(SERVER_CODE, streamable_http_path="/", transport_security=security_settings())
-    for endpoint_id in catalog.BY_NAME:
-        tool = catalog.BY_NAME[endpoint_id]
+    for endpoint_id, tool in catalog.BY_NAME.items():
+        # meta 工具是 hub 原生编排（分页搜索），没有 path，不能用通用 GET 工厂注册。
+        if tool.get("kind") == "meta":
+            continue
         mcp.add_tool(
             _make_tool_fn(endpoint_id),
             name=endpoint_id,
             description=tool["summary"] + ("。注意：" + tool["note"] if tool.get("note") else ""),
             annotations=ToolAnnotations(read_only_hint=True, title=tool["group"]),
         )
-    logger.info("scfy MCP 就绪：%d 个只读工具，baseUrl=%s", len(catalog.BY_NAME), catalog.base_url())
+    for meta_id, fn in (("project_search", _project_search_tool),
+                        ("inheritor_search", _inheritor_search_tool)):
+        tool = catalog.BY_NAME[meta_id]
+        mcp.add_tool(
+            fn,
+            name=meta_id,
+            description=tool["summary"] + ("。注意：" + tool["note"] if tool.get("note") else ""),
+            annotations=ToolAnnotations(read_only_hint=True, title=tool["group"]),
+        )
+    logger.info("scfy MCP 就绪：%d 个只读工具（含 2 个服务端分页搜索），baseUrl=%s",
+                len(catalog.BY_NAME), catalog.base_url())
     return mcp

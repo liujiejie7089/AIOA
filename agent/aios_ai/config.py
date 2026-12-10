@@ -79,6 +79,12 @@ class Settings(BaseModel):
     #   + 工具 0.5s + 正文 4~6s，8 秒到点时表格刚写表头就被切断。12 秒能覆盖
     #   「1~2 轮工具 + 一张 10 行表」，同时仍远低于 15 秒目标。设 0 = 关闭该护栏。
     agent_fast_deadline_seconds: float = Field(default=12.0, alias="AIOS_FAST_DEADLINE_SECONDS")
+
+    # 深度思考模式的软截止（2026-12-10）：deep 模型单次流式生成可能持续 100s+，
+    # 而全局硬护栏是 120s ⇒ 用户会等满 2 分钟后收到「生成失败」。
+    # 到该时限后停止本轮生成、保留已生成正文并收口，不再开新工具轮/补齐轮。
+    # 60s 覆盖正常深度问答（实测 30–51s），同时把长尾截在 120s 硬护栏之前。
+    agent_deep_deadline_seconds: float = Field(default=60.0, alias="AIOS_DEEP_DEADLINE_SECONDS")
     # 快速模式最多允许几轮工具调用。
     # ★ 2026-12-09 由 1 改为 2：真机发现「1 轮」会让模型在第二轮**把工具调用写成正文**
     #   （它还想查一次），正文被抑制后只能再补一轮 —— 三轮里有一轮完全白烧。
@@ -107,6 +113,17 @@ class Settings(BaseModel):
     # MCP 连接器清单/工具拉取超时（秒），与 ToolClient 的 _timeout 同量级。
     # manifest 请求与每个 server 的 get_tools 都受此约束，避免 hub 抖动拖垮整轮。
     mcp_hub_timeout: float = Field(default=8.0, alias="AIOS_MCP_TIMEOUT")
+
+    # 非遗名称检索的分页搜索开关（默认开，2026-12-10）。
+    # 开启后 heritage_query 用 hub 的 project_search/inheritor_search 服务端翻页，
+    # 不再只看第一页 100 条；设为 0/False 退回旧的 *_list_by_area 首页行为（灰度回滚）。
+    scfy_search_enabled: bool = Field(default=True, alias="AIOS_SCFY_SEARCH")
+
+    # 本地非遗索引（Phase 1，2026-12-10）。索引存在时名称检索走本地 SQLite，
+    # 毫秒级返回且不打上游；文件不存在或开关关闭时回退 hub 分页搜索。
+    # 路径默认 agent/data/ich_index.sqlite3，可用 AIOS_ICH_INDEX 覆盖。
+    ich_index_enabled: bool = Field(default=True, alias="AIOS_ICH_INDEX_ENABLED")
+    ich_index_path: str = Field(default="", alias="AIOS_ICH_INDEX")
 
     # 联网检索（web_search / web_fetch）：内置工具，不需要密钥、不依赖连接器授权。
     # **默认开**：用户说「在网上找」「查最新的」时模型必须有真实可用的检索工具，

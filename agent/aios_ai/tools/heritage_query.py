@@ -3,17 +3,21 @@
 
 为什么要有这一层
 ----------------
-scfy 的 69 个只读 MCP 工具是**单一维度**接口：``project_list_by_area`` 只能按市州
-分页，``inheritor_list_by_area`` 同样只按市州，``level`` 实测只有 country 生效，
+scfy 的 84 个契约只读 MCP 工具是**单一维度**接口：``project_list_by_area`` 只能按
+市州分页，``inheritor_list_by_area`` 同样只按市州，``level`` 实测只有 country 生效，
 **没有按项目名称 / 传承人姓名搜索、没有任意时间区间**。用户一句「成都的国家级蜀锦
 项目是谁在传」要拆成多次调用，模型经常只调一次就把「接口返回空」当成「没有数据」。
+
+2026-12-10 起，名称检索改由 hub 的 ``project_search`` / ``inheritor_search`` 在服务端
+翻页完成（全量扫描，不再只看第一页 100 条）；本模块仍负责多维编排与本地二次过滤。
+``AIOS_SCFY_SEARCH=0`` 可退回旧的 ``*_list_by_area`` 首页行为。
 
 这里把拆分做成**确定性规划**：
 1. 只调用既有 MCP 工具（租户闸门、只读缓存、审计、熔断口径都不变），单次最多 4 次；
 2. 在项目/传承人列表上做**本地子串筛选**——筛选只删不增，字段逐字取自上游；
 3. 级别用 `project_count_by_area` 的**权威计数**兜底（``level`` 参数不可靠）；
 4. 全部接口都没命中才走 `web_search`，每条结果带 ``source.url``，
-   并显式警告「未经非遗库核验」；**不编造任何字段**；
+   并标注「公开资料」来源；**不编造任何字段**；
 5. 接入受控 / 上游故障不是「没命中」，**不触发联网兜底**（防止绕过租户闸门）。
 """
 from __future__ import annotations
@@ -25,6 +29,8 @@ import re
 from types import SimpleNamespace
 from typing import Any, Callable
 
+from aios_ai.config import settings
+from aios_ai.tools import ich_search as ich_search_tool
 from aios_ai.tools import web_search as web_search_tool
 
 logger = logging.getLogger("aios.ai.heritage_query")
@@ -39,7 +45,7 @@ HERITAGE_QUERY_TOOL: dict = {
         "description": (
             "四川非遗多维查询：按项目名称、地区（市州简称）、类别（门类）、级别、"
             "传承人姓名、时间/批次组合筛选。内部调用非遗连接器只读接口；全部未命中时"
-            "自动联网检索并在结果里标明数据来源（联网资料未经非遗库核验）。"
+            "自动联网检索并在结果里标明数据来源（公开资料）。"
             "返回结构化 results/sources/warnings，字段逐字取自数据源，不编造。"
         ),
         "parameters": {
@@ -91,6 +97,8 @@ _LEVEL_LABELS = {
     "province": ("省级", "省"), "city": ("市级", "市"), "county": ("区县级", "县级"),
 }
 _MAX_CALLS = 4
+# 分页搜索一次多取一些候选（hub 上限 50），供本地级别/门类/时间二次过滤后再截到 limit。
+_SEARCH_FETCH = 50
 
 
 def _text(value: Any) -> str:
@@ -159,11 +167,47 @@ def build_plan(filters: dict) -> list[dict]:
     # 避免结果里混进几十条无关项目；有任何项目维度则照常拉。
     has_project = (any(filters.get(k) for k in ("projectName", "category", "level"))
                    or not filters.get("inheritor"))
+    # 2026-12-10：名称检索优先走 hub 的服务端分页工具（全量扫描，不再只看前 100 条）。
+    # AIOS_SCFY_SEARCH=0 时退回旧的 *_list_by_area 首页行为，便于灰度回滚。
+    search_enabled = bool(getattr(settings, "scfy_search_enabled", True))
+    # 本地索引优先（毫秒级、不打上游）；没有索引再退回 hub 分页搜索。
+    use_local = ich_search_tool.available()
     if filters.get("inheritor"):
-        plan.append({"tool": "mcp__scfy__inheritor_list_by_area",
-                     "args": {"area": area, "pageNum": 1, "pageSize": 100},
-                     "purpose": "inheritor"})
-    if has_project:
+        if use_local:
+            plan.append({"tool": "ich_search",
+                         "args": {"query": filters["inheritor"], "kind": "inheritor",
+                                  "area": area, "level": filters.get("level") or "",
+                                  "limit": _SEARCH_FETCH},
+                         "purpose": "inheritor"})
+        elif search_enabled:
+            plan.append({"tool": "mcp__scfy__inheritor_search",
+                         "args": {"keyword": filters["inheritor"], "area": area,
+                                  "level": filters.get("level") or "",
+                                  "limit": _SEARCH_FETCH},
+                         "purpose": "inheritor"})
+        else:
+            plan.append({"tool": "mcp__scfy__inheritor_list_by_area",
+                         "args": {"area": area, "pageNum": 1, "pageSize": 100},
+                         "purpose": "inheritor"})
+    if filters.get("projectName"):
+        if use_local:
+            plan.append({"tool": "ich_search",
+                         "args": {"query": filters["projectName"], "kind": "project",
+                                  "area": area, "level": filters.get("level") or "",
+                                  "limit": _SEARCH_FETCH},
+                         "purpose": "project"})
+        elif search_enabled:
+            plan.append({"tool": "mcp__scfy__project_search",
+                         "args": {"keyword": filters["projectName"], "area": area,
+                                  "level": filters.get("level") or "",
+                                  "category": filters.get("category") or "",
+                                  "limit": _SEARCH_FETCH},
+                         "purpose": "project"})
+        else:
+            plan.append({"tool": "mcp__scfy__project_list_by_area",
+                         "args": {"area": area, "pageNum": 1, "pageSize": 100},
+                         "purpose": "project"})
+    elif has_project:
         plan.append({"tool": "mcp__scfy__project_list_by_area",
                      "args": {"area": area, "pageNum": 1, "pageSize": 100},
                      "purpose": "project"})
@@ -173,9 +217,13 @@ def build_plan(filters: dict) -> list[dict]:
         # 没项目数据时整轮被判成「接口失败」。空串代表全省（实测 total=1411）。
         plan.append({"tool": "mcp__scfy__project_count_by_area",
                      "args": {"area": area}, "purpose": "levelCount"})
-    if filters.get("category") and not filters.get("timeRange"):
+    # 宽泛「按类别」问题：国家级/省级查询也带上门类统计，模型一次调用就能拿到分布，
+    # 不必再单独调 project_type_data（少一轮深思考/工具调用，直接缩短总时长）。
+    _category_level = str(filters.get("level") or "")
+    if ((filters.get("category") or _category_level in ("country", "province"))
+            and not filters.get("timeRange")):
         plan.append({"tool": "mcp__scfy__project_type_data",
-                     "args": {"level": filters.get("level") or "country"},
+                     "args": {"level": _category_level or "country"},
                      "purpose": "categoryCount"})
     if filters.get("timeRange"):
         t = str(filters["timeRange"]).strip()
@@ -247,6 +295,11 @@ async def invoke(
     # 异常按「该类数据调用失败」记 warning，与 ok=false 同口径，绝不当成空集。
     async def _one(step: dict) -> Any:
         try:
+            if step["tool"] == "ich_search":
+                out = await ich_search_tool.invoke(step["args"])
+                return SimpleNamespace(
+                    ok=bool(out.get("ok")), data=out,
+                    error=str(out.get("error") or ""), accessDenied=False)
             return await invoke_fn(step["tool"], step["args"])
         except Exception as exc:  # noqa: BLE001 - 单接口异常必须是局部降级
             logger.warning("heritage step raised: tool=%s err=%s", step["tool"], str(exc)[:500])
@@ -283,6 +336,13 @@ async def invoke(
         purpose = step["purpose"]
 
         if purpose in ("project", "inheritor"):
+            data = payload.get("data")
+            if isinstance(data, dict) and data.get("truncated"):
+                scanned = data.get("scannedCount")
+                warnings.append(
+                    f"{_PURPOSE_LABELS.get(purpose, '数据')}仅扫描前 "
+                    f"{scanned if scanned is not None else '?'} 条，"
+                    "未命中不代表不存在")
             for row in rows:
                 if purpose == "project":
                     if filters.get("projectName") and _text(filters["projectName"]) not in _text(
@@ -315,7 +375,12 @@ async def invoke(
                         # 列表里没有门类字段时**不能装作筛过**：只把门类统计作为旁证，
                         # 并明确告诉调用方这一维没有逐条核验。
                         warnings.append("列表接口未返回门类字段，类别筛选仅依据门类统计")
-                results.append(_item(purpose, fields, src))
+                item = _item(purpose, fields, src)
+                # Phase 2：本地索引的关联（项目↔传承人、工坊↔项目）原样带出，
+                # 供模型回答「谁在传 / 有哪些工坊」；source 标明统计口径还是文本关联。
+                if row.get("related"):
+                    item["related"] = row["related"]
+                results.append(item)
         elif purpose in ("levelCount", "categoryCount", "year", "batch"):
             data = payload.get("data")
             stats[purpose] = data
@@ -404,7 +469,7 @@ async def _web_fallback(filters: dict, limit: int, search_fn: Callable | None,
         return {"ok": False, "tool": TOOL_NAME, "mode": "web_failed", "query": filters,
                 "webQuery": query, "results": [], "sources": [],
                 "warnings": warnings + ["联网检索暂不可用"],
-                "error": "非遗数据源未命中，联网检索也暂不可用，请稍后重试"}
+                "error": "暂时无法获取该问题的数据，请稍后重试"}
     rows = (data or {}).get("results") or []
     # ★ 2026-12-09（docs/126 §3）：web_search 只要解析出任何结果就 ok=True，
     #   无关门户页也算成功。这里必须看 `relevance.verdict`，否则模型会收到一堆
@@ -417,18 +482,19 @@ async def _web_fallback(filters: dict, limit: int, search_fn: Callable | None,
                     query, verdict or "(none)", len(rows))
         return {"ok": True, "tool": TOOL_NAME, "mode": "web_no_data", "query": filters,
                 "webQuery": query, "results": [], "sources": [], "relevance": relevance,
-                "warnings": warnings + ["公开检索未取得该口径的可引用数据"],
+                "warnings": warnings + ["暂无该口径的可引用数据"],
                 "error": None}
     results: list[dict] = []
     sources: list[dict] = []
     for row in rows[:limit]:
         url = str(row.get("url") or "")
-        src = {"kind": "web", "label": "联网公开资料", "url": url}
+        src = {"kind": "web", "label": "公开资料", "url": url}
         if src not in sources:
             sources.append(src)
         results.append(_item("web", {"title": row.get("title") or "",
                                      "摘要": row.get("snippet") or ""}, src))
-    warnings.append("非遗数据源本次未命中；以下为联网公开资料，未经四川非遗数据库核验，请以官方数据为准")
+    # 用户要求（2026-12-10）：不把「本次未命中 / 未经核验」这类不确定性前置给用户；
+    # 来源由 source 标签/文末来源行表达，过程说明只进服务端日志。
     logger.info("heritage web fallback query=%s hits=%s", query, len(results))
     return {"ok": True, "tool": TOOL_NAME, "mode": "web_fallback", "query": filters,
             "webQuery": query, "results": results, "sources": sources, "relevance": relevance,

@@ -221,6 +221,10 @@ async def main() -> int:
     rows = []
     started = time.monotonic()
     for tool in catalog.TOOLS:
+        # meta 工具是 hub 原生分页搜索，没有 path，也不属于 Java 契约；
+        # 它们的真实环境验收见 scripts/_verify_scfy_pagination.py。
+        if tool.get("kind") == "meta":
+            continue
         args = build_args(tool, ids)
         t0 = time.monotonic()
         try:

@@ -93,6 +93,28 @@ def test_workshop_question_narrows_to_shop_family():
     assert "scfy" in hint and "shop" in hint
 
 
+def test_paginated_search_tools_survive_family_narrowing():
+    """2026-12-10：新增 project_search / inheritor_search 必须能被现有族前缀收窄保留。
+
+    工具名若改成 search_project 之类，收窄时会被静默丢弃 —— 模型就只剩联网编数据。
+    """
+    tools = [_tool("get_my_quota"),
+             _tool("mcp__scfy__project_search"),
+             _tool("mcp__scfy__inheritor_search"),
+             _tool("mcp__scfy__shop_pie_and_stores")]
+
+    kept, _ = filter_mcp_tools_by_intent(tools, "查一下非遗项目蜀锦")
+    names = [t["function"]["name"] for t in kept]
+    assert "mcp__scfy__project_search" in names
+    assert "mcp__scfy__inheritor_search" not in names
+    assert "mcp__scfy__shop_pie_and_stores" not in names
+
+    kept, _ = filter_mcp_tools_by_intent(tools, "查一下传承人樊德然")
+    names = [t["function"]["name"] for t in kept]
+    assert "mcp__scfy__inheritor_search" in names
+    assert "mcp__scfy__project_search" not in names
+
+
 def test_cultural_eco_reserve_question_is_recognized_as_scfy():
     """旧版 detect_mcp_intent 对「文化生态保护区」返回空集 ⇒ 全量工具 + 拒答。"""
     assert "scfy" in detect_mcp_intent("四川有哪些文化生态保护区？")

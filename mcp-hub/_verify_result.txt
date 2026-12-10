@@ -1,7 +1,7 @@
 PASS scfy registered ['wecom_cli', 'scfy', 'qq_mail']
-PASS tool count == catalog manifest=69 catalog=69
+PASS tool count == catalog manifest=86 catalog=86
 PASS server built 
-PASS list_tools == catalog 69
+PASS list_tools == catalog 86
 PASS new public tools present ['travel_road_distribute', 'travel_road_type_count', 'travel_route_top_list', 'travel_tourist_county_data', 'travel_tourist_county_list']
 PASS required schema carried ['area']
 PASS call project_type_data ok {'ok': True, 'serverCode': 'scfy', 'tool': 'project_type_data', 'endpoint': '/show/project/getProjectTypeData', 'source': 'scfy', 'data': {'total': 153, 'data':

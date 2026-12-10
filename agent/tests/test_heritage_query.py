@@ -9,6 +9,13 @@ from typing import Any
 import pytest
 
 from aios_ai.tools import heritage_query as hq
+from aios_ai.tools import ich_search as ich_search_tool
+
+
+@pytest.fixture(autouse=True)
+def _disable_local_index(monkeypatch):
+    """默认关本地索引，保持既有用例的 MCP 工具断言；本地用例内部再打开。"""
+    monkeypatch.setattr(ich_search_tool, "available", lambda: False)
 
 
 @dataclass
@@ -75,15 +82,74 @@ def test_plan_is_deterministic_and_bounded():
                           "level": "country", "inheritor": "樊德然", "timeRange": "2023"})
     names = [s["tool"] for s in plan]
     assert names == [
-        "mcp__scfy__inheritor_list_by_area",
-        "mcp__scfy__project_list_by_area",
+        "mcp__scfy__inheritor_search",
+        "mcp__scfy__project_search",
         "mcp__scfy__project_count_by_area",
         "mcp__scfy__heritage_activity_by_year",   # 类别统计被时间维度挤掉（上限 4）
     ]
     assert len(plan) <= 4
     assert plan[0]["args"]["area"] == "成都市"
+    assert plan[0]["args"]["keyword"] == "樊德然"
+    assert plan[1]["args"]["keyword"] == "蜀锦"
     # 计数接口 area 必填，旧实现传 {} 会让整轮被误判成「接口失败」
     assert plan[2]["args"]["area"] == "成都市"
+
+
+def test_name_search_uses_paginated_service_tools():
+    plan = hq.build_plan({"projectName": "蜀锦", "inheritor": "樊德然", "area": "成都"})
+    by_purpose = {s["purpose"]: s for s in plan}
+    assert by_purpose["project"]["tool"] == "mcp__scfy__project_search"
+    assert by_purpose["project"]["args"]["keyword"] == "蜀锦"
+    assert by_purpose["project"]["args"]["area"] == "成都市"
+    assert by_purpose["inheritor"]["tool"] == "mcp__scfy__inheritor_search"
+    assert by_purpose["inheritor"]["args"]["keyword"] == "樊德然"
+
+
+def test_plan_uses_local_index_when_available(monkeypatch):
+    monkeypatch.setattr(ich_search_tool, "available", lambda: True)
+    plan = hq.build_plan({"projectName": "蜀锦", "inheritor": "樊德然", "area": "成都"})
+    by_purpose = {s["purpose"]: s for s in plan}
+    assert by_purpose["project"]["tool"] == "ich_search"
+    assert by_purpose["project"]["args"]["query"] == "蜀锦"
+    assert by_purpose["project"]["args"]["kind"] == "project"
+    assert by_purpose["project"]["args"]["area"] == "成都市"
+    assert by_purpose["inheritor"]["tool"] == "ich_search"
+    assert by_purpose["inheritor"]["args"]["kind"] == "inheritor"
+
+
+def test_local_index_results_flow_through(monkeypatch):
+    monkeypatch.setattr(ich_search_tool, "available", lambda: True)
+    payload = {"ok": True, "mode": "local", "data": {
+        "dataList": [{"kind": "project", "id": "p1", "project_base_id": "p1",
+                      "project_name": "蜀锦织造技艺", "project_level": "country",
+                      "level_name": "国家级", "areas": ["成都市"],
+                      "area": "成都市", "score": 100, "match": "exact",
+                      "related": {"inheritors": [
+                          {"kind": "inheritor", "id": "i1", "name": "樊德然",
+                           "level_name": "国家级", "source": "stat_circular",
+                           "confidence": 1.0}]}}],
+        "totalCount": 1, "scannedCount": 1411, "pages": 1,
+        "complete": True, "truncated": False}}
+
+    async def fake_local(args):
+        assert args["kind"] == "project"
+        return payload
+
+    monkeypatch.setattr(ich_search_tool, "invoke", fake_local)
+    out = run({"projectName": "蜀锦"}, {})
+    assert out["ok"] and out["mode"] == "api"
+    assert out["results"][0]["fields"]["project_name"] == "蜀锦织造技艺"
+    assert out["results"][0]["source"]["kind"] == "scfy"
+    assert out["results"][0]["related"]["inheritors"][0]["name"] == "樊德然"
+
+
+def test_search_disabled_falls_back_to_first_page(monkeypatch):
+    monkeypatch.setattr(hq.settings, "scfy_search_enabled", False)
+    names = [s["tool"] for s in hq.build_plan(
+        {"projectName": "蜀锦", "inheritor": "樊德然"})]
+    assert "mcp__scfy__project_list_by_area" in names
+    assert "mcp__scfy__inheritor_list_by_area" in names
+    assert "mcp__scfy__project_search" not in names
 
 
 def test_area_full_name_normalized_to_upstream_official_name():
@@ -98,13 +164,21 @@ def test_city_short_name_normalized_to_upstream_official_name():
     assert hq.build_plan({"area": "四川"})[0]["args"]["area"] == "四川省"
 
 
+def test_level_question_also_fetches_category_stats():
+    """宽泛「按类别」问题：一次工具调用就带上门类统计，避免模型再单独调一次。"""
+    plan = hq.build_plan({"level": "country"})
+    assert [s["purpose"] for s in plan] == ["project", "levelCount", "categoryCount"]
+    assert plan[2]["tool"] == "mcp__scfy__project_type_data"
+    assert plan[2]["args"]["level"] == "country"
+
+
 def test_empty_filters_still_yield_one_list_call():
     assert [s["tool"] for s in hq.build_plan({})] == ["mcp__scfy__project_list_by_area"]
 
 
 # ------------------------------------------------------------------ 保真
 def test_project_name_filter_removes_non_matching_rows():
-    out = run({"projectName": "蜀绣"}, {"mcp__scfy__project_list_by_area": Outcome(True, PROJECT_PAYLOAD)})
+    out = run({"projectName": "蜀绣"}, {"mcp__scfy__project_search": Outcome(True, PROJECT_PAYLOAD)})
     assert out["ok"] and out["mode"] == "api"
     assert len(out["results"]) == 1
     row = out["results"][0]
@@ -116,8 +190,19 @@ def test_project_name_filter_removes_non_matching_rows():
     assert "/show/" not in str(out)
 
 
+def test_truncated_search_adds_warning():
+    payload = {"ok": True, "data": {
+        "dataList": [{"project_base_id": "p1", "project_name": "蜀锦"}],
+        "totalCount": 1411, "scannedCount": 500, "pages": 1,
+        "complete": False, "truncated": True}}
+    out = run({"projectName": "蜀锦"},
+              {"mcp__scfy__project_search": Outcome(True, payload)})
+    assert out["ok"]
+    assert any("仅扫描前 500 条" in w for w in out["warnings"])
+
+
 def test_inheritor_filter_keeps_only_named_person():
-    out = run({"inheritor": "樊德然"}, {"mcp__scfy__inheritor_list_by_area": Outcome(True, INHERITOR_PAYLOAD)})
+    out = run({"inheritor": "樊德然"}, {"mcp__scfy__inheritor_search": Outcome(True, INHERITOR_PAYLOAD)})
     assert [r["fields"]["name"] for r in out["results"]] == ["樊德然"]
     assert out["results"][0]["source"]["label"] == hq.SOURCE_LABEL
 
@@ -168,7 +253,9 @@ def test_miss_triggers_web_fallback_with_source_and_warning():
     assert out["ok"] and out["mode"] == "web_fallback"
     assert out["results"][0]["kind"] == "web"
     assert out["results"][0]["source"]["url"] == "https://baike.example.com/shujin"
-    assert any("未经四川非遗数据库核验" in w for w in out["warnings"])
+    # 2026-12-10：不确定性前置不再展示给用户；来源由 source 标签/文末来源行表达。
+    assert not any("未命中" in w or "未经" in w for w in out["warnings"])
+    assert any(s.get("label") == "公开资料" for s in out["sources"])
     assert out["results"][0]["fields"]["摘要"] == "蜀锦是四川成都的传统丝织技艺。"
 
 
@@ -178,7 +265,7 @@ def test_access_denied_never_falls_back_to_web():
 
     # M3：用 ToolOutcome.accessDenied 结构化信号（client.py 从载荷布尔字段透传）
     out = run({"projectName": "蜀锦"}, {
-        "mcp__scfy__project_list_by_area":
+        "mcp__scfy__project_search":
             Outcome(False, None, "接入受控：本机构未开通该连接器", accessDenied=True)
     }, search_fn=search)
     assert not out["ok"] and out["mode"] == "denied"
@@ -192,7 +279,7 @@ def test_payload_access_denied_flag_never_falls_back_to_web():
 
     denied_payload = {"ok": True, "accessDenied": True, "errors": "接入受控：机构范围不符"}
     out = run({"projectName": "蜀锦"}, {
-        "mcp__scfy__project_list_by_area": Outcome(True, denied_payload)
+        "mcp__scfy__project_search": Outcome(True, denied_payload)
     }, search_fn=search)
     assert not out["ok"] and out["mode"] == "denied"
     assert out["results"] == []
@@ -203,7 +290,7 @@ def test_upstream_failure_is_not_reported_as_no_data():
         pytest.fail("上游故障时不得联网兜底")
 
     out = run({"projectName": "蜀锦"}, {
-        "mcp__scfy__project_list_by_area": Outcome(False, None, "非遗服务返回 HTTP 500")
+        "mcp__scfy__project_search": Outcome(False, None, "非遗服务返回 HTTP 500")
     }, search_fn=search)
     assert not out["ok"] and out["mode"] == "error"
     # 原始错误只进日志，用户可见文案不含状态码 / 工具名 / 调试信息
@@ -223,13 +310,13 @@ def test_web_failure_returns_error_not_empty_success():
 
 def test_malformed_payload_does_not_crash():
     out = run({"projectName": "蜀锦"}, {
-        "mcp__scfy__project_list_by_area": Outcome(True, "not a json")
+        "mcp__scfy__project_search": Outcome(True, "not a json")
     }, search_fn=_fake_search)
     assert out["ok"] and out["mode"] == "web_fallback"
 
 
 def test_no_fabricated_fields():
-    out = run({"inheritor": "樊德然"}, {"mcp__scfy__inheritor_list_by_area": Outcome(True, INHERITOR_PAYLOAD)})
+    out = run({"inheritor": "樊德然"}, {"mcp__scfy__inheritor_search": Outcome(True, INHERITOR_PAYLOAD)})
     fields = out["results"][0]["fields"]
     assert set(fields) <= {"id", "name", "inheritor_base_id", "inheritor_level", "level_name"}
     assert fields["name"] == "樊德然"
@@ -261,7 +348,9 @@ def test_plan_steps_run_concurrently():
 
         async def invoke_fn(name: str, args: dict) -> Outcome:
             await asyncio.wait_for(barrier.wait(), timeout=1.0)
-            return Outcome(True, PROJECT_PAYLOAD if "project_list" in name else EMPTY_PAYLOAD)
+            return Outcome(True, PROJECT_PAYLOAD
+                           if ("project_search" in name or "project_list" in name)
+                           else EMPTY_PAYLOAD)
 
         return await hq.invoke(filters, invoke_fn=invoke_fn)
 
@@ -284,7 +373,7 @@ def test_one_step_exception_does_not_kill_other_results():
 
     out = asyncio.run(hq.invoke(filters, invoke_fn=invoke_fn))
     assert out["ok"] is True, out
-    assert count == 2
+    assert count == 3, "项目搜索 + 级别统计 + 门类统计三步都执行；单步异常不拖垮其余"
     assert any("调用失败" in w for w in out["warnings"])
     assert any("蜀锦织造技艺" in str(r) for r in out["results"])
 

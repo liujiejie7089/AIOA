@@ -140,8 +140,10 @@ def _register_builtin() -> None:
             tool_catalog=_wecom_cli_catalog,
         )
     )
-    # 四川非遗（scfy）：只读查询 69 个接口（传承人/项目/工坊/保护区/旅游/影像展/品牌活动/舆情）。
-    # 工具目录由 server/aios-integration-scfy 的 ScfyCatalog 导出，不手抄；
+    # 四川非遗（scfy）：84 个 Java 契约只读接口 + 2 个 hub 原生分页搜索
+    # （project_search / inheritor_search），覆盖传承人/项目/工坊/保护区/旅游/影像展/
+    # 品牌活动/舆情/传习设施/抢救性记录/项目统计。
+    # 契约目录由 server/aios-integration-scfy 的 ScfyCatalog 导出，不手抄；
     # 连接地址由 AIOS_SCFY_BASE_URL 注入，无需用户凭据（/show/* 免登录）。
     register(
         ConnectorManifest(
@@ -150,7 +152,7 @@ def _register_builtin() -> None:
             group="数据与知识",
             auth_mode=AUTH_CREDENTIAL,
             provider="none",
-            summary="查四川非遗的传承人、项目、工坊、文化生态保护区、旅游线路、影像展与舆情（69 个只读接口，免登录）",
+            summary="查四川非遗的传承人、项目、工坊、文化生态保护区、旅游线路、影像展与舆情（84 个只读接口 + 2 个服务端分页搜索，免登录）",
             help_url="",
             tool_count=len(_scfy_catalog()),
             server_factory=_build_scfy_server,
