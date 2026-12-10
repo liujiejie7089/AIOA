@@ -175,13 +175,16 @@ def repair(content: str, report: dict[str, Any]) -> tuple[str, list[str]]:
             out = out.replace(clause, repaired)
             applied.append("pct_without_denominator")
     kinds = {v["kind"] for v in report["violations"]}
-    # 两种缺失分开说：口径没交代是「数字怎么算的」不清楚，来源没标是「数字从哪来」不清楚，
-    # 合成一句「口径或来源」会让用户不知道到底缺哪一项（真机两种单缺都出现过）。
-    if "missing_caliber" in kinds and _CALIBER_NOTE not in out:
-        out = out.rstrip() + "\n\n" + _CALIBER_NOTE
+    # ★ 2026-12-10 用户截图（工坊分布）：正文末尾被硬追加
+    #   「说明：本回答的数字未标注来源，仅供参考。」—— 这是**我们自己的代码**加的
+    #   （_SOURCE_NOTE / _CALIBER_NOTE），不是模型写的。用户 2026-12-09 就明确要求
+    #   「『本轮未完成』这类回答可以去掉」，这条一直漏网：它把内部质检结果当成了
+    #   给用户看的内容，用户看到的是「系统在跟我解释它没干好」，比答案本身更碍眼。
+    #   现在**不再改正文**，只在 report.applied 里记账（供日志与 run.completed 可观测）。
+    #   「口径/来源没说清」的正确处理是让模型在正文里说清，不是出口补一句免责声明。
+    if "missing_caliber" in kinds:
         applied.append("missing_caliber")
-    if "missing_source" in kinds and _SOURCE_NOTE not in out:
-        out = out.rstrip() + "\n\n" + _SOURCE_NOTE
+    if "missing_source" in kinds:
         applied.append("missing_source")
     return out.strip(), applied
 

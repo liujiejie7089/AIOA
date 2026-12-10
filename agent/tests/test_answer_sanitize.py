@@ -199,3 +199,80 @@ def test_short_repeated_blocks_are_kept():
 def test_no_duplication_returns_text_verbatim():
     text = "四川省共有 153 项国家级非遗项目。\n\n| 维度 | 数量 |\n| --- | --- |\n| 成都市 | 26 |"
     assert drop_repeated_blocks(text) == text
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-10 用户三张线上截图：截断残句 / 占位表格 / 举例列全同
+# ---------------------------------------------------------------------------
+from aios_ai.graph.answer_sanitize import (  # noqa: E402
+    trim_dangling_sentence, drop_placeholder_table, drop_constant_example_column)
+
+
+def test_dangling_sentence_from_wall_clock_truncation_is_removed():
+    """图1：「…传统美术、民俗，其余七类合计仅占。」—— 悬空分句必须删干净。"""
+    text = ("项目类别占比：传统技艺类工坊占比最高，达 56%（分母：已归类工坊 100 个），"
+            "传统美术、民俗，其余七类合计仅占。")
+    out = trim_dangling_sentence(text)
+    assert "仅占" not in out, out
+    assert "传统美术、民俗" not in out, out
+    assert not out.endswith("，"), out
+    # 有价值的数字必须留住 —— 这是与「整段删掉」的区别
+    assert "56%" in out and "100 个" in out, out
+
+
+def test_complete_sentences_are_never_touched():
+    """完整句子、表格、列表一律逐字不变（宁漏勿误删）。"""
+    for text in (
+        "四川非遗工坊共 532 家。成都最多。",
+        "成都非遗工坊共有 58 家，其中传统技艺类 40 家",
+        "成都、绵阳、宜宾三地合计 94 项。",
+        "完整句子。",
+        "结论如下。\n\n| 类别 | 数量 |\n|---|---|\n| 传统技艺 | 38 |",
+        "要点：\n- 成都最多\n- 绵阳第二",
+    ):
+        assert trim_dangling_sentence(text) == text, text
+
+
+def test_all_placeholder_table_is_dropped():
+    """图3：整张表每一格都是「知识库暂未收录」⇒ 删表，留表外说明。"""
+    text = ("请用一张表列出四川文化生态保护区的名称、级别和一句简介。\n\n"
+            "| 保护区名称 | 级别 | 一句简介 |\n|---|---|---|\n"
+            "| 知识库暂未收录 | 知识库暂未收录 | 知识库暂未收录 |\n\n"
+            "总数：知识库暂未收录。")
+    out = drop_placeholder_table(text)
+    assert "|" not in out, out
+    assert "请用一张表" in out and "总数：知识库暂未收录。" in out, out
+
+
+def test_table_with_any_real_data_is_kept():
+    """只要有一格是真数据，这张表就有价值，不能删。"""
+    text = ("| 保护区名称 | 级别 |\n|---|---|\n"
+            "| 羌族文化生态保护区 | 国家级 |\n| 知识库暂未收录 | 知识库暂未收录 |")
+    assert drop_placeholder_table(text) == text
+
+
+def test_constant_example_column_is_dropped_with_note():
+    """图2：「代表项目」列 8 行全是同一个项目 ⇒ 删列 + 表外说明（假数据比没数据更糟）。"""
+    rows = "\n".join(f"| 类别{i} | {i} | 藏族唐卡（郎卡杰唐卡） |" for i in range(1, 9))
+    text = ("| 类别 | 数量 | 代表项目 |\n|---|---|---|\n" + rows)
+    out = drop_constant_example_column(text)
+    assert "藏族唐卡" not in out, out
+    assert "代表项目" not in out.split("\n")[0], "表头里不能再有这一列"
+    assert "类别1" in out and "类别8" in out, out       # 其余列必须完整
+    assert "已整列移除" in out, out
+
+
+def test_varying_example_column_is_kept():
+    """各行代表项目不同 ⇒ 原样保留（本地实测的正常形态）。"""
+    text = ("| 类别 | 数量 | 代表项目 |\n|---|---|---|\n"
+            "| 传统技艺 | 38 | 蜀锦织造技艺 |\n"
+            "| 传统美术 | 25 | 藏族唐卡 |\n"
+            "| 传统音乐 | 23 | 川江号子 |")
+    assert drop_constant_example_column(text) == text
+
+
+def test_constant_non_example_column_is_kept():
+    """「级别」列全同是正常的（都是国家级），不能当错乱删掉。"""
+    text = ("| 名称 | 级别 | 数量 |\n|---|---|---|\n"
+            "| 甲 | 国家级 | 1 |\n| 乙 | 国家级 | 2 |\n| 丙 | 国家级 | 3 |")
+    assert drop_constant_example_column(text) == text

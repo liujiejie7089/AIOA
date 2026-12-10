@@ -36,7 +36,8 @@ from aios_ai.graph.answer_sanitize import (
     fix_headerless_tables, restore_markdown_structure,
     strip_internal_jargon, strip_internal_rules, strip_leading_narration,
     strip_delivery_meta, strip_process_recap, trim_truncated_tail,
-    drop_repeated_blocks)
+    drop_repeated_blocks, trim_dangling_sentence, drop_placeholder_table,
+    drop_constant_example_column)
 from aios_ai.graph.answer_quality import LiveQualitySieve, enforce, is_data_question
 from aios_ai.graph.dsml_sieve import DsmlThinkSieve, strip_dsml
 from aios_ai.guard import WallClock, check_text_len
@@ -2504,6 +2505,20 @@ async def finalize(state: dict) -> dict:
             logger.warning("run 收口时正文有重复块 ⇒ 已去重（%d → %d 字）",
                            len(content), len(_dedup))
             content = _dedup
+        # ⑤ 2026-12-10 用户三张线上截图暴露的三类确定性缺陷（提示词挡不住，只能出口清）：
+        #    · 截断残句「…其余七类合计仅占。」（快速模式到点，散文残句从来没被处理过）；
+        #    · 整张表都是「知识库暂未收录」⇒ 渲染成一张看起来有数据的表；
+        #    · 「代表项目」列全列同值 ⇒ 同一示例被复制到所有行，是**假数据**。
+        #    顺序：先修末尾残句，再删占位表，最后处理列（列处理要读完整表格）。
+        for _fn, _what in (
+                (trim_dangling_sentence, "截断残句"),
+                (drop_placeholder_table, "全占位表格"),
+                (drop_constant_example_column, "举例列全列同值")):
+            _out = _fn(content)
+            if _out != content:
+                logger.warning("run 收口时发现%s ⇒ 已清理（%d → %d 字）",
+                               _what, len(content), len(_out))
+                content = _out
 
     # 可观测性：一次工具都没调、却给出「正在查询」的承诺 —— 用户那边表现就是界面停住。
     # 兜底已在 agent 节点（_rescue_textual_calls），这里只负责在漏网时留下可查的日志，

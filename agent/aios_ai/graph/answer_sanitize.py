@@ -1634,3 +1634,213 @@ def drop_repeated_blocks(text: str, min_len: int = 40, ratio: float = 0.95) -> s
     if not dropped:
         return text
     return "".join(out).strip()
+
+
+# ---------------------------------------------------------------------------
+# 截断残句 / 占位表格 / 举例列重复（2026-12-10 用户三张线上截图）
+# ---------------------------------------------------------------------------
+# 三张截图分别暴露三个**确定性**缺陷，都不是提示词能挡住的：
+#
+#   图1「…其余七类合计仅占。」—— 快速模式 12s 到点截断，残句留在正文里。
+#       `trim_truncated_tail` 的注释明确写着「只碰表格，普通散文必须保留」，
+#       于是「句子说到一半」这条路径**从来没有被处理过**。
+#   图2 代表项目列 8 行全是「藏族唐卡（郎卡杰唐卡）」—— 那是**传统美术**那一行的值，
+#       被复制到了所有行。本地同问句 10 行各不相同，说明是模型在生成/补齐时的
+#       复制错误；`drop_repeated_blocks` 按**块**去重，表格是一整块，压根不会看单元格。
+#   图3 生态保护区整张表都是「知识库暂未收录」—— 模型按规则 4 逐维度标注缺失，
+#       于是把占位词渲染成了一张「看起来有数据」的表。
+
+# 悬空词：正常句子不会以这些词收尾（介词/动词/连词，后面必须有宾语）。
+_DANGLING_END_RE = re.compile(
+    r"(?:仅占|占|达|为|共|约|是|有|的|和|与|及|以及|其中|包括|含|至|到|比|较|即|如|"
+    r"以|按|被|把|将|对|从|向|给|让|使|合计|共计|总计|分别)$"
+)
+_CLAUSE_PUNCT_RE = re.compile(r"[，,。；;！？!?]")
+# 表格/列表/标题/图片行不参与残句判断（另有 trim_truncated_tail 等处理）。
+_STRUCTURAL_LINE_RE = re.compile(r"^\s*(?:[|\-*>]|#{1,6}\s|!\[|\d+[.、)]|\s*$)")
+# 占位词：模型按「缺失项怎么写」规则标注的缺失状态，以及常见的空值写法。
+_PLACEHOLDER_CELL_RE = re.compile(
+    r"^(?:知识库暂未收录|当前检索未返回相关内容|暂未收录|未收录|暂无|暂缺|缺失|"
+    r"无法提供|未提供|待补充|未知|—|--|－|-|无|N/A|n/a|null|None)$"
+)
+# 「举例列」表头：这一列的语义就是「每行各举一个不同的例子」，全列相同即为错乱。
+_EXAMPLE_HEADER_RE = re.compile(r"代表|示例|举例|范例|样例")
+
+
+def trim_dangling_sentence(text: str, max_rounds: int = 3) -> str:
+    """删掉末尾被墙钟截断的**悬空分句**（「…其余七类合计仅占。」）。
+
+    只删「最后一个分句以悬空词收尾」的情况，最多删 ``max_rounds`` 个分句，
+    删到不悬空就停 —— 刻意不做「末尾没句号就整段删」那种激进处理：
+    「达 56%（分母：已归类工坊 100 个）」虽然后面没句号，但它本身是完整的，
+    删掉等于把最有价值的数据一起丢掉。
+
+    表格行、列表项、标题、图片行一律不碰。
+    """
+    if not text:
+        return text
+    s = text.rstrip()
+    changed = False
+    for _ in range(max_rounds):
+        if not s:
+            break
+        last_line = s.split("\n")[-1]
+        if _STRUCTURAL_LINE_RE.match(last_line):
+            break                      # 结构性行：不是散文，交给别的清洗
+        marks = list(_CLAUSE_PUNCT_RE.finditer(s))
+        if not marks:
+            if _DANGLING_END_RE.search(s):
+                s, changed = "", True
+            break
+        cut = marks[-1].start()
+        tail = s[cut + 1:].strip()
+        if tail:
+            # 最后一个标点之后还有内容：只有它以悬空词收尾才删
+            if _DANGLING_END_RE.search(tail):
+                s, changed = s[:cut].rstrip(), True
+                continue
+            # 或者它是**列举片段**（「传统美术、民俗」）—— 顿号说明后面还有同类项没写完。
+            # 「达 56%（分母：已归类工坊 100 个）」不含顿号，是完整分句，必须保留。
+            if "、" in tail:
+                s, changed = s[:cut].rstrip(), True
+                continue
+            break
+        # 标点就是末尾：检查这一分句本身是否悬空
+        prev = marks[-2].end() if len(marks) >= 2 else 0
+        seg = s[prev:cut].strip()
+        if seg and _DANGLING_END_RE.search(seg):
+            s, changed = s[:prev].rstrip(), True
+            continue
+        # 末尾分句是**列举片段**（「传统美术、民俗，」）—— 顿号说明后面还有同类项没写完。
+        # 「成都、绵阳、宜宾三地合计 94 项。」虽然也含顿号，但它以句号收尾 ⇒ 上一条
+        # 分支已经把 cut 停在这里且它是**完整句**，故这一条只在「分句本身没写完」时生效：
+        # 判据是末尾标点不是句末标点（，、；），即句子还没收尾。
+        if seg and "、" in seg and s[cut] in "，,、；;":
+            s, changed = s[:prev].rstrip(), True
+            continue
+        # 以顿号收尾 = 列举没写完（「传统美术、」）
+        if s[cut] == "、":
+            s, changed = s[:cut].rstrip(), True
+            continue
+        break
+    if changed:
+        # 删掉悬空分句后末尾可能留下孤立的分句标点（「…100 个），」）⇒ 一并清掉
+        s = s.rstrip().rstrip("，,、；;").rstrip()
+    return s if changed else text
+
+
+def _split_table_rows(lines: list[str]) -> list[list[list[str]]]:
+    """把正文里的表格切成若干张，每张给「表头 + 数据行」的单元格二维数组。"""
+    tables: list[list[list[str]]] = []
+    cur: list[list[str]] = []
+    for line in lines:
+        st = line.strip()
+        if _is_table_row(st):
+            cells = [c.strip() for c in st.strip("|").split("|")]
+            if not _is_table_separator(st):
+                cur.append(cells)
+        else:
+            if cur:
+                tables.append(cur)
+                cur = []
+    if cur:
+        tables.append(cur)
+    return tables
+
+
+def drop_placeholder_table(text: str) -> str:
+    """整张表的数据行**全是占位词** ⇒ 删掉这张表（图3：生态保护区全是「知识库暂未收录」）。
+
+    保留表前的引导句与表后的说明；只删表格本身。判据刻意严：必须**每一行每一格**
+    都是占位词才删 —— 只要有一格是真数据，这张表就有价值。
+    """
+    if not text or "|" not in text:
+        return text
+    lines = text.split("\n")
+    out: list[str] = []
+    i = 0
+    dropped = 0
+    while i < len(lines):
+        if not _is_table_row(lines[i].strip()):
+            out.append(lines[i])
+            i += 1
+            continue
+        j = i
+        block: list[str] = []
+        while j < len(lines) and _is_table_row(lines[j].strip()):
+            block.append(lines[j])
+            j += 1
+        rows = [r for r in _split_table_rows(block)]
+        data_rows = [r for t in rows for r in t[1:]]      # 跳过表头
+        if data_rows and all(
+                cell and _PLACEHOLDER_CELL_RE.match(cell)
+                for row in data_rows for cell in row):
+            dropped += 1
+            i = j
+            continue
+        out.extend(block)
+        i = j
+    if not dropped:
+        return text
+    return "\n".join(out).strip()
+
+
+def drop_constant_example_column(text: str) -> str:
+    """「代表/示例」列**全列同值** ⇒ 删掉该列（图2：8 行代表项目全是「藏族唐卡」）。
+
+    这一列的语义就是「每行各举一个不同的例子」，全列相同只有一个解释：模型把某一行的
+    值复制到了所有行 —— 用户看到的是**假数据**，比没有这一列严重得多。
+
+    判据（三条同时满足才删，保守优先）：
+      1. 表头含 代表/示例/举例/范例/样例；
+      2. 数据行 ≥3 行，且该列所有值**完全相同**、非空、长度 ≥2；
+      3. 该列不是表格的最后一列时也不豁免 —— 位置不构成语义。
+    删列后在表外补一句说明，让用户知道「这一列没拿到可信数据」而不是以为本来就没有。
+    """
+    if not text or "|" not in text:
+        return text
+    lines = text.split("\n")
+    out: list[str] = []
+    i = 0
+    note = ""
+    while i < len(lines):
+        st = lines[i].strip()
+        if not _is_table_row(st):
+            out.append(lines[i])
+            i += 1
+            continue
+        j = i
+        block: list[str] = []
+        while j < len(lines) and _is_table_row(lines[j].strip()):
+            block.append(lines[j])
+            j += 1
+        rows = _split_table_rows(block)
+        header = rows[0][0] if rows and rows[0] else []
+        data = [r for t in rows for r in t[1:]]
+        drop_idx = -1
+        if header and len(data) >= 3:
+            for idx, name in enumerate(header):
+                if not _EXAMPLE_HEADER_RE.search(name or ""):
+                    continue
+                vals = [r[idx] for r in data if len(r) > idx and r[idx]]
+                if len(vals) == len(data) and len(set(vals)) == 1 and len(vals[0]) >= 2:
+                    drop_idx = idx
+                    break
+        if drop_idx < 0:
+            out.extend(block)
+            i = j
+            continue
+        for r_i, line in enumerate(block):
+            if _is_table_separator(line.strip()):
+                out.append(line)
+                continue
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            kept = [c for k, c in enumerate(cells) if k != drop_idx]
+            out.append("| " + " | ".join(kept) + " |")
+        if not note:
+            note = ("\n\n说明：原表的「%s」列各行取值完全相同，判定为生成错误（同一示例被"
+                    "复制到所有行），已整列移除以免误导。" % header[drop_idx])
+        i = j
+    if not note:
+        return text
+    return ("\n".join(out).rstrip() + note)

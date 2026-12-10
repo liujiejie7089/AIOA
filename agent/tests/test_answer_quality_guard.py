@@ -118,14 +118,26 @@ def test_table_denominator_does_not_exempt_conclusion_percentage():
     assert any(v["kind"] == "pct_without_denominator" for v in report["violations"])
 
 
-def test_missing_caliber_and_source_get_honest_note():
+def test_missing_caliber_and_source_are_recorded_but_not_appended():
+    """★ 2026-12-10 口径变更（用户截图「说明：本回答的数字未标注来源，仅供参考。」）：
+
+    这两条 NOTE 是**我们自己的代码**追加的，不是模型写的。用户 2026-12-09 就要求
+    「『本轮未完成』这类回答可以去掉」—— 把内部质检结果当正文给用户看，用户看到的是
+    「系统在解释它没干好」，比答案本身更碍眼。故改为**只记账、不改正文**：
+    report.applied 仍要能解释「本轮缺口径/缺来源」（可观测性不丢），正文逐字不变。
+    这不是放宽判据：violations 判定与 pct 删除逻辑一个字都没动。
+    """
     text = "全省共有 153 项，传统技艺 38 项。"
     fixed, report = enforce(text, data_question=True)
-    assert "未完整披露统计口径" in fixed
-    assert "未标注来源" in fixed
+    assert fixed == text, "正文必须逐字不变"
+    assert "未完整披露统计口径" not in fixed
+    assert "未标注来源" not in fixed
     assert "153" in fixed and "38" in fixed
     assert "missing_caliber" in report["applied"]
     assert "missing_source" in report["applied"]
+    # 违规仍要能查出来（判据没放宽）
+    assert any(v["kind"] == "missing_caliber" for v in report["violations"])
+    assert any(v["kind"] == "missing_source" for v in report["violations"])
 
 
 def test_caliber_stated_in_plain_words_is_recognized():
