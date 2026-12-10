@@ -1357,6 +1357,26 @@ async def agent(state: dict) -> dict:
         if not req.model_credential:
             provider = gateway.fast_provider(provider)
         provider = _dc_replace(provider, thinking_off=True)
+    # —— P4：深度模式两段式（2026-12-10）——
+    # 决策轮（rounds == 0）照常用推理模型：决定「查什么、怎么查」才是思考的价值所在。
+    # 工具结果已齐的轮次（rounds >= 1 且已有工具调用记录）改用**同厂非推理模型**写答案：
+    # 实测工坊分布一题 77.5s 里 69.8s 是最终轮思考（7338 字），内容是把工具结果逐行
+    # 重抄一遍再重新加总 —— 机械劳动，不是推理；且手算会出错（同一份数据快速模式算 34、
+    # 深度模式算 33）。hub 侧已对合计/代表项目做确定性纠偏，模型只需照抄。
+    # 开关 AIOS_DEEP_FINAL_FAST=0 回滚到「全程推理模型」。
+    # `not req.model_credential`：用户自带凭据时**不换模型**（换厂商/换 Key 都不是我们能定的）。
+    _final_fast_on = False
+    if (getattr(req, "thinking", None) is True
+            and rounds >= 1
+            and (state.get("tool_calls_log") or [])
+            and not req.model_credential
+            and bool(getattr(settings, "agent_deep_final_fast", True))):
+        _final_fast = gateway.fast_provider(provider)
+        if _final_fast.key != provider.key:
+            logger.info("run %s: 深度模式第 %d 轮（工具结果已齐）⇒ 换 %s 写答案，"
+                        "本轮不思考（决策轮已思考过）", req.run_id, rounds + 1, _final_fast.model)
+            provider = _dc_replace(_final_fast, thinking_off=True)
+            _final_fast_on = True
     api_key = provider.api_key()
     temperature = float(state.get("temperature") or 0.3)
     messages = list(state.get("messages") or [])
@@ -1379,15 +1399,17 @@ async def agent(state: dict) -> dict:
         limit = float(getattr(settings, "agent_deep_deadline_seconds", 0) or 0)
         deep_deadline = limit if limit > 0 else 0.0
         # 推理档位（提速旋钮）：**显式配了就下发**，不再要求模型配置里先声明该字段。
-        # ★ 2026-12-11 修正：旧条件 `and getattr(provider, "reasoning_effort", "")`
+        # ★ 2026-12-10 修正：旧条件 `and getattr(provider, "reasoning_effort", "")`
         #   让这个旋钮**恒为空转** —— Java 下发的 providers 里没有 reasoning_effort 字段，
         #   设了 env 也不生效。实测工坊分布一题 77.5s 里 69.8s 是最终轮思考（7338 字）。
         #   DeepSeek 官方文档明确支持 `reasoning_effort: low/high/max`，**默认 high**
         #   （https://api-docs.deepseek.com/guides/thinking_mode）⇒ 压到 low 是官方手段。
         #   其它厂商不认这个字段会 400，故由 `upstream._supports_reasoning_effort`
         #   按 base_url 收窄（与 `_thinking_off_params` 同一策略），不在这里判。
+        #   P4 两段式已换成非推理模型时**不下发**：它靠 thinking=disabled 关思考，
+        #   再叠一个 effort 档位没有意义，且非推理模型不一定认。
         _deep_eff = str(getattr(settings, "agent_deep_reasoning_effort", "") or "").strip()
-        if _deep_eff:
+        if _deep_eff and not _final_fast_on:
             provider = _dc_replace(provider, reasoning_effort=_deep_eff)
     if fast_mode:
         limit = float(getattr(settings, "agent_fast_deadline_seconds", 0) or 0)
@@ -2497,7 +2519,7 @@ async def finalize(state: dict) -> dict:
             logger.warning("run 收口时表格缺表头 ⇒ 已降级为列表（%d 行）",
                            len(content.split("\n")) - len(_fixed.split("\n")) + 1)
             content = _fixed
-        # ④ 跨轮重复块（2026-12-11 用户截图：同一段总结 + 10 条清单重复出现 3 次）。
+        # ④ 跨轮重复块（2026-12-10 用户截图：同一段总结 + 10 条清单重复出现 3 次）。
         #    根因是补齐轮把整篇答案重写一遍、content_parts 逐轮累加。前端 onCompleted
         #    会用完成帧的 content 覆盖流式累积值，所以这里去重能真正修好界面。
         _dedup = drop_repeated_blocks(content)

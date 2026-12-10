@@ -128,9 +128,14 @@ async def _fetch_search_page(base: str, path: str, area: str,
 #   3. **键里带 base_url**：租户级数据源覆盖（connector_tenant_access.config_json.baseUrl）
 #      不同租户指向不同库，混键会把 A 租户的数据回给 B 租户 —— 属于数据事故，不是性能问题。
 #
-# TTL 默认 120s：非遗名录类数据的更新频率以天计，2 分钟内复用不会产生「看到旧数据」的观感；
+# TTL 默认 900s（2026-12-10 由 120 上调）：非遗名录类数据的更新频率以天计，
+# 15 分钟内复用不会产生「看到旧数据」的观感；而实测冷启动一次 0.4~1.5s、命中 0.02s，
+# 120s 一过期就把整条链路重新拖回慢路径（一轮问答里同一接口被重复问很常见）。
+# 与 deploy/docker-compose.yml 的 `SCFY_CACHE_TTL: ${SCFY_CACHE_TTL:-900}` 保持一致 ——
+# 两处默认值漂移会让「本地快、生产慢」或反之，且都不报错。
 # 需要绝对实时时把 SCFY_CACHE_TTL 设 0 即整体关闭（回滚开关，无需改代码）。
-_CACHE_TTL = float(os.environ.get("SCFY_CACHE_TTL", "120") or 0)
+# ★ 不要写成空串：`float(os.environ.get(..., "900") or 0)` 遇空串会命中 `or 0` ⇒ 缓存静默关闭。
+_CACHE_TTL = float(os.environ.get("SCFY_CACHE_TTL", "900") or 0)
 _CACHE_MAX = int(os.environ.get("SCFY_CACHE_MAX", "512") or 512)
 _cache: "dict[str, tuple[float, dict]]" = {}
 _cache_stat = {"hit": 0, "miss": 0}
@@ -700,7 +705,7 @@ async def _hint_city_total(data: Any, kwargs: dict, base_override: "str | None")
     把该市州那一行和一句明确结论一起放进回包。参数描述挡不住的，回包数据能挡住。
     顺带做市州行去重（见 `_dedupe_city_rows`）。
 
-    ★ 2026-12-11 追加**省级口径**的合计纠偏：回包只有 21 行分市州明细、没有合计字段，
+    ★ 2026-12-10 追加**省级口径**的合计纠偏：回包只有 21 行分市州明细、没有合计字段，
     模型自己加总时两次给出 33 / 34 两个数。合计由这里确定性算好放进 `totals`，
     并在 `notice` 里要求直接引用、不要自己加总。
     """
@@ -714,7 +719,7 @@ async def _hint_city_total(data: Any, kwargs: dict, base_override: "str | None")
 
     name = str(kwargs.get("name") or "").strip()
     if not name or name == "四川省" or not isinstance(data, list) or len(data) < 2:
-        # —— 省级口径：确定性补合计（2026-12-11 真机）——
+        # —— 省级口径：确定性补合计（2026-12-10 真机）——
         # 真机实测：同一份 21 市州回包，快速模式答「全省共 34 人」、深度模式答「共 33 人」。
         # 根因是回包里**没有合计字段**，模型只能自己把 21 行加总，两次算得不一样
         # （深度模式还在思维链里逐行重抄了一遍再算）。合计是确定性计算，不该交给模型。

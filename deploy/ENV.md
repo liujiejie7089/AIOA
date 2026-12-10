@@ -107,12 +107,27 @@ cp deploy/.env.development .env      # 在 .env 里填真实密钥；.env 已被
 | `AIOS_DEEP_DEADLINE_SECONDS` | 深度思考软截止（秒）；到点停止生成并用快模型兜底，避免 120s 硬护栏报错 | `60` | `60`（想更快可设 `45`） | — |
 | `AIOS_DEEP_MAX_TOKENS` | 深度模式单轮生成上限 | `0`=不限 | `0`；**嫌慢就设 `2500~3500`** | 2026-12-10 新增 |
 | `AIOS_DEEP_MAX_TOOL_ROUNDS` | 深度模式工具轮上限 | `0`=沿用 4 轮 | `0`；**嫌慢就设 `2~3`** | 2026-12-10 新增 |
-| `AIOS_DEEP_REASONING_EFFORT` | 深度模式推理档位 | 空=不下发 | 空；可 `low`（仅模型声明了该字段才下发） | 2026-12-10 新增 |
+| `AIOS_DEEP_REASONING_EFFORT` | 深度模式推理档位 | **`low`** | `low`；要回滚到不压档位就显式设空 | 2026-12-10 新增，**默认改 low** |
+| `AIOS_DEEP_FINAL_FAST` | 深度模式两段式：决策轮用推理模型，工具结果已齐的轮次换同厂非推理模型写答案 | **`true`** | `true`；设 `0` 回滚到全程推理模型 | 2026-12-10 新增 |
 
-> **深度模式为什么慢**（2026-12-10 用户反馈）：它原先**三样都没有上限** —— max_tokens 不限、
-> 工具轮最多 4 轮、推理档位不下发，长尾会一直跑到 60s 软截止。上面三个旋钮默认值都是
-> 「不改变现状」，只有显式配置才生效，所以配之前/之后行为可随时回退。
-> 典型提速组合：`AIOS_DEEP_MAX_TOOL_ROUNDS=2` + `AIOS_DEEP_MAX_TOKENS=3000`
+> **深度模式为什么慢**（2026-12-10 实测，`scripts/_profile_answer_latency.py`）：
+> 工坊分布一题 **77.5s 里 69.8s 是最终轮思考**（7338 字思维链），内容是把工具结果
+> 逐行重抄一遍再重新加总 —— 那是机械劳动，不是推理；而且手算会出错（同一份数据
+> 快速模式答 34、深度模式答 33）。prepare 0.19s、MCP 握手 30~50ms、上游 20~400ms
+> 都不是瓶颈。
+>
+> 两个默认已开的提速项：
+> 1. **`AIOS_DEEP_REASONING_EFFORT=low`** —— DeepSeek 官方支持 `low/high/max` 且**默认
+>    high**（[官方文档](https://api-docs.deepseek.com/guides/thinking_mode)）。实测思维链
+>    7338 → 4512 字，最终轮 69.8s → 48s。
+>    ⚠️ 旧实现要求「模型配置里先声明 `reasoning_effort` 字段」才下发，而 Java 下发的
+>    providers 里没有该字段 ⇒ **旋钮恒空转**；已改为「显式配了就下发 + 按 base_url 收窄
+>    防不认该字段的网关 400」。
+> 2. **`AIOS_DEEP_FINAL_FAST=true`（两段式）** —— 决策轮（决定查什么、怎么查）保留推理
+>    模型；工具结果已齐的轮次换同厂非推理模型写答案。hub 侧已对合计、代表项目做确定性
+>    纠偏，模型只需照抄。用户自带凭据（`model_credential`）时**不换模型**。
+>
+> 还嫌慢可再叠：`AIOS_DEEP_MAX_TOOL_ROUNDS=2` + `AIOS_DEEP_MAX_TOKENS=3000`
 > + `AIOS_DEEP_DEADLINE_SECONDS=45`（**改完 `docker compose up -d agent` 即生效，不用重建镜像**）。
 | `PG_DSN` | agent 直连库（当前未用） | 空 | 空 | ★ |
 
@@ -274,7 +289,7 @@ cp deploy/.env.development .env      # 在 .env 里填真实密钥；.env 已被
 | `SCFY_SEARCH_MAX_PAGES` | 最多页数 | `4` | 覆盖 2000 条 |
 | `SCFY_SEARCH_BUDGET_MS` | 单次搜索预算 | `6000` | 超时返回部分并标 `truncated` |
 | `SCFY_SEARCH_MAX_RESULTS` | 返回候选上限 | `50` | Agent 再二次过滤到 10–20 |
-| `SCFY_CACHE_TTL` | 只读结果缓存 | `120` | 秒；设 0 关闭 |
+| `SCFY_CACHE_TTL` | 只读结果缓存 | **`900`** | 秒；设 0 关闭。2026-12-10 由 120 提到 900：非遗名录数据以**天**为单位更新，2 分钟 TTL 意味着用户隔 2 分钟再问就要重新冷启动（冷 0.4~1.5s vs 命中 0.02s） |
 | `SCFY_HTTP_TIMEOUT` | 上游单请求超时 | `8` | 秒 |
 | `AIOS_ICH_INDEX` | 本地非遗索引路径 | `/app/data/ich_index.sqlite3`（容器） | 由 `scripts/scfy_build_index.py` 生成；缺失时回退 hub |
 | `AIOS_ICH_INDEX_ENABLED` | 本地索引开关 | `true` | 设 `0` 强制走 hub 分页搜索 |

@@ -97,6 +97,14 @@ class Settings(BaseModel):
     agent_deep_max_tokens: int = Field(default=0, alias="AIOS_DEEP_MAX_TOKENS")
     agent_deep_max_tool_rounds: int = Field(default=0, alias="AIOS_DEEP_MAX_TOOL_ROUNDS")
     agent_deep_reasoning_effort: str = Field(default="", alias="AIOS_DEEP_REASONING_EFFORT")
+    # ★ 2026-12-10 P4：深度模式**两段式** —— 决策轮用推理模型，工具结果已齐的轮次
+    # 改用同厂非推理模型写答案。默认 True；设 0 回滚到「全程推理模型」。
+    #
+    # 实测依据（scripts/_profile_answer_latency.py）：工坊分布一题 77.5s 里 **69.8s 是
+    # 最终轮思考**（7338 字），内容是把工具结果逐行重抄一遍再重新加总 —— 那是机械劳动，
+    # 不是推理；而 hub 侧已对合计、代表项目做了确定性纠偏，模型只需照抄。
+    # 深度模式的「思考」价值在**决定查什么、怎么查**（决策轮），不在把数据抄成表格。
+    agent_deep_final_fast: bool = Field(default=True, alias="AIOS_DEEP_FINAL_FAST")
     # 快速模式最多允许几轮工具调用。
     # ★ 2026-12-09 由 1 改为 2：真机发现「1 轮」会让模型在第二轮**把工具调用写成正文**
     #   （它还想查一次），正文被抑制后只能再补一轮 —— 三轮里有一轮完全白烧。

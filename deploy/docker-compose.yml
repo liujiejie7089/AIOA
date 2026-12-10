@@ -373,14 +373,29 @@ services:
       # 深思考软截止：到点停止本轮生成、保留/快模型兜底已生成内容，
       # 避免模型长尾直接撞 120s 硬护栏后报「生成失败」。正常深度问答 30–51s 不受影响。
       AIOS_DEEP_DEADLINE_SECONDS: ${AIOS_DEEP_DEADLINE_SECONDS:-60}
-      # ---- 深度模式提速三旋钮（2026-12-10）----
-      # 默认值全部是「不改变现状」：0/空 = 不限/不下发，只有显式配置才生效。
+      # ---- 深度模式提速四旋钮（2026-12-10）----
+      # 前三个默认值是「不改变现状」：0/空 = 不限/不下发，只有显式配置才生效。
       #   MAX_TOKENS      0=不限；建议 2500~3500（深度模式原先无上限，长尾会跑到软截止）
       #   MAX_TOOL_ROUNDS 0=沿用 4 轮；建议 2~3（每轮都是「模型 + 工具」两段耗时）
-      #   REASONING_EFFORT 空=不下发；可填 low/medium/high（仅模型声明了该字段才下发）
+      #   REASONING_EFFORT 2026-12-10 起**默认 low**（见下方注释）
+      #   FINAL_FAST      两段式开关，默认 true（见下方注释）
       AIOS_DEEP_MAX_TOKENS: ${AIOS_DEEP_MAX_TOKENS:-0}
       AIOS_DEEP_MAX_TOOL_ROUNDS: ${AIOS_DEEP_MAX_TOOL_ROUNDS:-0}
-      AIOS_DEEP_REASONING_EFFORT: ${AIOS_DEEP_REASONING_EFFORT:-}
+      # ★ 2026-12-10 P1：由「空 = 不下发」改为**默认 low**。
+      #   实测（scripts/_profile_answer_latency.py）工坊分布一题 77.5s 里 69.8s 是最终轮
+      #   思考（7338 字）。DeepSeek 官方支持 reasoning_effort: low/high/max 且**默认 high**
+      #   （https://api-docs.deepseek.com/guides/thinking_mode）⇒ 压到 low 是官方提速手段。
+      #   实测 low：思维链 7338 → 4512 字，最终轮 69.8s → 48s。
+      #   ⚠️ 旧实现要求「模型配置里先声明 reasoning_effort 字段」才下发，而 Java 下发的
+      #   providers 里没有该字段 ⇒ 旋钮恒空转；已改为「显式配了就下发 + 按 base_url
+      #   收窄防不认该字段的网关 400」。要回滚到不压档位：显式设 AIOS_DEEP_REASONING_EFFORT=
+      AIOS_DEEP_REASONING_EFFORT: ${AIOS_DEEP_REASONING_EFFORT:-low}
+      # ★ 2026-12-10 P4：深度模式**两段式**。决策轮用推理模型（决定查什么、怎么查），
+      #   工具结果已齐的轮次改用同厂非推理模型写答案 —— 最终轮那几十秒思考的内容是
+      #   「把工具结果逐行重抄再重新加总」，是机械劳动不是推理，且手算会出错
+      #   （同一份数据快速模式算 34、深度模式算 33）。hub 侧已做确定性纠偏，模型只需照抄。
+      #   设 0 回滚到「全程推理模型」。
+      AIOS_DEEP_FINAL_FAST: ${AIOS_DEEP_FINAL_FAST:-true}
       AIOS_FAST_MAX_TOOL_ROUNDS: ${AIOS_FAST_MAX_TOOL_ROUNDS:-2}
       AIOS_FAST_MAX_TOKENS: ${AIOS_FAST_MAX_TOKENS:-1536}
       # 快速模式固定用哪个模型（留空 = 按路由自动选）。config.py 按 alias 读它，
@@ -557,7 +572,13 @@ services:
       SCFY_SEARCH_MAX_PAGES: ${SCFY_SEARCH_MAX_PAGES:-4}
       SCFY_SEARCH_BUDGET_MS: ${SCFY_SEARCH_BUDGET_MS:-6000}
       SCFY_SEARCH_MAX_RESULTS: ${SCFY_SEARCH_MAX_RESULTS:-50}
-      SCFY_CACHE_TTL: ${SCFY_CACHE_TTL:-120}
+      # ★ 2026-12-10 P3：由 120 提到 900。非遗名录类数据以**天**为更新单位，
+      #   2 分钟的 TTL 意味着用户隔 2 分钟再问一次就要重新冷启动（实测冷启动 0.4~1.5s，
+      #   命中缓存只要 0.02s）；15 分钟内复用不会产生「看到旧数据」的观感。
+      #   需要绝对实时时设 0 即整体关闭（回滚开关，无需改代码）。
+      #   ⚠️ 不能写成 `${VAR:-}` 空串：代码是 `float(os.environ.get(...) or 0)`，
+      #   空串会命中 `or 0` ⇒ 缓存被**静默关闭**。
+      SCFY_CACHE_TTL: ${SCFY_CACHE_TTL:-900}
       SCFY_HTTP_TIMEOUT: ${SCFY_HTTP_TIMEOUT:-8}
     volumes:
       # 宿主目录不存在时 Docker 会**静默建空目录** ⇒ 表现为「wecom-cli 未安装」，不会报错。
