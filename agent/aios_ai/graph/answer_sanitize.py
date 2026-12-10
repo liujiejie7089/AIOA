@@ -61,6 +61,8 @@ _FIELD_TALK_RE = re.compile(
     # 只删掉带英文标识符的那半句会留下「该字段内容仅为保护区名称本身」这种残句。
     r"|[该此这](?:字段|键名?|参数|属性)"
     r"|(?:字段|参数)(?:内容|值|返回|为空|缺失|未提供)"
+    # 「简介列内容取自名录登记字段」—— 没有英文标识符，靠「取自/来自 + 字段」认。
+    r"|(?:取自|来自|源自|读取|引用)[^，。；\n]{0,12}(?:字段|接口)"
 )
 
 # 「口径提示」统一改成「提示」（2026-12-10 用户口径）。
@@ -1386,6 +1388,57 @@ def _is_table_row(line: str) -> bool:
     """是否为 Markdown 表格行（以 ``|`` 开头且至少两列）。"""
     s = line.strip()
     return s.startswith("|") and s.count("|") >= 2
+
+
+# —— 压扁表格还原（2026-12-10 用户截图，正文表格渲染不出来）——
+# 真机形态：`| 名称 | 级别 | 简介 ||---|---||---|---|| 羌族文化生态保护区 | 国家级 | …`
+# 换行丢失后，行尾 `|` 与下一行行首 `|` 贴在一起变成 `||`；分隔线还可能被补了两次
+# （`fix_headerless_tables` 在流式分片边界上重复补）。前端按**行**解析表格，
+# 压成一行就整段当纯文本显示 ⇒ 用户看到一屏竖线。
+#
+# 修复是确定性的：`||` ⇒ `|\n|`（表格行必以 `|` 开头结尾，相邻两行之间必然出现 `||`），
+# 外加「行尾 `|` 后紧跟一段长文字」也补换行（表格尾部接正文的情况）。
+_DUP_SEP_RE = re.compile(
+    r"(\|[\s:]*-{2,}[\s:|-]*\|)[ \t]*(\|[\s:]*-{2,}[\s:|-]*\|)")
+_TAIL_AFTER_PIPE_RE = re.compile(r"\|(?=[^\s|][^|]{3,})")
+
+
+def repair_flattened_tables(text: str) -> str:
+    """把压扁成一行（含 ``||`` 行边界）的表格还原成多行，使前端能正常渲染。
+
+    只处理**含分隔线**且**含 ``||``** 的行 —— 正常表格与普通文本逐字不变，
+    绝不会把 ``a || b`` 这类与表格无关的写法拆开。
+    """
+    if not text or "||" not in text or not _HAS_TABLE_SEP_RE.search(text):
+        return text
+    lines = text.split("\n")
+    out: list[str] = []
+    for line in lines:
+        if "||" in line and _has_table_separator(line):
+            # ★ 顺序不能反：必须**先拆行**再去重分隔线。反过来做的话，
+            #   去重正则会把两组分隔线之间的 `||` 一起吃掉，导致分隔线与第一行数据粘在一起
+            #   （首版实现实测：`|---|---| 羌族文化生态保护区 | 国家级 | …`）。
+            line = line.replace("||", "|\n|")
+            sub: list[str] = []
+            for s in line.split("\n"):
+                if sub and _is_table_separator(sub[-1]) and _is_table_separator(s):
+                    continue                      # 相邻的重复分隔线只留一行
+                sub.append(s)
+            line = "\n".join(sub)
+            line = _TAIL_AFTER_PIPE_RE.sub("|\n", line)
+            # 分隔线列数必须与表头一致：截图中分隔线只有 2 列、表头 3 列
+            # （`fix_headerless_tables` 按流式分片补的，列数对不上），前端会渲染失败。
+            rows = line.split("\n")
+            for idx, row in enumerate(rows):
+                if _is_table_separator(row) and idx > 0:
+                    head_cols = rows[idx - 1].count("|") - 1
+                    sep_cols = row.count("|") - 1
+                    if 0 < sep_cols < head_cols:
+                        rows[idx] = "|" + "---|" * head_cols
+                    break
+            line = "\n".join(rows)
+        out.append(line)
+    return "\n".join(out)
 
 
 # —— 跨问题措辞清洗（2026-12-10 用户截图）——

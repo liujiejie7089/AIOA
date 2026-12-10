@@ -525,3 +525,49 @@ def test_pure_table_row_keeps_nothing():
     """纯表格行（最后一个竖线后面没有中文）不留残片。"""
     out = drop_think_tables("| 市州 | 数量 ||---|---|| 成都市 | 58 || 自贡市 | 21 |")
     assert out.strip() == "", out
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-10 用户截图：正文表格压扁成一行（前端渲染不出来）
+# ---------------------------------------------------------------------------
+from aios_ai.graph.answer_sanitize import repair_flattened_tables  # noqa: E402
+
+# 截图原文：表头 + 两组分隔线 + 7 行数据，全部挤在一行，末尾还紧跟一句正文
+SCREENSHOT = ("| 名称 | 级别 | 简介 ||---|---||---|---|| 羌族文化生态保护区 | 国家级 | "
+              "羌族文化生态保护区 || 嘉绒文化生态保护实验区 | 省级 | 嘉绒文化生态保护实验区 || "
+              "白马文化生态保护实验区 | 省级 | 白马文化生态保护实验区 |总数：7 个（国家级 1 个、省级 6 个）。")
+
+
+def test_flattened_body_table_is_restored_to_rows():
+    out = repair_flattened_tables(SCREENSHOT)
+    lines = out.split("\n")
+    # 表头 / 分隔线 / 数据行必须各占一行
+    assert lines[0].strip().startswith("| 名称 |"), lines[0]
+    assert "---" in lines[1] and lines[1].strip().startswith("|"), lines[1]
+    assert any("羌族文化生态保护区" in ln for ln in lines[2:]), out
+    # 重复补的分隔线要去掉（只留一组）
+    assert out.count("---") <= 3, out
+    # 表格尾部紧跟的正文必须另起一行，不能粘在最后一行表格上
+    assert "总数：7 个" in out
+    assert not any("总数：7 个" in ln and ln.strip().startswith("| 白马") for ln in lines), out
+
+
+def test_normal_table_is_never_touched():
+    for text in (
+        "| 名称 | 级别 |\n|---|---|\n| 羌族文化生态保护区 | 国家级 |",
+        "逻辑或写作 a || b，不该被拆开。",
+        "普通正文，没有表格。",
+    ):
+        assert repair_flattened_tables(text) == text, text
+
+
+def test_field_talk_without_english_identifier_is_caught():
+    """「简介列内容取自名录登记字段」—— 无英文标识符，靠「取自 + 字段」认。"""
+    out = strip_internal_jargon("简介列内容取自名录登记字段，未收录实质性介绍文字。")
+    assert "取自名录登记字段" not in out, out
+
+
+def test_business_sentence_with_quzhi_is_kept():
+    """「取自」但后面不是字段/接口 ⇒ 业务表述，保留。"""
+    text = "这些数据取自四川省文化和旅游厅的公开名录。"
+    assert strip_internal_jargon(text) == text, text

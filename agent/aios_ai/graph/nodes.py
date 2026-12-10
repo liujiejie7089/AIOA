@@ -38,7 +38,7 @@ from aios_ai.graph.answer_sanitize import (
     strip_delivery_meta, strip_process_recap, trim_truncated_tail,
     drop_repeated_blocks, trim_dangling_sentence, drop_placeholder_table,
     drop_constant_example_column, drop_multi_question_preamble,
-    normalize_caliber_heading)
+    normalize_caliber_heading, repair_flattened_tables)
 from aios_ai.graph.answer_quality import LiveQualitySieve, enforce, is_data_question
 from aios_ai.graph.dsml_sieve import DsmlThinkSieve, strip_dsml
 from aios_ai.guard import WallClock, check_text_len
@@ -2543,7 +2543,11 @@ async def finalize(state: dict) -> dict:
                 (drop_multi_question_preamble, "跨问题措辞"),
                 # ⑦ 2026-12-10 用户口径：「口径提示」统一改「提示」，并删掉内容为空的提示节
                 #    （字段口径清洗会把整句删掉，留个空标题更难看）。
-                (normalize_caliber_heading, "口径提示标题")):
+                (normalize_caliber_heading, "口径提示标题"),
+                # ⑧ 2026-12-10 用户截图：正文表格换行丢失（`||---|---||`）⇒ 前端按行解析
+                #    失败，整段当纯文本显示成一屏竖线。出口确定性还原成多行。
+                #    ★ 放在最后：前面的清洗可能删行/改行，先还原再删会漏掉表格片段。
+                (repair_flattened_tables, "压扁表格")):
             _out = _fn(content)
             if _out != content:
                 logger.warning("run 收口时发现%s ⇒ 已清理（%d → %d 字）",
