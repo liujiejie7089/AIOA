@@ -39,6 +39,68 @@ def test_percentage_with_denominator_is_kept():
     assert not any(v["kind"] == "pct_without_denominator" for v in report["violations"])
 
 
+def test_inline_denominator_written_as_zhan_province_n_is_kept():
+    """2026-12-10 真机（关闭思考的深度模式）：分母写成「占全省 532 家的」被误判成没分母，
+    结果正文出现「占全省 532 家的 」这种断句（百分比被删、括号里只剩「与」）。
+
+    分母就在同一分句里，只是措辞不是「共 N 家 / 总数 N / 已归类」—— 判据必须按中文
+    习惯认「占……N 家」这种写法，否则有分母的百分比也会被当成无分母删掉。
+    """
+    text = ("「传统技艺 + 传统手工技艺」共 362 家，占全省 532 家的 68.0%"
+            "（合并前分别为 67.3% 与 0.8%）。")
+    fixed, report = enforce(text, data_question=True)
+    assert "68.0%" in fixed and "67.3%" in fixed and "0.8%" in fixed
+    assert "占全省 532 家的 68.0%" in fixed
+    assert not any(v["kind"] == "pct_without_denominator" for v in report["violations"])
+
+
+def test_total_word_denominator_is_kept():
+    """「合计 N 家」也是分母写法，不能被漏判。"""
+    text = "已标注销售形式合计 492 家，占全省 532 家的 92.5%。"
+    fixed, _ = enforce(text, data_question=True)
+    assert "92.5%" in fixed
+
+
+def test_percentage_without_any_base_is_still_removed_after_relaxing():
+    """放宽判据不能把「占比 45.9%」也放进来 —— 那才是要删的形态。"""
+    text = "传统技艺类占比45.9%，是数量最多的一类。"
+    fixed, report = enforce(text, data_question=True)
+    assert "%" not in fixed
+    assert report["applied"].count("pct_without_denominator") == 1
+
+
+def test_bold_denominator_is_recognized():
+    """真机（2026-12-10 深度模式）：分母写成「合计 **362 家**（占比 68.0%）」，
+    粗体星号夹在数字与量词之间，判据必须容忍 markdown 强调符 ——
+    否则「加粗的总数」等于没写分母，百分比会被删成「家（）」。"""
+    text = "「传统技艺 + 传统手工技艺」合计 **362 家**（占比 68.0%）。"
+    fixed, report = enforce(text, data_question=True)
+    assert "68.0%" in fixed
+    assert "**362 家**" in fixed
+    assert not any(v["kind"] == "pct_without_denominator" for v in report["violations"])
+
+
+def test_orphan_percent_paren_is_removed_after_deletion():
+    """删掉百分比后括号里会剩「占比 」这种残骸，必须连括号一起清掉。"""
+    fixed, _ = enforce("某类工坊（占比 68.0%），另有其他。", data_question=True)
+    assert "（" not in fixed and "占比" not in fixed
+    assert "某类工坊" in fixed
+
+
+def test_percent_only_paren_is_removed_with_the_percentage():
+    """括号只用来装百分比时，删数必须连括号一起删。
+
+    真机（2026-12-10）连踩两次：先是「（占比 ）」，补了措辞词表后又出现「（合计 ）」——
+    猜残骸措辞永远补不全，判据必须是「括号里含 % 就整块删」。
+    """
+    for text in ("某类工坊（占比 68.0%）。",
+                 "某类工坊（合计 68.0%）。",
+                 "某类工坊（合并前分别为 67.3% 与 0.8%）。"):
+        fixed, _ = enforce(text, data_question=True)
+        assert "（" not in fixed and "(" not in fixed, fixed
+        assert "某类工坊" in fixed
+
+
 def test_table_header_denominator_counts_as_same_clause():
     text = "| 门类 | 数量 | 占比（分母=207项） |\n| 传统技艺 | 95 | 45.9% |"
     fixed, report = enforce(text, data_question=True)
