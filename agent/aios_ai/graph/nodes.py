@@ -150,6 +150,179 @@ def _has_data_table(text: str) -> bool:
     return rows >= 2   # 表头 + 至少 1 行数据
 
 
+# ---------------------------------------------------------------------------
+# 时限到点 + 正文零产出 + 快模型救援也失败时的兜底摘要（2026-12-11 用户要求）
+# ---------------------------------------------------------------------------
+# 生产真机 run_20261211001529_269157：深度模式 74s 到硬上限，正文零产出，
+# 用户只拿到「本次思考已达到时限，没有产出可用内容。请重试，或改用快速模式。」
+# —— 可工具数据其实**已经取到了**，等一分多钟只换来一句道歉。
+#
+# 三条硬约束：
+#   ① 不编造：表格里每个字都必须来自工具真实返回的字段，不推算、不估算、不补合计/占比；
+#   ② 不外泄内部口径：不出现工具名、字段名、JSON 报文；
+#   ③ 解析不了就退化：只报「已取到 N 个结果」，绝不把原始 JSON 甩给用户。
+_DIGEST_MAX_ROWS = 10        # 数据行上限（兜底是「让用户看到取到了什么」，不是倒全量）
+_DIGEST_MAX_COLS = 6         # 列上限（宽表在手机端横向溢出，且兜底不该是全字段 dump）
+_DIGEST_CELL_MAX = 60        # 单元格字数上限
+
+# 内部键：绝不进表头。真实 scfy 返回的行是 {kind, fields, source} 三层，
+# 扁平行里也可能混进 tool/mode/query 这类取数口径。
+_DIGEST_INTERNAL_KEYS = frozenset({
+    "kind", "fields", "source", "tool", "mode", "query", "ok", "error",
+    "warnings", "notice", "label", "results", "data",
+})
+_DIGEST_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+# 纯英文标识符（snake_case / camelCase / 单个英文词）⇒ 视为内部字段名，不当表头。
+_DIGEST_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _digest_cell(v) -> str:
+    """把一个字段值转成单元格文本：逐字保留，不做任何加工。"""
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "是" if v else "否"
+    if isinstance(v, (int, float)):
+        return str(v)
+    if isinstance(v, str):
+        s = v.strip()
+    else:
+        # 嵌套结构不展开（展开就等于把内部结构甩给用户）
+        s = ""
+    s = s.replace("|", "／").replace("\n", " ")
+    return s if len(s) <= _DIGEST_CELL_MAX else s[:_DIGEST_CELL_MAX] + "…"
+
+
+def _digest_flatten_row(row) -> dict:
+    """把一行归一成「展示列名 → 值」，并剔除内部键。
+
+    ★ 真实形态（2026-12-11 临时 dump 抓到）：`results` 元素是三层 ——
+        {'kind': 'countAndCategory/pieChartList',
+         'fields': {'num': 2, 'project_type': '传统体育、游艺、杂技'},
+         'source': {'kind': 'scfy', 'label': '四川非遗数据库（scfy）'}}
+    业务值在 `fields` 里；首版把整行当扁平行，渲染出 `| kind | fields | source |`，
+    用户直接看到内部标识 ⇒ 这里先展平 `fields`，再剔除内部键。
+    """
+    if not isinstance(row, dict):
+        return {}
+    inner = row.get("fields")
+    base = inner if isinstance(inner, dict) else row
+    return {str(k): v for k, v in base.items()
+            if str(k) not in _DIGEST_INTERNAL_KEYS}
+
+
+def _digest_rows_from_data(data) -> list[dict]:
+    """从工具返回的 data 里取出「可渲染成表的行」。认不出来的形态返回空表。"""
+    if isinstance(data, list):
+        rows = data
+    elif isinstance(data, dict):
+        rows = data.get("results")
+    else:
+        return []
+    if not isinstance(rows, list):
+        return []
+    out = []
+    for r in rows:
+        flat = _digest_flatten_row(r)
+        if flat:
+            out.append(flat)
+    return out
+
+
+def _digest_columns_are_safe(rows: list[dict]) -> list[str]:
+    """列名必须**全部**是中文业务列才渲染；只要有一个像内部字段名就整表放弃。
+
+    真实 scfy 的列名是 `num` / `project_type` —— 渲染出去等于把接口口径甩给用户。
+    ★ 不做「挑中文列渲染」：那会产出半真半假的表，比不渲染更糟。
+    返回安全列名列表；不安全返回空列表。
+    """
+    cols: list[str] = []
+    for r in rows:
+        for k in r.keys():
+            if k not in cols:
+                cols.append(k)
+    if not cols:
+        return []
+    for c in cols:
+        if not _DIGEST_CJK_RE.search(c) and _DIGEST_IDENT_RE.match(c):
+            return []          # 纯英文标识符 ⇒ 内部字段名，整表不渲染
+    return cols[:_DIGEST_MAX_COLS]
+
+
+def _tool_digest_markdown(messages, mode_label: str) -> str:
+    """把已取到的工具结果整理成可读的兜底正文。**拿不到可用数据就返回空串**。
+
+    返回空串时调用方仍走原来的道歉文案 —— 宁可道歉，也不给用户一堆看不懂的东西。
+    """
+    if not messages:
+        return ""
+    tables: list[str] = []
+    ok_count = 0
+    row_total = 0          # 已取到的**数据行**总数（退化文案优先报它，对用户更有意义）
+    for m in messages:
+        if not isinstance(m, dict) or m.get("role") != "tool":
+            continue
+        try:
+            payload = json.loads(m.get("content") or "")
+        except Exception:
+            continue                      # content 不是合法 JSON ⇒ 跳过，不让兜底本身抛异常
+        if not isinstance(payload, dict) or not payload.get("ok"):
+            continue                      # ok=False 只是失败回注，不算「已取到数据」
+        data = payload.get("data")
+        if data in (None, "", [], {}):
+            continue
+        # ★ 明确是「查无数据」的形态（results 是空数组 / data 本身是空数组）不算
+        #   「已取到数据」—— 那只是工具如实回答「没有」，报「已取得 1 个结果」会误导。
+        #   认不出形态（dict 里没有 results 键）则算有内容，走下面的「无法直接展示」。
+        if isinstance(data, list) and not data:
+            continue
+        if isinstance(data, dict) and isinstance(data.get("results"), list) \
+                and not data.get("results"):
+            continue
+        ok_count += 1
+        rows = _digest_rows_from_data(data)
+        if not rows:
+            continue
+        row_total += len(rows)
+        # ★ 列名必须全部是中文业务列才渲染；含内部字段名（num / project_type）
+        #   就整表放弃 —— 宁可只报条数，也不把接口口径当表头甩给用户。
+        cols = _digest_columns_are_safe(rows)
+        if not cols:
+            continue
+        head = "| " + " | ".join(cols) + " |"
+        sep = "|" + "|".join(["---"] * len(cols)) + "|"
+        body = []
+        for r in rows[:_DIGEST_MAX_ROWS]:
+            body.append("| " + " | ".join(_digest_cell(r.get(c)) for c in cols) + " |")
+        block = "\n".join([head, sep] + body)
+        if len(rows) > _DIGEST_MAX_ROWS:
+            block += f"\n\n（共 {len(rows)} 条，以上为前 {_DIGEST_MAX_ROWS} 条）"
+        tables.append(block)
+
+    if not tables and not ok_count:
+        return ""
+    # ★ 引导语按「有没有表格」分两套：说「以下是原始结果」却没给结果，是自相矛盾。
+    if tables:
+        parts = [f"本次{_digest_mode_text(mode_label)}已到时限，答案没来得及整理完，"
+                 f"但数据已经取到，以下为已取到的数据："]
+        parts.append("\n\n".join(tables))
+    else:
+        parts = [f"本次{_digest_mode_text(mode_label)}已到时限，答案没来得及整理完，但数据已经取到。"]
+        # 认不出形态 / 列名是内部字段名 ⇒ 只报条数，绝不甩原始 JSON。
+        # ★ 优先报**数据条数**（对用户有意义），拿不到行数才退到「几个工具结果」。
+        if row_total:
+            parts.append(f"已取到 {row_total} 条数据，但结果结构无法直接展示，请重试。")
+        else:
+            parts.append(f"已取得 {ok_count} 个工具结果，但结果结构无法直接展示，请重试。")
+    return "\n\n".join(parts).strip()
+
+
+def _digest_mode_text(mode_label: str) -> str:
+    """`mode_label` 传进来的是「深度模式 / 快速模式」，直接用；异常值兜底成「本次」。"""
+    s = str(mode_label or "").strip()
+    return s if s.endswith("模式") else "本次"
+
+
 def _has_header_only_table(text: str) -> bool:
     """文本里是否存在「只有表头 + 分隔行、零数据行」的表格。
 
@@ -1871,7 +2044,25 @@ async def agent(state: dict) -> dict:
                 if not _kept or (len(_kept) < 10 and _kept[-1] not in "。！？!?."):
                     _has_imgs = bool(state.get("tool_image_urls")) and bool(
                         _IMAGE_INTENT_RE.search(req.text or ""))
-                    if _has_imgs:
+                    # ★ 2026-12-11 用户要求：别让用户等一分多钟只拿到一句道歉。
+                    #   生产真机 run_20261211001529_269157 等了 74s 拿到
+                    #   「本次思考已达到时限，没有产出可用内容」—— 可工具数据**已经取到了**。
+                    #   这里在道歉之前先把已取到的工具结果整理出来（不编造、不外泄内部口径、
+                    #   解析不了就只报条数）；拿不到可用数据才退回原来的道歉文案。
+                    _digest = ""
+                    if not _has_imgs:
+                        try:
+                            _digest = _tool_digest_markdown(
+                                messages, "快速模式" if fast_truncated else "深度模式")
+                        except Exception as exc:      # noqa: BLE001
+                            logger.warning("run %s: 工具结果兜底摘要失败：%s",
+                                           req.run_id, str(exc)[:200])
+                            _digest = ""
+                    if _digest:
+                        logger.info("run %s: 时限无正文 ⇒ 用已取到的工具结果兜底（%d 字）",
+                                    req.run_id, len(_digest))
+                        _fallback = _digest
+                    elif _has_imgs:
                         _fallback = "已取到以下相关图片："
                     elif fast_truncated:
                         _fallback = ("本次生成被时限中断，没有产出可用内容。"
