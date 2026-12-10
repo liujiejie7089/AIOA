@@ -1945,6 +1945,11 @@ _PLACEHOLDER_CELL_RE = re.compile(
 )
 # 「举例列」表头：这一列的语义就是「每行各举一个不同的例子」，全列相同即为错乱。
 _EXAMPLE_HEADER_RE = re.compile(r"代表|示例|举例|范例|样例")
+# 收口时由 nodes.py 追加的截断标注（快速模式 / 深度模式各一句）。
+# 它们**不是模型写的句子**，残句判断必须跳过它们去看真正的最后一行散文 ——
+# 否则「（回答已简化）」这行会被当成正文末行，判据全跑在它上面。
+_TRUNCATION_NOTE_RE = re.compile(
+    r"^（(?:回答已简化|已到思考时限，以下为已生成内容)）$")
 
 
 def trim_dangling_sentence(text: str, max_rounds: int = 3) -> str:
@@ -1956,57 +1961,94 @@ def trim_dangling_sentence(text: str, max_rounds: int = 3) -> str:
     删掉等于把最有价值的数据一起丢掉。
 
     表格行、列表项、标题、图片行一律不碰。
+
+    ★ 2026-12-10 重大修正（用户手机端截图「关闭思考 → 回答已简化 + 生成不完整」）：
+      旧实现在**整篇文本**里找最后一个分句标点（``_CLAUSE_PUNCT_RE.finditer(s)``），
+      于是「最后一个标点之后的 tail」可能**横跨整张表格 + 截断标注**。
+      只要 tail 里出现一个顿号（表格里「传统体育、游艺与杂技」这种类别名很常见），
+      就命中「列举没写完」判据 ⇒ ``s = s[:cut]`` 把**整张表连同标注一起删掉**。
+      实测 240 字 → 59 字；线上真机 2338 字 → 76 字（只剩一句「下表为第 1 页 100 条」）。
+      而这个灾难**只在有截断标注时发生**：没有标注时末行是表格行，
+      ``_STRUCTURAL_LINE_RE`` 会直接 break，判据根本跑不到。
+      —— 也就是说「回答已简化」这行字，正是把整张表删掉的那个开关。
+
+      现在：**只在最后一行散文内部**找分句边界，绝不跨行、绝不跨表格。
     """
     if not text:
         return text
     s = text.rstrip()
+    if not s:
+        return text
+    lines = s.split("\n")
+
+    # 1) 从末尾往上跳过空行与我们自己追加的截断标注，定位「真正的最后一行」。
+    idx = len(lines) - 1
+    while idx >= 0:
+        _cur = lines[idx].strip()
+        if not _cur or _TRUNCATION_NOTE_RE.match(_cur):
+            idx -= 1
+            continue
+        break
+    if idx < 0:
+        return text
+    # 结构性行（表格/列表/标题/图片/空行）：不是散文，交给别的清洗处理。
+    if _STRUCTURAL_LINE_RE.match(lines[idx]):
+        return text
+
+    # 2) 分句边界只在**这一行里**找 —— 跨行/跨表格一律不删。
+    seg = lines[idx].rstrip()
     changed = False
     for _ in range(max_rounds):
-        if not s:
+        if not seg:
             break
-        last_line = s.split("\n")[-1]
-        if _STRUCTURAL_LINE_RE.match(last_line):
-            break                      # 结构性行：不是散文，交给别的清洗
-        marks = list(_CLAUSE_PUNCT_RE.finditer(s))
+        marks = list(_CLAUSE_PUNCT_RE.finditer(seg))
         if not marks:
-            if _DANGLING_END_RE.search(s):
-                s, changed = "", True
+            if _DANGLING_END_RE.search(seg):
+                seg, changed = "", True
             break
         cut = marks[-1].start()
-        tail = s[cut + 1:].strip()
+        tail = seg[cut + 1:].strip()
         if tail:
             # 最后一个标点之后还有内容：只有它以悬空词收尾才删
             if _DANGLING_END_RE.search(tail):
-                s, changed = s[:cut].rstrip(), True
+                seg, changed = seg[:cut].rstrip(), True
                 continue
             # 或者它是**列举片段**（「传统美术、民俗」）—— 顿号说明后面还有同类项没写完。
             # 「达 56%（分母：已归类工坊 100 个）」不含顿号，是完整分句，必须保留。
             if "、" in tail:
-                s, changed = s[:cut].rstrip(), True
+                seg, changed = seg[:cut].rstrip(), True
                 continue
             break
         # 标点就是末尾：检查这一分句本身是否悬空
         prev = marks[-2].end() if len(marks) >= 2 else 0
-        seg = s[prev:cut].strip()
-        if seg and _DANGLING_END_RE.search(seg):
-            s, changed = s[:prev].rstrip(), True
+        piece = seg[prev:cut].strip()
+        if piece and _DANGLING_END_RE.search(piece):
+            seg, changed = seg[:prev].rstrip(), True
             continue
         # 末尾分句是**列举片段**（「传统美术、民俗，」）—— 顿号说明后面还有同类项没写完。
         # 「成都、绵阳、宜宾三地合计 94 项。」虽然也含顿号，但它以句号收尾 ⇒ 上一条
         # 分支已经把 cut 停在这里且它是**完整句**，故这一条只在「分句本身没写完」时生效：
         # 判据是末尾标点不是句末标点（，、；），即句子还没收尾。
-        if seg and "、" in seg and s[cut] in "，,、；;":
-            s, changed = s[:prev].rstrip(), True
+        if piece and "、" in piece and seg[cut] in "，,、；;":
+            seg, changed = seg[:prev].rstrip(), True
             continue
         # 以顿号收尾 = 列举没写完（「传统美术、」）
-        if s[cut] == "、":
-            s, changed = s[:cut].rstrip(), True
+        if seg[cut] == "、":
+            seg, changed = seg[:cut].rstrip(), True
             continue
         break
-    if changed:
-        # 删掉悬空分句后末尾可能留下孤立的分句标点（「…100 个），」）⇒ 一并清掉
-        s = s.rstrip().rstrip("，,、；;").rstrip()
-    return s if changed else text
+    if not changed:
+        return text
+    # 删掉悬空分句后末尾可能留下孤立的分句标点（「…100 个），」）⇒ 一并清掉
+    seg = seg.rstrip().rstrip("，,、；;").rstrip()
+
+    head = lines[:idx]
+    tail_lines = lines[idx + 1:]
+    if not seg:
+        # 整行都被删掉了：连同它前面的空行一起去掉，避免在标注前留一段空白
+        while head and not head[-1].strip():
+            head.pop()
+    return "\n".join(head + ([seg] if seg else []) + tail_lines)
 
 
 def _split_table_rows(lines: list[str]) -> list[list[list[str]]]:

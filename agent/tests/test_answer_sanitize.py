@@ -220,6 +220,45 @@ def test_dangling_sentence_from_wall_clock_truncation_is_removed():
     assert "56%" in out and "100 个" in out, out
 
 
+def test_truncation_note_does_not_swallow_the_table():
+    """★ 2026-12-10 手机端「关闭思考 → 回答已简化 + 生成不完整」的根因回归。
+
+    旧实现在**整篇**里找最后一个分句标点，tail 横跨整张表 + 截断标注；
+    tail 里只要有一个顿号（类别名「传统体育、游艺与杂技」很常见）就命中
+    「列举没写完」判据 ⇒ 把整张表连同标注一起删掉（实测 240 字 → 59 字）。
+    表格必须逐字保留。
+    """
+    text = ("四川国家级非遗代表性项目共 1411 条记录（含同一项目在不同地区、不同批次的重复登记），"
+            "下表为第 1 页 100 条，覆盖范围：第 1–100 条\n\n"
+            "| 序号 | 项目名称 | 类别 | 地区 |\n|---|---|---|---|\n"
+            "| 1 | 蜀锦织造技艺 | 传统技艺 | 成都 |\n"
+            "| 2 | 蜀绣 | 传统美术 | 成都 |\n"
+            "| 3 | 传统体育、游艺与杂技 | 传统体育、游艺与杂技 | 乐山 |\n\n"
+            "（回答已简化）")
+    out = trim_dangling_sentence(text)
+    assert out == text, out
+    assert "蜀锦织造技艺" in out and "（回答已简化）" in out, out
+
+
+def test_dangling_sentence_before_truncation_note_is_still_removed():
+    """截断标注**之前**那行残句照样要删，且标注本身必须留下。"""
+    text = ("项目类别占比：传统技艺类工坊占比最高，达 56%（分母：已归类工坊 100 个），"
+            "传统美术、民俗，其余七类合计仅占。\n\n（回答已简化）")
+    out = trim_dangling_sentence(text)
+    assert "仅占" not in out and "传统美术、民俗" not in out, out
+    assert "56%" in out and "100 个" in out, out
+    assert out.endswith("（回答已简化）"), out
+
+
+def test_dangling_sentence_never_reaches_across_a_table():
+    """表格在前、散文在后：只允许动最后那行散文，表格逐字不动。"""
+    text = ("| 类别 | 数量 |\n|---|---|\n| 传统技艺 | 38 |\n| 传统美术 | 25 |\n\n"
+            "以上合计 63 项，其中传统技艺类最多，其余七类合计仅占。")
+    out = trim_dangling_sentence(text)
+    assert "| 传统技艺 | 38 |" in out and "| 传统美术 | 25 |" in out, out
+    assert "仅占" not in out, out
+
+
 def test_complete_sentences_are_never_touched():
     """完整句子、表格、列表一律逐字不变（宁漏勿误删）。"""
     for text in (
