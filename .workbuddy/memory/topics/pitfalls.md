@@ -3034,3 +3034,25 @@ thinking=false 的 run 上出现，就是没关。
 `answer_cache` 用模块级 dict，`AIOS_ANSWER_CACHE_TTL=600` 生效时同问句 0.05~0.15s 回放，
 但**重启 agent 就全没了**。排查「缓存没命中」前先确认中间有没有重启过，
 否则会去改 key 构造（白费）。
+
+## 194. 「工具查不到」的文案会把接入受控伪装成上游故障（2026-12-10）
+
+租户未接入/被停用后，该连接器整块不出现 manifest ⇒ 工具查不到 ⇒ 旧实现一句
+「MCP 工具不存在或服务器未就绪」⇒ `heritage_query` 收敛成「数据源暂时不可用，请稍后重试」。
+用户与模型都以为上游挂了，于是重试/降级/联网 —— 而这是安全闸门，**不能重试也不能联网绕**。
+同一文案对应三种下一步动作（网关挂了 / 本租户未接入 / 工具名写错），必须结构化区分：
+未接入要 `accessDenied=True`，让 heritage_query 回 `mode=denied`。
+
+## 195. `ToolClient` 的工具/连接器缓存是按 token 的**类级**缓存（2026-12-10）
+
+`_MCP_TOOLS_BY_TOKEN` / `_MCP_SERVERS_BY_TOKEN` 是类属性。单测里多个用例共用同一个
+token 字符串（如 `"tok"`）会互相串：一个用例写进去的记录，会让另一个「从未拉过清单」
+的用例被误判成「清单里没有这个连接器」。写这类用例必须用**本用例独有**的 token。
+
+## 196. 验收套件也会过期，别把它的 FAIL 当回归（2026-12-10）
+
+`_verify_scfy_tenant_access.py` 写的是旧模型（scfy=TENANT 模式、tenant0 已接入、
+scfy 69 工具），而现状是 RESTRICTED + 平台白名单只有 tenant 5/56 + 86 工具 ⇒ 12 项 FAIL
+全是「套件与产品脱节」。定性顺序：先看 DB 里 `connector_def.access_mode` 与
+`connector_allowed_tenant`，再看该次改动是否碰过对应代码（本例 Java 零改动），
+最后用一条**与旧前提无关**的用例（tenant 5 开关 9/9）证明闸门本身没坏。

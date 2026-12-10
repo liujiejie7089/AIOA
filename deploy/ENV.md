@@ -104,6 +104,7 @@ cp deploy/.env.development .env      # 在 .env 里填真实密钥；.env 已被
 | `LOG_LEVEL` | 日志级别 | `INFO` | `INFO` | — |
 | `AGENT_STREAM` / `AGENT_PARALLEL_TOOLS` | 流式 / 并行工具 | `true` | `true` | — |
 | `AGENT_MAX_CONCURRENCY` | agent 并发上限 | `4` | `8`（按容器规格） | — |
+| `AIOS_DEEP_DEADLINE_SECONDS` | 深度思考软截止（秒）；到点停止生成并用快模型兜底，避免 120s 硬护栏报错 | `60` | `60`（想更快可设 `45`） | — |
 | `PG_DSN` | agent 直连库（当前未用） | 空 | 空 | ★ |
 
 ### 3.5 模型
@@ -249,6 +250,39 @@ cp deploy/.env.development .env      # 在 .env 里填真实密钥；.env 已被
 > `aios-web` 与 `nginx` 两个服务、`ollama` 服务与 `ollamadata` 卷**都已从 `docker-compose.yml` 摘除**；
 > `docker-compose.backend.yml` 叠加文件已删除（端口并入主文件）。
 > **不需要宿主 nginx**；若仍要用前置网关，把 `/aios/` 整体反代到 `http://<主机>:8080` 即可（见手册 §9.4）。
+
+### 3.11 四川非遗连接器（scfy）
+
+以下变量都有默认值，通常**不用写进 `.env`**；需要灰度/回滚时再显式设置。
+
+| 变量 | 用途 | 默认 | 说明 |
+|---|---|---|---|
+| `AIOS_SCFY_BASE_URL` | 上游基址 | `https://szbhpt.tsichuan.com/scfy` | 免登录 `/show/*` |
+| `AIOS_SCFY_ACCESS_CHECK` | hub 每次调用回调 Java 准入 | `1` | 设 `0` 仅用于纯 hub 进程内验证 |
+| `AIOS_MCP_HUB` | agent 是否接入 MCP hub | `false` | 生产需开，否则模型看不到非遗工具 |
+| `AIOS_SCFY_SEARCH` | 名称检索走服务端分页 | `1` | 设 `0` 退回只扫前 100 条 |
+| `SCFY_SEARCH_PAGE_SIZE` | 每页条数 | `500` | clamp 100–1000；100/页扫传承人会超 8s |
+| `SCFY_SEARCH_MAX_PAGES` | 最多页数 | `4` | 覆盖 2000 条 |
+| `SCFY_SEARCH_BUDGET_MS` | 单次搜索预算 | `6000` | 超时返回部分并标 `truncated` |
+| `SCFY_SEARCH_MAX_RESULTS` | 返回候选上限 | `50` | Agent 再二次过滤到 10–20 |
+| `SCFY_CACHE_TTL` | 只读结果缓存 | `120` | 秒；设 0 关闭 |
+| `SCFY_HTTP_TIMEOUT` | 上游单请求超时 | `8` | 秒 |
+| `AIOS_ICH_INDEX` | 本地非遗索引路径 | `/app/data/ich_index.sqlite3`（容器） | 由 `scripts/scfy_build_index.py` 生成；缺失时回退 hub |
+| `AIOS_ICH_INDEX_ENABLED` | 本地索引开关 | `true` | 设 `0` 强制走 hub 分页搜索 |
+
+> 升级顺序：**先 hub、后 agent**（旧 agent 不调用新工具，向后兼容）。
+> 若 agent 先上而 hub 还是旧版，先设 `AIOS_SCFY_SEARCH=0`，否则
+> `project_search` / `inheritor_search` 不存在，名称检索会失败。
+>
+> 本地索引：部署前在仓库根目录运行 `scripts/scfy_build_index.py`（约 14s，生成
+> `agent/data/ich_index.sqlite3`）；compose 已把 `agent/data` 只读挂到 `/app/data`。
+> 文件缺失时 `ich_search` 自动回退 hub 分页搜索，不会中断问答。
+>
+> ★ 2026-12-10：上面这些键**现在已全部在 `docker-compose.yml` 里显式透传**
+> （`AIOS_SCFY_SEARCH` 在 agent 段；`SCFY_SEARCH_*` / `SCFY_CACHE_TTL` / `SCFY_HTTP_TIMEOUT`
+> 六个在 mcp-hub 段）。此前只写进 `.env` 是**空转** —— 容器里读不到，一直吃代码默认值。
+> ⚠️ `SCFY_CACHE_TTL` **不要写成空串**：代码是 `float(os.environ.get(...) or 0)`，
+> 空串会命中 `or 0` ⇒ 缓存被静默关闭（不报错，上游请求量翻倍）。compose 里已给 `:-120`。
 
 ## 4. 前端 env **不在**上面两份文件
 
