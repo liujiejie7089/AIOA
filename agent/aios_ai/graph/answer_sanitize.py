@@ -21,6 +21,12 @@ _TOOL_NAME_RE = re.compile(
     r"(?:mcp__[A-Za-z0-9]+__[A-Za-z0-9_]+|heritage_workshop_query|heritage_query|"
     r"kb_table_query|web_image_search|project_count_by_area|project_batch_data|"
     r"inheritor_count_by_area)"
+    # ★ 2026-12-10 八组合矩阵实测补漏：**联网三工具里只覆盖了 web_image_search**，
+    #   `web_search` / `web_fetch` 漏网 —— 思考块里原样出现「我需要用 web_search 查一下」。
+    #   这两个名字在中文正文/思考里没有任何合法用法，补进来零误伤。
+    r"|(?<![A-Za-z0-9_])web_(?:search|fetch)(?![A-Za-z0-9_])"
+    # 内置 HITL 编排工具：模型在思考里复述「先 ask_user 澄清」同样不该给用户看。
+    r"|(?<![A-Za-z0-9_])(?:ask_user|request_confirm|request_form)(?![A-Za-z0-9_])"
     # 裸连接器代号（2026-12-09 真机，正文每一行都带）：
     #   `成都市：26（四川非遗数据库（scfy）；同库另有…1 项）`
     # `scfy` 是 MCP 连接器的**代码**，不是用户语言；用户在界面上看到的是「四川非遗数据服务」。
@@ -1543,6 +1549,11 @@ def drop_think_tables(text: str) -> str:
 _DANGLING_LEAD_IN = re.compile(
     r"^(以下|下面|如下|详见|见下|附表|参考下表|具体见)[^。！？!?]{0,24}"
     r"(表格|列表|清单|明细|表)[^。！？!?]{0,10}$"
+    # ★ 2026-12-10 八组合矩阵实测：截断后末尾剩一个「只有引导词、没有内容」的列表项
+    #   （`- 可核验渠道`）。上面那条允许引导词后面再挂 ≤10 字，对
+    #   「- 来源：四川省文化和旅游厅官网」这种**有内容**的行会误伤，
+    #   故新增一条**严格行尾锚定**的分支：整行必须正好以这些词收尾。
+    r"|(?:表格|列表|清单|明细|渠道|来源|途径|方式|办法|入口|链接|网址|地址)$"
 )
 
 
@@ -1557,7 +1568,7 @@ def _is_dangling_lead_in(line: str) -> bool:
         return False
     if s.endswith(("。", "！", "？", "!", "?")):
         return False
-    return bool(_DANGLING_LEAD_IN.match(s))
+    return bool(_DANGLING_LEAD_IN.search(s))
 
 
 def trim_truncated_tail(text: str) -> str:
@@ -2166,3 +2177,46 @@ def drop_constant_example_column(text: str) -> str:
     if not note:
         return text
     return ("\n".join(out).rstrip() + note)
+
+
+# ---------------------------------------------------------------------------
+# 自我纠正痕迹（2026-12-10 八组合矩阵实测）
+# ---------------------------------------------------------------------------
+# 真机形态（思考关·知识库开·连接器开）：占比列出现
+#
+#     | 乐山市 | 78 | 7.8%→5.1% |
+#
+# 模型先写 7.8%、随即改成 5.1%，两个值都被留在同一个单元格里。按 78/1532 = 5.09%
+# 可知 5.1% 才是对的 —— 也就是说**错的那个值和箭头一起被端给了用户**。
+#
+# 为什么只认「两侧都是百分比」：正文/表格里 `A→B` 有大量合法用法
+# （`成都→重庆` 是路线、`2010→2020` 是区间、`请求→响应` 是流程）。
+# 两侧同带 % 且紧贴箭头，是「同一个量被改写」几乎唯一的形态，误伤面极小。
+_SELF_FIX_CELL_RE = re.compile(
+    r"^\s*(\d+(?:\.\d+)?)\s*%\s*(?:→|->|⇒|=>)\s*(\d+(?:\.\d+)?)\s*%\s*$")
+
+
+def drop_self_correction_arrows(text: str) -> str:
+    """表格单元格里 `7.8%→5.1%` 这种自我纠正痕迹 ⇒ 只保留后者（纠正后的值）。
+
+    只处理**整格就是「百分比→百分比」**的单元格，其余一律不动（见上面注释）。
+    """
+    if not text or "→" not in text and "->" not in text and "⇒" not in text and "=>" not in text:
+        return text
+    lines = text.split("\n")
+    changed = False
+    for i, line in enumerate(lines):
+        st = line.strip()
+        if not _is_table_row(st) or _is_table_separator(st):
+            continue
+        cells = [c.strip() for c in st.strip("|").split("|")]
+        hit = False
+        for k, cell in enumerate(cells):
+            m = _SELF_FIX_CELL_RE.match(cell)
+            if m:
+                cells[k] = f"{m.group(2)}%"
+                hit = True
+        if hit:
+            lines[i] = "| " + " | ".join(cells) + " |"
+            changed = True
+    return "\n".join(lines) if changed else text

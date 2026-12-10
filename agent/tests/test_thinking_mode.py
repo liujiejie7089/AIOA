@@ -763,3 +763,29 @@ def test_trim_truncated_tail_keeps_complete_citation_sentence():
 
     text = "根据《中华人民共和国行政区划简册》，四川有153项国家级非遗。"
     assert trim_truncated_tail(text) == text
+
+
+# ---------------------------------------------------------------------------
+# 快速模式「到点是否成形」判据（2026-12-10 八组合矩阵实测）
+# ---------------------------------------------------------------------------
+def test_answer_looks_formed_rejects_lead_in_only_body():
+    """★ 真机：快速模式 + 连接器关 ⇒ web_search 吃掉 12.27s，到点正文只有
+    76 字「目前能确认的只有零散信息：四川省」。旧判据只看长度（≥60 即成形），
+    于是立刻截断、也不触发快模型兜底 ⇒ 用户拿到 70 字 + 「（回答已简化）」。
+    """
+    from aios_ai.graph.nodes import _answer_looks_formed
+    assert not _answer_looks_formed("目前能确认的只有零散信息：四川省")
+    assert not _answer_looks_formed(
+        "目前能确认的只有零散信息，各市州的口径并不一致，需要先明确统计哪一级。")
+    assert not _answer_looks_formed("共 1532 人。")          # 太短
+    assert not _answer_looks_formed(
+        "四川非遗代表性传承人数量前 10 名如下，其中甘孜州最多，共 263")  # 断在句中
+
+
+def test_answer_looks_formed_accepts_real_answers():
+    from aios_ai.graph.nodes import _answer_looks_formed
+    assert _answer_looks_formed(
+        "四川非遗代表性传承人共 1532 人，其中国家级 33 人、省级 1062 人、"
+        "市级 437 人、县级 0 人，四档不可混算。")
+    assert _answer_looks_formed(
+        "| 市州 | 传承人数 |\n|---|---|\n| 甘孜州 | 263 |\n| 凉山州 | 192 |\n| 阿坝州 | 166 |\n")

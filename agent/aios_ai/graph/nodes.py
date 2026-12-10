@@ -38,7 +38,8 @@ from aios_ai.graph.answer_sanitize import (
     strip_delivery_meta, strip_process_recap, trim_truncated_tail,
     drop_repeated_blocks, trim_dangling_sentence, drop_placeholder_table,
     drop_constant_example_column, drop_multi_question_preamble,
-    normalize_caliber_heading, repair_flattened_tables)
+    normalize_caliber_heading, repair_flattened_tables,
+    drop_self_correction_arrows)
 from aios_ai.graph.answer_quality import LiveQualitySieve, enforce, is_data_question
 from aios_ai.graph.dsml_sieve import DsmlThinkSieve, strip_dsml
 from aios_ai.guard import WallClock, check_text_len
@@ -78,6 +79,31 @@ _MD_IMG_URL_RE = re.compile(r"!\[[^\]\n]*\]\(\s*(https?://[^\s)]+|/[^\s)]+)\s*\)
 
 # Markdown 表格的分隔行：`|---|---|` / `| :--- | ---: |`
 _TABLE_SEP_RE = re.compile(r"^\|[\s:|-]+\|$")
+_SENTENCE_END = "。！？!?）)」』”\"'：:；;"
+_HAS_DIGIT_RE = re.compile(r"\d")
+
+
+def _answer_looks_formed(text: str) -> bool:
+    """到点时这段正文算不算「已经成形的答案」。
+
+    ★ 2026-12-10 八组合矩阵实测（快速模式 + 连接器关 ⇒ 走联网检索）：
+      web_search 一轮就吃掉 12.27s，到点时正文只有 76 字
+      「目前能确认的只有零散信息：四川省」—— 旧判据只看长度
+      （`_FAST_MIN_ANSWER_CHARS = 60`），76 ≥ 60 就算「成形」，
+      于是**立刻截断、也不触发快模型兜底**，用户拿到 70 字 + 「（回答已简化）」。
+
+    三条同时满足才算成形（缺一条就继续写到硬上限）：
+      1. 长度 ≥ ``_FAST_MIN_ANSWER_CHARS``；
+      2. 末尾落在句末标点上，**或**以 ``|`` 收尾（表格末行 —— 半截表格行由
+         ``trim_truncated_tail`` 单独处理，不在这里判）；
+      3. 含数字**或**含表格（一句「目前能确认的只有零散信息：」不含任何可核对的量）。
+    """
+    if not text or len(text) < _FAST_MIN_ANSWER_CHARS:
+        return False
+    tail = text.rstrip()
+    if not tail or (tail[-1] not in _SENTENCE_END and tail[-1] != "|"):
+        return False
+    return bool(_HAS_DIGIT_RE.search(tail)) or "|" in tail
 
 
 def _has_header_only_table(text: str) -> bool:
@@ -1595,9 +1621,11 @@ async def agent(state: dict) -> dict:
                         break
                 if (fast_mode and fast_deadline and round_parts
                         and clock.elapsed() >= settings.agent_fast_deadline_seconds):
-                    _len_now = sum(len(x) for x in round_parts)
+                    _now_text = "".join(round_parts)
+                    _len_now = len(_now_text)
                     _hard_cap = settings.agent_fast_deadline_seconds * 2
-                    if _len_now < _FAST_MIN_ANSWER_CHARS and clock.elapsed() < _hard_cap:
+                    if (not _answer_looks_formed(_now_text)
+                            and clock.elapsed() < _hard_cap):
                         pass   # 到点但答案还没成形 ⇒ 继续写，直到够长或撞硬上限
                     else:
                         fast_truncated = True
@@ -2547,7 +2575,11 @@ async def finalize(state: dict) -> dict:
                 # ⑧ 2026-12-10 用户截图：正文表格换行丢失（`||---|---||`）⇒ 前端按行解析
                 #    失败，整段当纯文本显示成一屏竖线。出口确定性还原成多行。
                 #    ★ 放在最后：前面的清洗可能删行/改行，先还原再删会漏掉表格片段。
-                (repair_flattened_tables, "压扁表格")):
+                (repair_flattened_tables, "压扁表格"),
+                # ⑨ 2026-12-10 八组合矩阵实测：占比列出现 `7.8%→5.1%`（模型先写错值再改，
+                #    两个值都留在单元格里）⇒ 只保留后者。放在压扁表格之后，
+                #    保证拿到的是已还原成多行的表格。
+                (drop_self_correction_arrows, "自我纠正箭头")):
             _out = _fn(content)
             if _out != content:
                 logger.warning("run 收口时发现%s ⇒ 已清理（%d → %d 字）",

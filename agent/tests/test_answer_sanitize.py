@@ -610,3 +610,93 @@ def test_business_sentence_with_quzhi_is_kept():
     """「取自」但后面不是字段/接口 ⇒ 业务表述，保留。"""
     text = "这些数据取自四川省文化和旅游厅的公开名录。"
     assert strip_internal_jargon(text) == text, text
+
+
+# ---------------------------------------------------------------------------
+# 自我纠正箭头（2026-12-10 八组合矩阵实测）
+# ---------------------------------------------------------------------------
+from aios_ai.graph.answer_sanitize import drop_self_correction_arrows  # noqa: E402
+
+
+def test_self_correction_arrow_in_table_cell_keeps_the_later_value():
+    """真机：`| 乐山市 | 78 | 7.8%→5.1% |` —— 错值和箭头都被端给了用户。
+
+    按 78/1532 = 5.09% 可知 5.1% 才是纠正后的值，必须只留它。
+    """
+    text = ("| 市州 | 传承人数 | 占比 |\n|---|---|---|\n"
+            "| 甘孜州 | 263 | 17.2% |\n"
+            "| 乐山市 | 78 | 7.8%→5.1% |\n"
+            "| 眉山市 | 50 | 3.3% |")
+    out = drop_self_correction_arrows(text)
+    assert "7.8%" not in out, out
+    assert "→" not in out, out
+    assert "| 乐山市 | 78 | 5.1% |" in out, out
+    # 其它行逐字不动
+    assert "| 甘孜州 | 263 | 17.2% |" in out and "| 眉山市 | 50 | 3.3% |" in out, out
+
+
+def test_legitimate_arrows_are_never_touched():
+    """`A→B` 有大量合法用法（路线、区间、流程），只有「百分比→百分比」才动。"""
+    for text in (
+        "| 路线 | 区间 | 占比 |\n|---|---|---|\n| 成都→重庆 | 2010→2020 | 7.8% |",
+        "从成都→重庆的高铁。",
+        "| 占比 |\n|---|\n| 7.8% |",
+        "占比由 7.8% 调整为 5.1%。",
+    ):
+        assert drop_self_correction_arrows(text) == text, text
+
+
+def test_self_correction_arrow_variants():
+    """箭头写法不只 `→`：`->` / `⇒` / `=>` 同样处理；带空格也认。"""
+    for arrow in ("→", "->", "⇒", "=>"):
+        text = f"| 占比 |\n|---|\n| 7.8% {arrow} 5.1% |"
+        out = drop_self_correction_arrows(text)
+        assert "7.8%" not in out and "5.1%" in out, (arrow, out)
+
+
+# ---------------------------------------------------------------------------
+# 内置工具名补漏（2026-12-10 八组合矩阵实测）
+# ---------------------------------------------------------------------------
+def test_web_search_and_web_fetch_tool_names_are_stripped():
+    """联网三工具原先只覆盖了 web_image_search，思考块里 web_search 原样漏给用户。"""
+    from aios_ai.graph.answer_sanitize import scrub_think_text, strip_internal_jargon
+    text = "用户问各市州传承人数量。我需要用 web_search 查一下，再对链接调 web_fetch 读正文。"
+    for out in (scrub_think_text(text), strip_internal_jargon(text)):
+        assert "web_search" not in out and "web_fetch" not in out, out
+        # 业务主语必须留住 —— 只删工具名，不整句删
+        assert "用户问各市州传承人数量" in out, out
+
+
+def test_hitl_orchestration_tool_names_are_stripped():
+    from aios_ai.graph.answer_sanitize import scrub_think_text
+    out = scrub_think_text("口径不明，先 ask_user 澄清，再 request_form 收集。")
+    for name in ("ask_user", "request_confirm", "request_form"):
+        assert name not in out, out
+
+
+def test_natural_language_web_search_is_kept():
+    """`Web Search`（带空格）是自然语言表述，不是工具标识符，不许误删。"""
+    from aios_ai.graph.answer_sanitize import scrub_think_text
+    text = "这个网页可以用 Web Search 搜到。"
+    assert scrub_think_text(text) == text, text
+
+
+# ---------------------------------------------------------------------------
+# 截断后只剩「引导词列表项」（2026-12-10 八组合矩阵实测）
+# ---------------------------------------------------------------------------
+def test_truncated_tail_drops_lead_in_only_bullet():
+    """真机：`- 可核验渠道` 后面什么都没写就被 12s 时限切断。"""
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+    text = "## 提示\n\n- 口径提醒：四类不能混算。\n- 可核验渠道"
+    out = trim_truncated_tail(text)
+    assert "可核验渠道" not in out, out
+    assert "口径提醒" in out, out
+
+
+def test_lead_in_bullet_with_content_is_kept():
+    """有内容的来源/渠道行必须保留 —— 严格行尾锚定就是为它加的。"""
+    from aios_ai.graph.answer_sanitize import trim_truncated_tail
+    for text in ("- 来源：四川省文化和旅游厅官网",
+                 "全省 1532 人。\n\n- 来源：四川非遗数据库",
+                 "以上是全部内容。\n以下是三个要点："):
+        assert trim_truncated_tail(text) == text, text
