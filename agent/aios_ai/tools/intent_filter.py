@@ -125,6 +125,33 @@ def _tool_in_families(short: str, families: set[str]) -> bool:
     return False
 
 
+_BUILTIN_WORKSHOP_TOOL = "heritage_workshop_query"
+
+# ★ 2026-12-11（用户真机：同一个问题两次结果不同）——
+# 下面这五个底层工具是内置 {@link _BUILTIN_WORKSHOP_TOOL} 四步计划的**原料**
+# （见 heritage_workshop_query.build_plan）。把它们一并暴露给模型，等于给模型留了
+# 一条绕过 `aggregates` 确定性纠偏的旁路，实测后果是三个错叠加：
+#   ① 口径错：`shop_pie_and_stores` 的 `stores` 是**店铺数**（成都 58），工坊口径只有 32
+#      —— 真机第一次答「合计 104」用的就是 stores；
+#   ② 档位错：`shop_map_chart` / `shop_area_map_chart` 一次回 type1/type2/type3 三档
+#      语义不同的数据（工坊 338 / 经济带无数 / 传承人 502），模型自己挑一档必然挑错；
+#   ③ 覆盖不全：catalog 里这些工具的 `cityName` 是 **required**，而描述又写「不传表示全省」
+#      —— schema 自相矛盾，模型**无法一次查全省**，只能逐市州枚举，试几个就停
+#      （真机第一次只覆盖 4 个市州，正确是 21 个）。
+# 提示词早已写「优先调用内置工具」，但那是软约束，模型可以不听；这里改成硬闸：
+# 内置工具在本轮工具表里时，这五个底层工具一律不交给模型。
+# 只剔内置工具**确实覆盖**的这几个 —— shop_bar_chart / shop_sales_and_amount /
+# shop_detail / shop_sales 等单店或平台维度内置工具没有对应步骤，必须留着，
+# 否则会重演「族映射漏了新领域 = 新接口等于没接，模型转而联网编数据」。
+_SCFY_SHOP_SHADOWED_BY_BUILTIN = frozenset({
+    "shop_pie_and_stores",   # 内置 countAndCategory 步的原料
+    "shop_map_chart",        # 内置 areaDistribution 步的原料（带 aggregates 纠偏）
+    "shop_area_map_chart",   # 同源三档 type1/2/3，同样会被误用
+    "shop_category_sum",     # 内置 categorySummary 步的原料
+    "shop_table",            # 内置 list 步的原料
+})
+
+
 def _tool_name(tool: dict[str, Any] | None) -> str:
     fn = tool.get("function") if isinstance(tool, dict) else None
     return str(fn.get("name") or "") if isinstance(fn, dict) else ""
@@ -178,6 +205,10 @@ def filter_mcp_tools_by_intent(tools: list[dict[str, Any]] | None,
     if not wanted:
         return items, "ALL"
     families = _scfy_tool_families(text) if "scfy" in wanted else set()
+    # 内置工坊聚合工具在场时，屏蔽它自己的原料工具（见 _SCFY_SHOP_SHADOWED_BY_BUILTIN）。
+    # 只在问句确实命中 shop 族时才生效：问传承人/项目时 shop 工具本来就会被族收窄丢掉。
+    shadow_shop = ("scfy" in wanted and "shop" in families
+                   and any(_tool_name(t) == _BUILTIN_WORKSHOP_TOOL for t in items))
     kept: list[dict[str, Any]] = []
     for tool in items:
         code = mcp_connector_code(tool)
@@ -190,10 +221,14 @@ def filter_mcp_tools_by_intent(tools: list[dict[str, Any]] | None,
             short = mcp_tool_short_name(tool)
             if not _tool_in_families(short, families):
                 continue
+            if shadow_shop and short in _SCFY_SHOP_SHADOWED_BY_BUILTIN:
+                continue
         kept.append(tool)
     hint = ",".join(sorted(wanted))
     if families:
         hint += "/scfy:" + "+".join(sorted(families))
+    if shadow_shop:
+        hint += "/workshop-builtin-only"
     if "scfy" in wanted and scfy_available is False:
         # 不再撤 web_*：让模型能按用户要求联网兜底；口径由系统提示词约束。
         hint += "/web-fallback"

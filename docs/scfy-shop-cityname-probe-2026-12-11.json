@@ -1,0 +1,297 @@
+{
+  "baseUrl": "https://szbhpt.tsichuan.com/scfy",
+  "shopId": "140",
+  "rows": [
+    {
+      "id": "shop_table",
+      "path": "/show/shop/shopTable",
+      "required": [
+        "cityName"
+      ],
+      "without": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 1,
+        "detail": "list:492条"
+      },
+      "with": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 1,
+        "detail": "list:52条"
+      },
+      "acceptsMissing": true
+    },
+    {
+      "id": "shop_pie_and_stores",
+      "path": "/show/shop/pieChartAndStores",
+      "required": [
+        "cityName"
+      ],
+      "without": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 2,
+        "detail": "stores=532；pieChartList:10条"
+      },
+      "with": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 2,
+        "detail": "stores=58；pieChartList:4条"
+      },
+      "acceptsMissing": true
+    },
+    {
+      "id": "shop_category_sum",
+      "path": "/show/shop/categorySum",
+      "required": [
+        "cityName"
+      ],
+      "without": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 23,
+        "detail": "offlineSales=1536.88；onlineSales=825.54；laozihaoZh=5；projectLevelCity=112；onlineEntrust=40"
+      },
+      "with": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 23,
+        "detail": "offlineSales=0.0；onlineSales=0.0；laozihaoZh=1；projectLevelCity=7；onlineEntrust=1"
+      },
+      "acceptsMissing": true
+    },
+    {
+      "id": "shop_bar_chart",
+      "path": "/show/shop/barChart",
+      "required": [
+        "cityName"
+      ],
+      "without": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 1,
+        "detail": "list:11条"
+      },
+      "with": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 1,
+        "detail": "list:8条"
+      },
+      "acceptsMissing": true
+    },
+    {
+      "id": "shop_map_chart",
+      "path": "/show/shop/mapChart",
+      "required": [
+        "cityName"
+      ],
+      "without": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 3,
+        "detail": "type3:75条；type2:24条；type1:71条"
+      },
+      "with": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 3,
+        "detail": "type3:4条；type2:1条；type1:4条"
+      },
+      "acceptsMissing": true
+    },
+    {
+      "id": "shop_area_map_chart",
+      "path": "/show/shop/areaMapChart",
+      "required": [
+        "cityName"
+      ],
+      "without": {
+        "http": 200,
+        "code": 500,
+        "msg": "",
+        "size": 0,
+        "detail": "空"
+      },
+      "with": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 3,
+        "detail": "type3:28条；type2:19条；type1:23条"
+      },
+      "acceptsMissing": false
+    },
+    {
+      "id": "shop_sales_and_amount",
+      "path": "/show/shop/salesAndSalesAmount",
+      "required": [
+        "cityName"
+      ],
+      "without": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 2,
+        "detail": "salesNum=663258；sales=2362"
+      },
+      "with": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 2,
+        "detail": "salesNum=0；sales=0"
+      },
+      "acceptsMissing": true
+    },
+    {
+      "id": "shop_detail",
+      "path": "/show/shop/shopDetail",
+      "required": [
+        "cityName",
+        "id"
+      ],
+      "without": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 2,
+        "detail": "online:1条；introduction:7键"
+      },
+      "with": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 2,
+        "detail": "online:1条；introduction:7键"
+      },
+      "acceptsMissing": true
+    },
+    {
+      "id": "shop_inheritor",
+      "path": "/show/shop/shopInheritor",
+      "required": [
+        "cityName",
+        "id"
+      ],
+      "without": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 1,
+        "detail": "list:2条"
+      },
+      "with": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 1,
+        "detail": "list:2条"
+      },
+      "acceptsMissing": true
+    },
+    {
+      "id": "shop_sales",
+      "path": "/show/shop/shopSales",
+      "required": [
+        "cityName",
+        "id"
+      ],
+      "without": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 6,
+        "detail": "online_sales_num=0；sales_num=0；offline_sales=0.0；offline_sales_num=0；online_sales=0.0"
+      },
+      "with": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 6,
+        "detail": "online_sales_num=0；sales_num=0；offline_sales=0.0；offline_sales_num=0；online_sales=0.0"
+      },
+      "acceptsMissing": true
+    },
+    {
+      "id": "shop_project_type_pie",
+      "path": "/show/shop/shopProjectTypePieChart",
+      "required": [
+        "cityName",
+        "id"
+      ],
+      "without": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 1,
+        "detail": "list:1条"
+      },
+      "with": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 1,
+        "detail": "list:1条"
+      },
+      "acceptsMissing": true
+    },
+    {
+      "id": "shop_sales_num_pie",
+      "path": "/show/shop/shopSalesAndNumPieChart",
+      "required": [
+        "cityName",
+        "id"
+      ],
+      "without": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 2,
+        "detail": "salesNum:1条；sales:1条"
+      },
+      "with": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 2,
+        "detail": "salesNum:1条；sales:1条"
+      },
+      "acceptsMissing": true
+    },
+    {
+      "id": "shop_address_distribution",
+      "path": "/show/shop/addrDistribution",
+      "required": [
+        "cityName"
+      ],
+      "without": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 3,
+        "detail": "total:5键；type2:10条；type1:35条"
+      },
+      "with": {
+        "http": 200,
+        "code": 0,
+        "msg": "请求成功",
+        "size": 3,
+        "detail": "total:5键；type2:10条；type1:35条"
+      },
+      "acceptsMissing": true
+    }
+  ]
+}

@@ -80,6 +80,29 @@ class ScfyContractTest {
     }
 
     @Test
+    @DisplayName("工坊 cityName 必填性：只有 /areaMapChart 必填（2026-12-11 逐接口实测）")
+    void shopCityNameRequiredOnlyForAreaMapChart() {
+        int checked = 0;
+        for (ScfyEndpoint ep : ScfyCatalog.all()) {
+            if (!ep.id().startsWith("shop_")) {
+                continue;
+            }
+            ScfyParam city = ep.params().stream()
+                    .filter(p -> p.name().equals("cityName"))
+                    .findFirst().orElse(null);
+            if (city == null) {
+                continue;
+            }
+            checked++;
+            boolean expectRequired = ep.id().equals("shop_area_map_chart");
+            assertEquals(expectRequired, city.required(),
+                    ep.id() + " 的 cityName 必填性应为 " + expectRequired
+                            + "（实测：不传即返回全省数据，只有 /areaMapChart 返回 code=500）");
+        }
+        assertEquals(13, checked, "13 个 shop 接口都应带 cityName 参数");
+    }
+
+    @Test
     @DisplayName("工具声明与契约一致：code 可映射、参数名与必填性完全对齐")
     void toolsMatchCatalog() {
         List<String> problems = new ArrayList<>();

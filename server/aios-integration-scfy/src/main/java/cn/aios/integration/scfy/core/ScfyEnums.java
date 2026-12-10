@@ -72,6 +72,18 @@ public final class ScfyEnums {
             "市州必须用简称（如 甘孜州 / 阿坝州 / 凉山州），不要用全称（甘孜藏族自治州 会返回 0 条且不报错）。"
                     + "不传该参数表示全省数据。";
 
+    /**
+     * 市州名称的警示（**本接口必填**版）。
+     *
+     * <p>与 {@link #CITY_NAME_WARNING} 的差别只有一句：那句「不传该参数表示全省数据」
+     * 对必填接口是**假的**，模型照做会拿到上游错误而不是全省数据。
+     * 2026-12-11 实测：13 个 shop 接口里只有 {@code /areaMapChart} 不传 cityName 会
+     * 返回 {@code code=500}，其余 12 个不传即返回全省数据。</p>
+     */
+    public static final String CITY_NAME_WARNING_REQUIRED =
+            "市州必须用简称（如 甘孜州 / 阿坝州 / 凉山州），不要用全称（甘孜藏族自治州 会返回 0 条且不报错）。"
+                    + "**本接口必须传该参数**，不传上游返回 code=500。";
+
     /** 非遗十大门类 —— 实测取自 getProjectTypeData 的 data[].name。 */
     public static final List<String> PROJECT_CATEGORIES = List.of(
             "民间文学", "传统音乐", "传统舞蹈", "传统戏剧", "曲艺",

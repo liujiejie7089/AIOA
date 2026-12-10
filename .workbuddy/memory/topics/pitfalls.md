@@ -3165,3 +3165,79 @@ positional argument: 'max_tokens'`。
 
 ★ 纪律：凡「解析外部数据」的判据，必须拿一次**真实返回**对照，
 否则测的是自己的假设。临时 dump 一行日志的成本远低于把内部口径泄漏给用户。
+
+## 207. 编排工具的「原料工具」不能同时暴露给模型（2026-12-11）
+
+真机：同一个问句「四川非遗工坊的市州分布」两次结果不同 —— 第一次 4 市州 / 店铺口径 /
+合计 104，第二次 21 市州 / 工坊口径 / 合计 338。
+
+根因是**三个缺陷叠加**，且全部可核对（不是推断）：
+1. **旁路**：内置 `heritage_workshop_query` 四步计划用到的底层工具
+   （`shop_pie_and_stores` / `shop_map_chart` / `shop_area_map_chart` /
+   `shop_category_sum` / `shop_table`）**同时**在模型可见清单里，
+   模型可以绕过带 `aggregates` 确定性纠偏的内置工具；
+2. **口径**：`shop_pie_and_stores` 的 `stores` 是**店铺数**（成都 58，工坊口径只有 32）
+   —— 第一次的「合计 104」用的就是 stores；
+3. **覆盖**：`catalog.json` 里这些工具的 `cityName` 是 **required**，而同一份描述又写
+   「不传该参数表示全省数据」⇒ schema 自相矛盾，模型**无法一次查全省**，
+   只能逐市州枚举，试几个就停（第一次只覆盖 4 个市州）。
+
+★ 提示词里早就写了「优先调用内置工具，工具表里没有时才直接调底层」——
+**那是软约束，模型可以不听**。凡是「必须走某条路才能拿到正确结果」的地方，
+要在**工具可见性**上做硬闸，不能只靠提示词。
+⇒ 修法：`intent_filter.filter_mcp_tools_by_intent` 在内置工具在场且问句命中 shop 族时，
+   屏蔽这五个原料工具，hint 追加 `workshop-builtin-only`（日志可查）。
+   ★ 只剔内置工具**确实覆盖**的那几个 —— `shop_bar_chart` / `shop_sales_and_amount` /
+   `shop_detail` 等单店或平台维度没有对应步骤，必须留着，
+   否则重演「族映射漏了新领域 = 新接口等于没接，模型转而联网编数据」。
+   内置工具**不在**工具表里时照旧全暴露（那是唯一的兜底路径）。
+
+★ 定性手段：数字对得上才算定位。hub 源码里记着「成都市 stores = 58，
+   mapChart 的 type1 工坊合计只有 32」，第一次截图成都正是 58 ⇒ 口径判据成立。
+
+## 208. 契约 schema 的 required 与 description 自相矛盾（2026-12-11，已修）
+
+`mcp-hub/mcp_hub/scfy/catalog.json` 里 13 个 `shop_*` 工具都把 `cityName` 列入
+`required`，而同一条 description 写着「不传该参数表示全省数据」。
+`_make_tool_fn`（server.py:1244）按 `required` 决定参数有没有默认值
+⇒ FastMCP 生成的 inputSchema 强制模型必须传 ⇒ **模型层面无法查全省**；
+而 `_call`（server.py:1007）遇空值直接跳过该参数 ⇒ **代码层面允许全省**
+（内置工具正是靠传 `cityName=""` 拿到 21 市州 / 338）。
+
+⇒ 表现不是报错，是**静默覆盖不全**：模型逐市州枚举，试几个就停，
+用户拿到「4 个市州」的表却以为是全省。
+
+★ **修法（2026-12-11 当天完成）**：
+1. **先实测再改**：`mcp-hub/_probe_shop_cityname.py` 直打上游，13 个接口各跑「不传 / 传
+   cityName」两次 —— **12 个不传即返回全省数据**（`shop_table` 492 条 vs 成都 52 条、
+   `stores` 532 vs 58），**只有 `/areaMapChart` 返回 `code=500`**。
+   ★ 顺带发现 `stores=532` 正是 hub 注释里记的那个「共 532 家」错误数字 ——
+   模型本来**能**一次拿到全省，只是被 schema 挡住了。
+2. **改真源**：`ScfyCatalog` 12 处 `cityName(true)` → `cityName(false)`；
+   `shop_area_map_chart` 改用新的 `cityNameRequired()`（描述不再声称「不传表示全省」，
+   改写「本接口必须传，不传上游返回 code=500」，配套新增
+   `ScfyEnums.CITY_NAME_WARNING_REQUIRED`）。
+   Java 工具层 `ScfyShopTools` 的 `@AiosToolParam(required=…)` 同步改
+   （`ScfyContractTest.toolsMatchCatalog` 本来就断言两处必填性一致，不同步会红）。
+3. **重新导出**：`./mvnw -o -pl aios-integration-scfy -am test -Dtest=ScfyMcpCatalogExportTest
+   -Dscfy.mcp.export=true -Dscfy.mcp.catalog=<绝对路径> -Dsurefire.failIfNoSpecifiedTests=false`
+   ★ 两个必踩参数：`-am`（`aios-tool-sdk` 未装进本地仓库）、`-Dscfy.mcp.catalog=<绝对路径>`
+   （默认按相对路径找 `mcp-hub/`，在模块目录下跑会找不到）。
+4. **双侧锁死**：Java `ScfyContractTest` 加「只有 area_map_chart 必填」回归；
+   hub 加 `tests/test_scfy_shop_cityname_contract.py` 锁导出物形状
+   —— 回退不会让任何既有测试变红，只会让模型重新开始枚举市州。
+
+★ 判据纪律：**上游能不能省参** 与 **模型层面能不能省参** 是两件事，中间隔着 FastMCP
+按签名生成的 inputSchema。必须真调一次 hub 的 `call_tool` 且不传该参数
+（`scripts/_verify_shop_cityname_optional.py`），才能证明模型真的可以省。
+
+## 209. 验收脚本遇到答案缓存命中要判「无效轮次」，不是 FAIL（2026-12-11）
+
+`_verify_workshop_shadow.py` 首版把 `cacheHit=True` 的轮次判 FAIL（12 项假红）。
+答案缓存回放**不产生 `tool.call` 事件** ⇒ 任何「本轮调了哪个工具」的判据在这种轮次里
+必然失败 —— 那是**判据前提不成立**，不是产品缺陷。
+
+⇒ 处理：检测到 `cacheHit` 记为无效轮次并重跑（最多 3 次），**既不判 FAIL 也不判 PASS**；
+仍命中则判「无法取得真实链路」并提示用 `AIOS_ANSWER_CACHE_TTL=0` 重启 agent。
+★ `start-all.sh` 是 `export AIOS_ANSWER_CACHE_TTL="${AIOS_ANSWER_CACHE_TTL:-600}"`，
+   传 `0` 不会被 `:-` 覆盖（`0` 非空）⇒ `answer_cache.enabled()` 为假。

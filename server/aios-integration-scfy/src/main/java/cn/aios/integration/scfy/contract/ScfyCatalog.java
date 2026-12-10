@@ -102,6 +102,22 @@ public final class ScfyCatalog {
     }
 
     /**
+     * 市州名（**本接口实测必填**）。
+     *
+     * <p>2026-12-11 逐接口实测（{@code mcp-hub/_probe_shop_cityname.py}）：13 个 shop 接口里
+     * 12 个不传 cityName 即返回全省数据，只有 {@code /areaMapChart} 返回 {@code code=500}。
+     * 故这一个接口不能沿用 {@link #cityName(boolean)} 的通用文案 —— 那句
+     * 「不传该参数表示全省数据」在这里是假的。</p>
+     */
+    private static ScfyParam cityNameRequired() {
+        return new ScfyParam("cityName", true, "string",
+                "市州名称。" + ScfyEnums.CITY_NAME_WARNING_REQUIRED,
+                ScfyEnums.CITIES, "成都市",
+                "2026-12-11 实测：不传该参数上游返回 code=500"
+                        + "（其余 12 个 shop 接口不传是全省数据）");
+    }
+
+    /**
      * 行政区划编码形态的 {@code area} 参数。
      * <p>参数名一样是 {@code area}，但取值语义与市州简称完全不同：
      * 实测传简称一律返回全零（不报错），传 12 位编码才有数据。
@@ -333,59 +349,66 @@ public final class ScfyCatalog {
                             "项目 id（project_base_id）", null, "2-UN-1", null))),
 
             // ---------- 工坊（/show/shop）----------
+            // 2026-12-11（坑 208）：本段原先 13 个接口的 cityName 全是 required，而参数描述
+            // 又写着「不传该参数表示全省数据」—— schema 与描述自相矛盾。hub 的 _make_tool_fn
+            // 按 required 决定参数有没有默认值 ⇒ 生成的 inputSchema 强制模型必须传
+            // ⇒ 模型层面**无法一次查全省**，只能逐市州枚举 ⇒ 用户拿到「4 个市州」的表
+            // 却以为是全省（静默覆盖不全，不报错）。
+            // 逐接口实测（mcp-hub/_probe_shop_cityname.py）：12 个不传即返回全省数据，
+            // 只有 /areaMapChart 返回 code=500 ⇒ 那一个改用 cityNameRequired()。
             ScfyEndpoint.available("shop_table", "工坊", "/show/shop", "/shopTable",
                     "查非遗工坊/店铺列表（含销量、平台、项目名），回答「成都有哪些非遗工坊」。",
-                    List.of(cityName(true))),
+                    List.of(cityName(false))),
             ScfyEndpoint.available("shop_pie_and_stores", "工坊", "/show/shop", "/pieChartAndStores",
                     "查工坊数量 + 按项目类型的饼图分布。",
-                    List.of(cityName(true))),
+                    List.of(cityName(false))),
             ScfyEndpoint.available("shop_category_sum", "工坊", "/show/shop", "/categorySum",
                     "查工坊经营类别汇总（线上线下销售额、老字号数量、各档传承人数量）。",
-                    List.of(cityName(true))),
+                    List.of(cityName(false))),
             ScfyEndpoint.available("shop_bar_chart", "工坊", "/show/shop", "/barChart",
                     "查工坊在各电商平台的销量柱状图。",
-                    List.of(cityName(true))),
+                    List.of(cityName(false))),
             ScfyEndpoint.available("shop_map_chart", "工坊", "/show/shop", "/mapChart",
                     "查工坊按市州/区县的地图分布。",
-                    List.of(cityName(true), new ScfyParam("areaName", false, "string",
+                    List.of(cityName(false), new ScfyParam("areaName", false, "string",
                             "区县名，用于下钻到区县（如 锦江区）", null, "锦江区", null))),
             ScfyEndpoint.available("shop_area_map_chart", "工坊", "/show/shop", "/areaMapChart",
                     "查工坊在区域维度（type1/2/3 三档）的地图分布。",
-                    List.of(cityName(true))),
+                    List.of(cityNameRequired())),
             ScfyEndpoint.available("shop_sales_and_amount", "工坊", "/show/shop", "/salesAndSalesAmount",
                     "查指定市州工坊的总销售额与销售量。",
-                    List.of(cityName(true), new ScfyParam("areaName", false, "string",
+                    List.of(cityName(false), new ScfyParam("areaName", false, "string",
                             "区县名，可选", null, "锦江区", null))),
             ScfyEndpoint.available("shop_detail", "工坊", "/show/shop", "/shopDetail",
                     "查单个工坊/店铺详情（线上店铺、简介、传承人）。",
-                    List.of(cityName(true), new ScfyParam("id", true, "string",
+                    List.of(cityName(false), new ScfyParam("id", true, "string",
                             "工坊 id，取自 shop_table 返回的 list[].id",
                             null, "140",
                             "文档写参数名为 shopId，实测必填参数名是 id —— 传 shopId 会报 "
                                     + "Required String parameter 'id' is not present"))),
             ScfyEndpoint.available("shop_inheritor", "工坊", "/show/shop", "/shopInheritor",
                     "查某个工坊关联的传承人。",
-                    List.of(cityName(true), new ScfyParam("id", true, "string",
+                    List.of(cityName(false), new ScfyParam("id", true, "string",
                             "工坊 id", null, "140",
                             "文档写 shopId，实测必填 id"))),
             ScfyEndpoint.available("shop_sales", "工坊", "/show/shop", "/shopSales",
                     "查某个工坊的销量（线上/线下销售额与数量）。",
-                    List.of(cityName(true), new ScfyParam("id", true, "string",
+                    List.of(cityName(false), new ScfyParam("id", true, "string",
                             "工坊 id", null, "140",
                             "文档写 shopId，实测必填 id"))),
             ScfyEndpoint.available("shop_project_type_pie", "工坊", "/show/shop", "/shopProjectTypePieChart",
                     "查某工坊的项目类型饼图。",
-                    List.of(cityName(true), new ScfyParam("id", true, "string",
+                    List.of(cityName(false), new ScfyParam("id", true, "string",
                             "工坊 id", null, "140",
                             "文档只说必填 cityName，实测还必填 id（漏标）"))),
             ScfyEndpoint.available("shop_sales_num_pie", "工坊", "/show/shop", "/shopSalesAndNumPieChart",
                     "查某工坊按平台的销售数量与销售额饼图。",
-                    List.of(cityName(true), new ScfyParam("id", true, "string",
+                    List.of(cityName(false), new ScfyParam("id", true, "string",
                             "工坊 id", null, "140",
                             "文档只说必填 cityName，实测还必填 id（漏标）"))),
             ScfyEndpoint.available("shop_address_distribution", "工坊", "/show/shop", "/addrDistribution",
                     "查工坊地址分布（含经纬度、行政区划层级）与账号层级统计。",
-                    List.of(cityName(true))),
+                    List.of(cityName(false))),
 
             // ---------- 文化生态保护区（/show/ecologicalArea）----------
             ScfyEndpoint.available("eco_area_count", "保护区", "/show/ecologicalArea", "/getAreasNum",
