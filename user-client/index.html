@@ -964,6 +964,11 @@
   }
   .kb-chip .ic{width:13px;height:13px}
   .kb-chip.off{color:var(--text-2);background:var(--surface-3);border-color:var(--border)}
+  /* 当前显式选的模型不支持思考（2026-12-11）：灰掉但**保持可点** —— pointer-events:none
+     会让点击静默无反应，用户不知道发生了什么；点击后 toggleThinkMode 会给出明确提示。 */
+  .kb-chip.disabled, .kb-chip.disabled.off{
+    color:var(--text-3); background:var(--surface-3); border-color:var(--border); opacity:.6;
+  }
   /* 语音按钮 / 上传按钮 / 发送按钮：关掉浏览器手势接管，否则触屏上 pointercancel 会抢走手势，
      导致录音既停不下来也发不出去（缺陷修复的一半） */
   #voiceBtn, #attachBtn, #sendBtn{ touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
@@ -3224,6 +3229,16 @@ body.kb-on .tabbar{display:none !important}
     border-color:var(--feiyi-red); color:var(--feiyi-red); transform:translateY(-1px);
   }
   .feiyi-tenant .oa .kb-chip:active{transform:scale(.97)}
+  /* 当前显式选的模型不支持思考（2026-12-11）：灰掉但**保持可点** ——
+     pointer-events:none 会让点击静默无反应，用户不知道发生了什么；
+     点击后由 toggleThinkMode 给出「当前模型不支持深度思考，请更换模型」。 */
+  .feiyi-tenant .oa .kb-chip.disabled,
+  .feiyi-tenant .oa .kb-chip.disabled.off{
+    color:#B3A48D; background:#F4EFE4; border-color:rgba(201,160,99,.35);
+    box-shadow:none; opacity:.62;
+  }
+  .feiyi-tenant .oa .kb-chip.disabled .ic{color:#B3A48D}
+  .feiyi-tenant .oa .kb-chip.disabled:hover{transform:none; border-color:rgba(201,160,99,.35); color:#B3A48D}
   .feiyi-tenant .oa .kb-chip:focus-visible{outline:2px solid rgba(178,58,72,.45); outline-offset:2px}
 
   /* ④ 经典形态：只放宽居中列（它的骨架就是底部 Tab，不改成侧栏） */
@@ -4462,7 +4477,11 @@ const API = {
        在此之前开关只影响前端显示（以及是否自动切推理模型），后端完全不知道用户关了思考，
        于是「关闭思考」仍可能拿到一屏思考过程与长篇回答。三态契约：true 深度 / false 快速；
        这里始终显式下发 true|false（不是 null），让后端能确定性地选模式。 */
-    body.thinking = _forceFast ? false : thinkEnabled();
+    var _think = _forceFast ? false : thinkEnabled();
+    /* ★ 2026-12-11 防御：开关状态可能与模型能力不一致（localStorage 是旧的 / 目录刚加载 /
+       能力刚被管理员改掉）。不支持思考的模型绝不下发 thinking=true —— 那只会白等一轮深度预算。 */
+    if(_think && modelSupportsThinking() === false) _think = false;
+    body.thinking = _think;
     if('kb_on' in ctx){ body.kb_on = ctx.kb_on; delete ctx.kb_on; }  // kb_on 提升到 body 顶层（两种前端共用，改一处两形态受益）
     /* 对话级连接器开关：同样提升到 body 顶层（后端 CreateRunRequest.disabled_connectors）。
        语义 = 「本次对话不调用这些连接器」，**不解绑、不改授权状态**。 */
@@ -9190,16 +9209,76 @@ function pickThinkModelRef(){
 function thinkEnabled(){
   try{ return localStorage.getItem(THINK_KEY) === '1'; }catch(e){ return false; }
 }
+/* ★ 2026-12-11 用户要求：用户**显式选了不支持思考的模型**时，思考开关不可用，
+   点击提示「当前模型不支持深度思考，请更换模型」。
+
+   判据一律由后端下发，**前端不自己猜模型名** —— 两份真相会漂移（管理端 cap_reasoning
+   是管理员可人工改的权威值，前端再猜一遍就会和它打架）：
+     · 平台模型  → /v1/model-catalog 的 reasoning（= model_config.cap_reasoning）
+     · 自建账号  → /v1/model-credentials 的 reasoning（= ModelCapability.infer 按模型名推断）
+   两个目录都在脚本块 2（IIFE）里，块 1 只能走 window 桥读。
+
+   返回 true = 可用；false = 当前显式选的模型不支持；null = 判不了（目录还没加载 /
+   没显式选模型）。null 一律**放行**：没显式选模型时走「自动选推理模型」的既有逻辑，
+   不能拦 —— 那正是 pickThinkModelRef 的职责。 */
+function modelSupportsThinking(){
+  try{
+    if(state && state.credentialId != null && Number(state.credentialId) > 0){
+      var accs = window.__aiosModelAccounts;
+      if(!accs) return null;                      // 账号名单还没加载：别乱拦
+      var all = (accs.mine || []).concat(accs.company || []).concat(accs.shared || []);
+      for(var i = 0; i < all.length; i++){
+        if(String(all[i].id) === String(state.credentialId)) return !!all[i].reasoning;
+      }
+      return null;                                // 名单里没有这条（已停用/被删）：别乱拦
+    }
+    if(state && state.modelKey && state.modelKey !== 'default'){
+      var cat = window.__aiosModelCatalog;
+      var list = (cat && Array.isArray(cat.models)) ? cat.models : null;
+      if(!list) return null;                      // 目录还没加载：别乱拦
+      for(var j = 0; j < list.length; j++){
+        if(String(list[j].key) === String(state.modelKey)) return !!list[j].reasoning;
+      }
+      return null;
+    }
+    return null;                                  // 没显式选模型：自动选，不拦
+  }catch(e){ return null; }
+}
 function thinkSyncChips(){
   var on = thinkEnabled();
+  var blocked = modelSupportsThinking() === false;
   [['oaThinkChip','oaThinkChipText'], ['thinkChip','thinkChipText']].forEach(function(pair){
     var c = document.getElementById(pair[0]), t = document.getElementById(pair[1]);
     if(t) t.textContent = on ? '思考 开' : '思考 关';
-    if(c) c.classList.toggle('off', !on);
+    if(c){
+      c.classList.toggle('off', !on);
+      /* 灰掉但**不**用 pointer-events:none —— 那样点击就静默无反应，用户不知道发生了什么。
+         保持可点，由 toggleThinkMode 给出明确提示。 */
+      c.classList.toggle('disabled', blocked);
+      c.title = blocked ? '当前模型不支持深度思考，请更换模型'
+                        : '思考模式：模型支持思维链时实时展示思考过程';
+    }
   });
+}
+/* 换模型后联动（oaPickModel / oaPickCredential 调用）：
+   思考开着而新模型不支持 ⇒ 自动关掉并说明，不让用户带着一个必然无效的开关去提问。 */
+function thinkAfterPick(){
+  try{
+    if(typeof thinkSyncChips === 'function') thinkSyncChips();
+    if(thinkEnabled() && modelSupportsThinking() === false){
+      try{ localStorage.setItem(THINK_KEY, '0'); }catch(e){}
+      thinkSyncChips();
+      toast('该模型不支持深度思考，思考模式已自动关闭');
+    }
+  }catch(e){}
 }
 function toggleThinkMode(){
   var on = !thinkEnabled();
+  /* ★ 2026-12-11：要**打开**思考时先判当前模型支不支持（关掉永远放行 —— 关是不需要理由的）。 */
+  if(on && modelSupportsThinking() === false){
+    toast('当前模型不支持深度思考，请更换模型');
+    return;
+  }
   try{ localStorage.setItem(THINK_KEY, on ? '1' : '0'); }catch(e){}
   thinkSyncChips();
   /* 打开深度思考时，已渲染的历史「数据来源」组件也要立即收起（不回退历史消息本身）。 */
@@ -13052,11 +13131,15 @@ function ensureModelAccounts(force){
   if(!state.token) return Promise.resolve(null);
   return API.modelAccounts().then(function(d){
     S.modelAcc = d || {mine:[], company:[], shared:[]};
+    /* 给脚本块 1 的 modelSupportsThinking() 用（块间符号不共享，只能走 window） */
+    window.__aiosModelAccounts = S.modelAcc;
     if(state.credentialId){
       var all = flattenCreds(S.modelAcc);
       for(var i=0;i<all.length;i++){ if(String(all[i].id) === String(state.credentialId)){ state.credentialLabel = credName(all[i]); break; } }
       oaSyncModelChip();
     }
+    /* 名单到位后才能判「当前账号支不支持思考」⇒ 刷新思考 chip 的禁用态 */
+    try{ if(typeof thinkSyncChips === 'function') thinkSyncChips(); }catch(e){}
     return S.modelAcc;
   }).catch(function(){ return null; });
 }
@@ -13077,6 +13160,8 @@ function ensureModelCatalog(force){
       else { state.modelLabel = hit.name || hit.key; }
       oaSyncModelChip();
     }
+    /* 目录到位后才能判「当前模型支不支持思考」⇒ 刷新思考 chip 的禁用态 */
+    try{ if(typeof thinkSyncChips === 'function') thinkSyncChips(); }catch(e){}
     return S.modelCatalog;
   }).catch(function(){ return null; });
 }
@@ -13204,6 +13289,7 @@ function oaPickModel(key, label){
   state.credentialId = null; state.credentialLabel = '';
   persistCred(); oaSyncModelChip(); oaCloseModelSheet();
   toast('已切换到「' + state.modelLabel + '」');
+  try{ if(typeof thinkAfterPick === 'function') thinkAfterPick(); }catch(e){}
 }
 function oaPickCredential(id, label){
   state.modelKey = null; state.modelLabel = '';
@@ -13211,6 +13297,7 @@ function oaPickCredential(id, label){
   else { state.credentialId = Number(id); state.credentialLabel = label || (credById(id) ? credName(credById(id)) : ('账号 #'+id)); }
   persistCred(); oaSyncModelChip(); oaCloseModelSheet();
   toast(state.credentialId ? ('已切换到「' + state.credentialLabel + '」') : '已改为自动选择模型');
+  try{ if(typeof thinkAfterPick === 'function') thinkAfterPick(); }catch(e){}
 }
 
 /* ---- 新增 / 邀请表单 ---- */
