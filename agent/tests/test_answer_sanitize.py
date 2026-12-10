@@ -765,3 +765,63 @@ def test_think_field_names_with_assignment_are_stripped():
     # 全链：赋值形态确实被清掉
     for s in ("先按 country=CN 过滤", "传 pageSize=20", "ids=[1,2,3]"):
         assert "country" not in scrub_think_text(s) or "=" not in scrub_think_text(s), s
+
+
+# —— 2026-12-11 连接器关矩阵（第 5 轮）暴露的两个清洗漏网 ——
+
+def test_orphan_alternative_connective_after_dropped_clause_is_removed():
+    """★ 真机形态：「如需该口径数据，或到四川省文化和旅游厅…」
+
+    原句是「…可到 A 的数据接口查询，或到 B 查阅分市州统计。」
+    `_drop_jargon_clauses` 删掉了含「接口」的前半句，剩下的后半句以「或」开头 ——
+    `_CONTINUATION_RE` 只收「包括|包含|即|其中|…|以及」，没收并列连词，
+    于是用户看到一句没有前半截的「，或到 B」。
+
+    判据：上一分句被删 + 本分句以「或/和/或者/还是/以及」开头 ⇒ 这个分句一并删掉
+    （它是「删掉那半句」的并列项，留着必然读不通）。
+    """
+    from aios_ai.graph.answer_sanitize import strip_internal_jargon
+
+    out = strip_internal_jargon(
+        "如需该口径数据，可到四川省文化和旅游厅官网的数据接口查询，"
+        "或到四川省非物质文化遗产保护中心查阅分市州统计。")
+    assert "或到" not in out, out
+    assert "接口" not in out, out
+
+
+def test_orphan_alternative_keeps_business_alternatives():
+    """没删前半句时，「或」是正常的并列项，不能碰。"""
+    from aios_ai.graph.answer_sanitize import strip_internal_jargon
+
+    src = "如需该口径数据，可到四川省文化和旅游厅官网查阅，或到省非遗保护中心查阅。"
+    assert strip_internal_jargon(src) == src, strip_internal_jargon(src)
+
+
+def test_dangling_comma_before_following_block_is_closed():
+    """★ 真机形态：「…查阅省级代表性传承人名单公告，\\n\\n来源：…」
+
+    删掉后半句后，行尾留下悬空逗号。旧实现只在**全文末尾**补句号
+    （`re.sub(r"[，,、；;]+\\s*$", "。", out)`），正文后面还有「来源：」块时
+    永远命中不到。判据：行尾悬空标点（后面不是本行的续写）⇒ 收成句号。
+    """
+    from aios_ai.graph.answer_sanitize import strip_internal_jargon
+
+    out = strip_internal_jargon(
+        "如需该口径数据，可到四川省文化和旅游厅官网的「非物质文化遗产」栏目"
+        "查阅省级代表性传承人名单公告，接口返回的名单不完整。\n\n"
+        "来源：\n- [四川省人民政府](https://www.sc.gov.cn/)")
+    assert "名单公告。" in out, out
+    assert "名单公告，" not in out, out
+    # 后面的来源块必须原样保留
+    assert "[四川省人民政府](https://www.sc.gov.cn/)" in out, out
+
+
+def test_dangling_comma_fix_never_touches_table_or_list_lines():
+    """表格行 / 列表项 / 标题行尾即使有标点也不动 —— 那是结构，不是散文。"""
+    from aios_ai.graph.answer_sanitize import fix_dangling_line_punct
+
+    for src in ("| 甲 | 乙 |\n|---|---|\n| 1 | 2，|",
+                "- 第一项，\n- 第二项",
+                "## 标题，",
+                "正常一句。"):
+        assert fix_dangling_line_punct(src) == src, src

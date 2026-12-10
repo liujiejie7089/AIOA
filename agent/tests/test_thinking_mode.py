@@ -844,3 +844,25 @@ def test_answer_looks_formed_accepts_real_answers():
         "市级 437 人、县级 0 人，四档不可混算。")
     assert _answer_looks_formed(
         "| 市州 | 传承人数 |\n|---|---|\n| 甘孜州 | 263 |\n| 凉山州 | 192 |\n| 阿坝州 | 166 |\n")
+
+
+# —— 2026-12-10 连接器关 ⇒ 不得空手拒绝 ——
+
+def test_has_data_table_requires_a_data_row():
+    """表头 + 分隔行不算数据表（用户看到「本轮只列出了表头」就是这种）。"""
+    from aios_ai.graph.nodes import _has_data_table
+
+    assert _has_data_table("| 名称 | 级别 |\n|---|---|\n| 羌族 | 国家级 |") is True
+    assert _has_data_table("| 名称 | 级别 |\n|---|---|") is False
+    assert _has_data_table("没有任何表格的正文") is False
+    assert _has_data_table("") is False
+
+
+def test_refusal_phrases_are_recognized():
+    """判据要与 scripts/_verify_conn_matrix.py 的 _REFUSE_RE 同源。"""
+    from aios_ai.graph.nodes import _REFUSAL_RE
+
+    for s in ("公开渠道未检索到该数据", "无法给出可靠的排名", "检索不到相关统计",
+              "无法确认", "查不到"):
+        assert _REFUSAL_RE.search(s), s
+    assert not _REFUSAL_RE.search("已核实 7 个，其中国家级 1 个")

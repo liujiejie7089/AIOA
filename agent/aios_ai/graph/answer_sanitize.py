@@ -286,6 +286,16 @@ _ORPHAN_CONNECTIVE_RE = re.compile(
 _CONTINUATION_RE = re.compile(
     r"^\s*(?:包括|包含|即|其中|也就是|比如|例如|主要|以及|并说明|并注明|并标明|同时说明)")
 
+# 并列连词跟随（2026-12-11 第 5 轮连接器矩阵真机）：
+#   「如需该口径数据，可到 A 的数据接口查询，或到 B 查阅分市州统计。」
+#   `_drop_jargon_clauses` 删掉含「接口」的前半句后，后半句以「或」开头 ——
+#   `_CONTINUATION_RE` 只收「包括/包含/即/其中/以及」这类**补充说明**引导词，
+#   没收**并列**连词，于是用户看到一句没有前半截的「，或到 B」。
+#   这类分句是「被删那半句」的并列项，单独留着必然读不通 ⇒ 一并删掉。
+#   ★ 判据严格限定「上一分句被删」时才生效（`prev_dropped`），
+#     否则正常业务句里的「或」（可到 A，或到 B）会被误删。
+_ORPHAN_ALTERNATIVE_RE = re.compile(r"^\s*(?:或|或者|还是|以及|和|且|并且|而且)")
+
 
 def _drop_jargon_clauses(text: str) -> str:
     """按分句删除含「接口类词汇」或「只返回了一部分」辩解的分句。
@@ -312,12 +322,49 @@ def _drop_jargon_clauses(text: str) -> str:
                     or _THINK_RULE_TALK_RE.search(seg))
         if not drop and prev_dropped and _CONTINUATION_RE.match(seg):
             drop = True
+        # ★ 2026-12-11：并列连词跟随（见 _ORPHAN_ALTERNATIVE_RE 注释）
+        if not drop and prev_dropped and _ORPHAN_ALTERNATIVE_RE.match(seg):
+            drop = True
         if drop:
             prev_dropped = True
             continue
         prev_dropped = False
         out.append(seg)
     return "".join(out)
+
+
+# 结构性行（表格/列表/标题/图片/空行）—— 行尾标点不参与「悬空分句」判断。
+_DANGLING_PUNCT_LINE_RE = re.compile(r"^\s*(?:[|\-*>]|#{1,6}\s|!\[|\d+[.、)]|\s*$)")
+# 行尾悬空分句标点（本行到这就断了，后面不是本句的续写）。
+_DANGLING_LINE_TAIL_RE = re.compile(r"[，,、；;]\s*$")
+
+
+def fix_dangling_line_punct(text: str) -> str:
+    """把**行尾**的悬空分句标点收成句号（2026-12-11 第 5 轮连接器矩阵真机）。
+
+    真机形态：
+        「…查阅省级代表性传承人名单公告，\\n\\n来源：…」
+
+    `_drop_jargon_clauses` 删掉含「接口」的后半句后，前半句行尾留下一个逗号。
+    旧实现在 `_strip_internal_jargon_impl` 末尾只有
+    `re.sub(r"[，,、；;]+\\s*$", "。", out)` —— `$` 不带 `re.M`，**只管全文末尾**，
+    正文后面还跟着「来源：」块时永远命中不到，悬空逗号原样交给用户。
+
+    判据刻意窄：只动**散文行**行尾，表格行 / 列表项 / 标题 / 图片行一律不碰
+    （它们行尾的标点是结构的一部分，不是没写完的句子）。
+    """
+    if not text:
+        return text
+    lines = text.split("\n")
+    changed = False
+    for i, ln in enumerate(lines):
+        if _DANGLING_PUNCT_LINE_RE.match(ln):
+            continue
+        if not _DANGLING_LINE_TAIL_RE.search(ln):
+            continue
+        lines[i] = _DANGLING_LINE_TAIL_RE.sub("。", ln)
+        changed = True
+    return "\n".join(lines) if changed else text
 
 
 # 内部规则/机制名（2026-12-05 真机）：模型把**系统提示词里的规则名**直接写给用户 ——
@@ -615,6 +662,9 @@ def _strip_internal_jargon_impl(text: str) -> str:
     out = _word_level_clean(out)
     # 删完分句常留下「…98条，」这类结尾悬空逗号，以及删掉半句后落单的括号
     out = re.sub(r"[，,、；;]+\s*$", "。", out)
+    # ★ 2026-12-11：上一行只管**全文末尾**；正文后面还跟着「来源：」块时，
+    #   删句留下的**行尾**悬空逗号永远命中不到 ⇒ 逐行再收一遍（只动散文行）。
+    out = fix_dangling_line_punct(out)
     out = _drop_orphan_parens(out)
     return out.strip()
 

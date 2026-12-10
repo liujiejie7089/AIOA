@@ -131,6 +131,25 @@ def _fast_still_writing(last_delta_at: float, now: float) -> bool:
     return bool(last_delta_at) and (now - last_delta_at) < _FAST_STILL_WRITING_GAP
 
 
+# 「拒绝式措辞」：命中且没有表 ⇒ 用户拿到一句「查不到」，等于没回答。
+# 口径与 scripts/_verify_conn_matrix.py 的 _REFUSE_RE 保持一致（判据同源）。
+_REFUSAL_RE = re.compile(
+    r"未检索到|检索不到|无法给出|无法提供|没有找到|查不到|未找到|无法确认|暂无|未公开|没有公开")
+_TABLE_SEP_LINE_RE = re.compile(r"^\s*\|[\s:|-]+\|\s*$")
+_TABLE_ROW_LINE_RE = re.compile(r"^\s*\|.+\|\s*$")
+
+
+def _has_data_table(text: str) -> bool:
+    """正文里有没有「至少 1 行数据」的 Markdown 表格（表头 + 分隔行不算）。"""
+    if not text or "|" not in text:
+        return False
+    rows = 0
+    for ln in text.split("\n"):
+        if _TABLE_ROW_LINE_RE.match(ln) and not _TABLE_SEP_LINE_RE.match(ln):
+            rows += 1
+    return rows >= 2   # 表头 + 至少 1 行数据
+
+
 def _has_header_only_table(text: str) -> bool:
     """文本里是否存在「只有表头 + 分隔行、零数据行」的表格。
 
@@ -1159,6 +1178,29 @@ async def prepare(state: dict) -> dict:
             messages[0]["content"] = (messages[0].get("content") or "") + MCP_DEGRADED_NOTE
         logger.error("run %s: MCP 连接器清单不可用（%s）⇒ 本轮连接器工具不可用，已在提示中显式降级",
                      req.run_id, tool_client.mcp_error)
+
+    # ★ 2026-12-10 用户截图：同时关思考 + 关连接器问「四川非遗工坊的市州分布」，
+    #   得到「公开渠道未检索到…无法给出可靠的市州数量排名与类别占比」+ 一堆口径科普，
+    #   **一张表都没有**。实测 4 类问句 × 4 组合：连接器开 8 组全成功（21/10/4 行），
+    #   失败**全部集中在连接器关** —— web_search 4~6 次后模型空手拒绝。
+    #   而同组合有时又能给 2~3 行部分数据 ⇒ 这是「不确定时选择放弃」，不是查不到。
+    #   用户主动关连接器是他的选择，我们不能替他打开；但**必须**做到两件事：
+    #     ① 有零散可核实数据就整理成表（哪怕 1~2 行），不能空手；
+    #     ② 确实没有数据时，说清「本轮连接器已关闭」并给出可操作出路，
+    #        而不是丢一句「公开渠道未检索到」再堆无关的口径科普。
+    if disabled_connectors and messages:
+        messages[0]["content"] = (messages[0].get("content") or "") + (
+            "\n\n【本轮连接器已被用户关闭：" + "、".join(sorted(disabled_connectors)) + "】"
+            "这些连接器本轮不可用，你只能靠公开渠道检索。若检索不到用户要的数据："
+            "\n· 优先把**已确认的零散数据**整理成表格（哪怕只有 1~2 行），"
+            "逐行标注口径与来源，并说明这只是部分数据；"
+            "\n· 若确实没有任何可核实数据，在开头**明确写出**"
+            "「本轮已关闭 XX 连接器，公开渠道没有该数据的完整统计」，"
+            "并给出一条可操作建议（打开该连接器重试 / 去哪查），"
+            "**不要只说「未检索到」就结束，也不要堆砌与本问无关的口径科普**。"
+        )
+        logger.info("run %s: 连接器已关闭 %s ⇒ 已在提示中注入「不得空手拒绝」指引",
+                    req.run_id, sorted(disabled_connectors))
 
     # —— 内置 / 外部能力一律经**能力注册表**（aios_ai.capabilities）装配 ——
     # 改造前这里有三段手工前置拼接（MCP / 联网 / HITL 三工具），每加一类能力就要再添一段，
@@ -2621,6 +2663,36 @@ async def finalize(state: dict) -> dict:
                 logger.warning("run 收口时发现%s ⇒ 已清理（%d → %d 字）",
                                _what, len(content), len(_out))
                 content = _out
+
+    # ⑪ 2026-12-10 用户截图：连接器被关 + 联网检索不到 ⇒ 模型空手拒绝
+    #    （「公开渠道未检索到…无法给出」+ 一堆口径科普 + 门户首页当来源），
+    #    用户既拿不到数据，也不知道「原来关掉连接器就查不到」。
+    #    提示词指引只能降低概率（实测仍有残留），这里做**确定性**补一句：
+    #    只在「确实关了连接器 + 正文没有任何表格 + 含拒绝措辞 + 还没提连接器」时追加，
+    #    不改写模型说的话，只补上它没说清的那句可操作建议。
+    _disabled = set()
+    if state.get("req"):
+        _rq = _req(state)
+        _disabled = {str(c).strip() for c in (getattr(_rq, "disabled_connectors", None) or [])
+                     if str(c).strip()}
+    if _disabled and content and not _has_data_table(content) \
+            and _REFUSAL_RE.search(content) and "连接器" not in content:
+        # 用 manifest 的**展示名**（「四川非遗（scfy）」），不写内部 key ——
+        # 括号里的代号按前端同样口径去掉（user-client: dispName.replace(/[（(]scfy[)）]/ig,'')），
+        # 用户看到的只有业务名。
+        from aios_ai.tools.client import ToolClient as _TC
+        _disp = []
+        for _c in sorted(_disabled):
+            _nm = _TC._MCP_SERVER_NAMES.get(_c, "").strip()
+            _nm = re.sub(r"[（(]\s*" + re.escape(_c) + r"\s*[)）]", "", _nm,
+                         flags=re.IGNORECASE).strip()
+            _disp.append(_nm or _c)
+        _names = "、".join(_disp)
+        _hint = (f"\n\n> 本轮已关闭「{_names}」连接器，这类数据要靠它查询，"
+                 f"公开渠道没有完整统计。打开连接器后重试即可查到。")
+        content = content + _hint
+        logger.warning("run 收口时连接器已关闭 %s 且正文无表格 ⇒ 已补充「打开连接器重试」提示",
+                       sorted(_disabled))
 
     # 可观测性：一次工具都没调、却给出「正在查询」的承诺 —— 用户那边表现就是界面停住。
     # 兜底已在 agent 节点（_rescue_textual_calls），这里只负责在漏网时留下可查的日志，

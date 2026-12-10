@@ -206,6 +206,11 @@ class ToolClient:
     #   「清单里根本没有这个连接器」与「网关挂了」「工具名真写错了」必须区分开，
     #   否则同一个报错文案对应三种完全不同的下一步动作。
     _MCP_SERVERS_BY_TOKEN: dict[str, set[str]] = {}
+    # 连接器 code → 展示名（manifest 的 name，如「四川非遗（scfy）」）。
+    # 2026-12-10：收口兜底文案要告诉用户「打开哪个连接器」，但**不能把内部 key 写给用户**
+    # （`scfy` 这种代号不该出现在回答里）。展示名是唯一事实源就在 manifest 里，
+    # 这里只做进程内缓存，不另建映射表（避免与前端展示名漂移）。
+    _MCP_SERVER_NAMES: dict[str, str] = {}
     _MCP_CACHE_LIMIT = 256
 
     @staticmethod
@@ -345,6 +350,11 @@ class ToolClient:
         # 是两件事，处理动作完全不同。放在 `not servers` 早返回之前，否则记不到。
         ToolClient._servers_put(self._token, {str(s.get("code") or "") for s in servers
                                             if str(s.get("code") or "").strip()})
+        for _s in servers:
+            _code = str(_s.get("code") or "").strip()
+            _name = str(_s.get("name") or "").strip()
+            if _code and _name:
+                ToolClient._MCP_SERVER_NAMES[_code] = _name
         if not servers:
             return []
 
