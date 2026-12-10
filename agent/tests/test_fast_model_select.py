@@ -205,3 +205,49 @@ def test_fast_model_ref_override_wins(registry, monkeypatch):
     monkeypatch.setattr(settings, "agent_fast_model_ref", "dashscope")
     picked = fast_provider(get_provider("deepseek-reasoner"))
     assert picked.key == "dashscope", picked
+
+
+def test_reasoning_effort_covers_ark_and_falls_back_when_rejected():
+    """★ 2026-12-11（上轮遗留）：生产配的 AIOS_DEEP_REASONING_EFFORT=low 在方舟上恒空转。
+
+    原先 `_supports_reasoning_effort` 只认 deepseek。扩到方舟的前提是**先补 400 兜底**
+    （reasoning_effort 原本没有兜底，网关不认就是整轮失败）。
+    """
+    from dataclasses import replace
+
+    from aios_ai.llm import Provider
+    from aios_ai.llm.upstream import (
+        _EFFORT_UNSUPPORTED,
+        _effort_known_unsupported,
+        _forget_thinking_unsupported,
+        _remember_effort_unsupported,
+        _sampling_params,
+        _supports_reasoning_effort,
+    )
+
+    _forget_thinking_unsupported()
+    _EFFORT_UNSUPPORTED.clear()
+
+    ark = Provider(key="ark", driver="openai_compatible",
+                   base_url="https://ark.cn-beijing.volces.com/api/v3",
+                   model="doubao-seed-2-1-lite-260915",
+                   api_key_env="ARK_API_KEY", reasoning_effort="low")
+    assert _supports_reasoning_effort(ark) is True
+    assert _sampling_params(ark, 0.3, 1536).get("reasoning_effort") == "low"
+
+    # 被网关拒过一次 ⇒ 后续轮次不再下发（白吃一次 400 在 12s 时限下是实打实的损失）
+    _remember_effort_unsupported(ark, '{"error":{"message":"unknown field reasoning_effort"}}')
+    assert _effort_known_unsupported(ark) is True
+    assert "reasoning_effort" not in _sampling_params(ark, 0.3, 1536)
+
+    # 400 与该字段无关时不登记
+    _EFFORT_UNSUPPORTED.clear()
+    _remember_effort_unsupported(ark, '{"error":{"message":"messages is invalid"}}')
+    assert _effort_known_unsupported(ark) is False
+    assert _sampling_params(ark, 0.3, 1536).get("reasoning_effort") == "low"
+
+    # 不认这个字段的网关仍然不下发
+    assert _supports_reasoning_effort(
+        replace(ark, base_url="https://api.moonshot.cn/v1",
+                model="moonshot-v1-8k", reasoning_effort="")) is False
+    _EFFORT_UNSUPPORTED.clear()

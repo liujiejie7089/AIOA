@@ -804,6 +804,39 @@ def test_answer_looks_formed_rejects_lead_in_ending_with_colon():
         "人类非物质文化遗产代表作名录，传统技艺类 3 项、传统美术类 2 项。")
 
 
+def test_fast_still_writing_detects_ongoing_output():
+    """★ 2026-12-11 用户截图：表格只写了 1 行就被判「成形」收口。
+
+    静态判据分不清「表格写完了」和「表格只写了 1 行」（末尾都是 `|`、都含数字），
+    但产出速率能分清 —— 正在打字时截断必然不完整。
+    """
+    from aios_ai.graph.nodes import _FAST_STILL_WRITING_GAP, _fast_still_writing
+
+    now = 1000.0
+    # 正在高速出片（0.95s 前刚出过一片，本地实测的最大间隔）⇒ 还在写
+    assert _fast_still_writing(now - 0.95, now)
+    assert _fast_still_writing(now - 0.1, now)
+    # 已经停笔超过阈值 ⇒ 没在写了
+    assert not _fast_still_writing(now - (_FAST_STILL_WRITING_GAP + 0.1), now)
+    # 本轮一个字都没产出（没有 last_delta）⇒ 不算「还在写」
+    assert not _fast_still_writing(0.0, now)
+
+
+def test_one_row_table_is_formed_but_still_writing_saves_it():
+    """截图形态：静态判据放行，但只要还在写就不该截断 —— 两条判据必须**或**起来用。
+
+    这条钉住的是「两者不是二选一」：`_answer_looks_formed` 单独用就会重现截图缺陷。
+    """
+    from aios_ai.graph.nodes import _answer_looks_formed, _fast_still_writing
+
+    one_row = ("| 名称 | 级别 | 简介 |\n|---|---|---|\n"
+               "| 羌族文化生态保护区 | 国家级 | "
+               "四川唯一的国家级文化生态保护区，2019年入选首批国家级名单 |")
+    assert _answer_looks_formed(one_row) is True   # 静态判据确实放行（缺陷现场）
+    # 到点那一刻模型仍在出片 ⇒ 由 _fast_still_writing 兜住，继续写到硬上限
+    assert _fast_still_writing(1000.0 - 0.2, 1000.0) is True
+
+
 def test_answer_looks_formed_accepts_real_answers():
     from aios_ai.graph.nodes import _answer_looks_formed
     assert _answer_looks_formed(

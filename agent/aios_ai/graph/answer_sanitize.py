@@ -695,7 +695,15 @@ def extract_md_images(text: str | None) -> list[str]:
 # 那是模型给自己记的中间量，不是思考内容。
 _THINK_DEBUG_FIELD_RE = re.compile(
     r"(?<![A-Za-z])(?:Length|length|Tokens?|tokens?|Chars?|chars|Words?|words)"
-    r"\s*[:：=]\s*\d*[^\n，。；]{0,12}")
+    r"\s*[:：=]\s*\d*[^\n，。；]{0,12}"
+    # ★ 2026-12-11（上轮遗留缺陷）：思考块里漏裸参数名 —— 真机出现过 `country`。
+    # 判据**必须**要求后面紧跟赋值/键形态（`:` / `=`，允许中间夹引号以覆盖 JSON
+    # 的 `"pageSize": 20`），不能裸匹配单词：中文思考里出现 "country" 可能是正常引用，
+    # 裸匹配会把整句英文删掉。
+    r"|(?<![A-Za-z])(?:country|city|province|area|region|district|page|pageSize|page_size"
+    r"|size|limit|offset|sort|order|type|status|category|keyword|query|ids?|names?"
+    r"|startDate|endDate|start_date|end_date|year|month|date|level|grade)"
+    r"(?![A-Za-z])\s*[\"']?\s*[:=]\s*")
 
 # 规则复述（2026-12-09 真机思考块，用户直接可见）：
 #   `注意不能写「已使用网络搜索」动作句，但开头一句说明信息来源即可。`
@@ -1961,6 +1969,54 @@ _EXAMPLE_HEADER_RE = re.compile(r"代表|示例|举例|范例|样例")
 # 否则「（回答已简化）」这行会被当成正文末行，判据全跑在它上面。
 _TRUNCATION_NOTE_RE = re.compile(
     r"^（(?:回答已简化|已到思考时限，以下为已生成内容)）$")
+
+# —— 「半个词」尾巴（2026-12-11 用户要求修掉上轮遗留缺陷）——
+# 真机形态：「…以及各市州文旅局的分」—— 截断点落在**词中间**，末字「分」只是
+# 「分项统计」的前半个字。`trim_dangling_sentence` 的悬空词表只认整词（占/达/为/共…），
+# 单字一律放过，于是这半个词原样交给用户。
+#
+# 判据刻意收得很窄（三条同时成立才删），因为误伤代价高于漏删代价：
+#   ① **全文确实带截断标注** —— 只有确定被墙钟打断时才判，正常结尾一律不碰；
+#   ② 末行以「的/之 + 单个汉字」收尾 —— 「的」后面必然跟着名词，单字是词首的概率极高；
+#   ③ 该单字不在下面的白名单里 —— 这些字能独立跟在「的」后面成词（的核心/的目的/的体系），
+#      删掉就是把完整结尾削掉。白名单宁可多收：漏删只是留半个词，误删是丢正确内容。
+_OK_SINGLE_NOUN_AFTER_DE = set(
+    "核心目处间时地人事物类型级段步点面线体系态度率值期季年月周日旬批轮次层端")
+
+
+def trim_dangling_word(text: str) -> str:
+    """删掉截断造成的「的/之 + 半个词」尾巴（「…以及各市州文旅局的分」⇒ 去掉「的分」）。
+
+    只在**确认被截断**（末尾有我们追加的截断标注）时生效，且只削最后两个字，
+    绝不整行删 —— 这一轮的数据（表格、前面几句）一律保留。
+    """
+    if not text:
+        return text
+    s = text.rstrip()
+    if not s:
+        return text
+    lines = s.split("\n")
+    # ① 必须有截断标注，且标注就在最末尾（nodes.py 收口时追加）
+    if not _TRUNCATION_NOTE_RE.match(lines[-1].strip()):
+        return text
+    idx = len(lines) - 2
+    while idx >= 0 and not lines[idx].strip():
+        idx -= 1
+    if idx < 0:
+        return text
+    line = lines[idx].rstrip()
+    if _STRUCTURAL_LINE_RE.match(line) or len(line) < 3:
+        return text
+    head, last = line[-2], line[-1]
+    # ② 末两字是「的/之 + 单个汉字」
+    if head not in "的之" or not ("\u4e00" <= last <= "\u9fff"):
+        return text
+    # ③ 该单字不能独立成词
+    if last in _OK_SINGLE_NOUN_AFTER_DE:
+        return text
+    stripped = line[:-2].rstrip()
+    out = lines[:idx] + ([stripped] if stripped else []) + lines[idx + 1:]
+    return "\n".join(out)
 
 
 def trim_dangling_sentence(text: str, max_rounds: int = 3) -> str:

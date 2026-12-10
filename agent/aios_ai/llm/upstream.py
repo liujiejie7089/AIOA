@@ -138,7 +138,7 @@ def _sampling_params(provider, temperature: float, max_tokens: int | None = None
     #   `AIOS_DEEP_REASONING_EFFORT` 时不再要求模型配置先声明该字段（否则旋钮恒空转），
     #   但仍不允许对不认这个字段的网关下发（会 400）。
     effort = reasoning_effort if reasoning_effort is not None else getattr(provider, "reasoning_effort", "")
-    if effort and _supports_reasoning_effort(provider):
+    if effort and _supports_reasoning_effort(provider) and not _effort_known_unsupported(provider):
         body["reasoning_effort"] = str(effort)
     return body
 
@@ -152,10 +152,39 @@ def _supports_reasoning_effort(provider) -> bool:
          且**默认 high**（https://api-docs.deepseek.com/guides/thinking_mode）。
          注意：DeepSeek 思考模式**不支持** temperature / presence_penalty /
          frequency_penalty（传了不报错但不生效），故压 effort 是它唯一的官方提速手段。
+      3. ★ 2026-12-11：火山方舟同样支持（`doubao-seed` 系列 low/medium/high）。
+         原先只认 deepseek ⇒ 生产配的 `AIOS_DEEP_REASONING_EFFORT=low` 恒空转，
+         深度模式在豆包上照样满速思考。**但 `reasoning_effort` 没有 400 兜底**，
+         所以这次同时补上兜底（见 `_post_stream_once` / `_post_non_stream_once`）
+         与进程内记忆，才敢扩大下发范围。
     """
     if str(getattr(provider, "reasoning_effort", "") or "").strip():
         return True
-    return "deepseek" in str(getattr(provider, "base_url", "") or "").lower()
+    host = (urlparse(str(getattr(provider, "base_url", "") or "")).hostname or "").lower()
+    return ("deepseek" in host
+            or host.endswith(".volces.com") or host == "volces.com"
+            or host.startswith("ark."))
+
+
+# 「该网关不接受 reasoning_effort」的进程内记忆（与 thinking 同款，TTL 1 小时）。
+_EFFORT_UNSUPPORTED: dict[tuple[str, str], float] = {}
+
+
+def _remember_effort_unsupported(provider, err_text: str) -> None:
+    """同样只在响应体确实提到该字段时才登记 —— 400 也可能是别的原因。"""
+    if "reasoning_effort" not in (err_text or "").lower():
+        return
+    _EFFORT_UNSUPPORTED[_thinking_unsupported_key(provider)] = time.monotonic()
+
+
+def _effort_known_unsupported(provider) -> bool:
+    hit = _EFFORT_UNSUPPORTED.get(_thinking_unsupported_key(provider))
+    if hit is None:
+        return False
+    if time.monotonic() - hit > _THINKING_UNSUPPORTED_TTL:
+        _EFFORT_UNSUPPORTED.pop(_thinking_unsupported_key(provider), None)
+        return False
+    return True
 
 
 def _gateway_supports_thinking_switch(provider) -> bool:
@@ -627,14 +656,23 @@ async def _post_stream_once(client_http: httpx.AsyncClient, provider, api_key: s
                 text = raw.decode("utf-8", "ignore") if isinstance(raw, (bytes, bytearray)) else str(raw)
             except Exception:  # 读不出 body 也要带上状态码，便于定位
                 text = ""
-            # 「关思考」参数被网关拒（400/422）⇒ 去掉重发一次，绝不因为一个可选开关让整轮失败。
-            if resp.status_code in (400, 422) and "thinking" in body:
-                logger.warning("上游不接受 thinking=disabled（%s）⇒ 去掉该参数重发：%s",
-                               resp.status_code, (text or "")[:160])
-                _remember_thinking_unsupported(provider, text)
+            # 「关思考」/「推理档位」被网关拒（400/422）⇒ 去掉重发一次，绝不因为一个
+            # 可选开关让整轮失败。两个字段都在 body 时一并去掉（都是可选优化，去掉无损）。
+            _bad_think = "thinking" in body
+            _bad_eff = "reasoning_effort" in body
+            if resp.status_code in (400, 422) and (_bad_think or _bad_eff):
+                logger.warning("上游不接受可选参数（%s，thinking=%s reasoning_effort=%s）"
+                               "⇒ 去掉重发：%s", resp.status_code, _bad_think, _bad_eff,
+                               (text or "")[:160])
+                _p2 = provider
+                if _bad_think:
+                    _remember_thinking_unsupported(provider, text)
+                    _p2 = _replace(_p2, thinking_off=False)
+                if _bad_eff:
+                    _remember_effort_unsupported(provider, text)
+                    _p2 = _replace(_p2, reasoning_effort="")
                 async for item in _post_stream_once(
-                        client_http, _replace(provider, thinking_off=False),
-                        api_key, messages, tools, temperature, max_tokens):
+                        client_http, _p2, api_key, messages, tools, temperature, max_tokens):
                     yield item
                 return
             raise UpstreamError(resp.status_code, text, getattr(provider, "model", None))
@@ -803,12 +841,20 @@ async def _post_non_stream_once(client_http: httpx.AsyncClient, provider, api_ke
         timeout=_request_timeout(provider),
     )
     if resp.status_code != 200:
-        if resp.status_code in (400, 422) and "thinking" in body:
-            logger.warning("上游不接受 thinking=disabled（%s）⇒ 去掉该参数重发：%s",
-                           resp.status_code, (resp.text or "")[:160])
-            _remember_thinking_unsupported(provider, resp.text)
+        _bad_think = "thinking" in body
+        _bad_eff = "reasoning_effort" in body
+        if resp.status_code in (400, 422) and (_bad_think or _bad_eff):
+            logger.warning("上游不接受可选参数（%s，thinking=%s reasoning_effort=%s）⇒ 去掉重发：%s",
+                           resp.status_code, _bad_think, _bad_eff, (resp.text or "")[:160])
+            _p2 = provider
+            if _bad_think:
+                _remember_thinking_unsupported(provider, resp.text)
+                _p2 = _replace(_p2, thinking_off=False)
+            if _bad_eff:
+                _remember_effort_unsupported(provider, resp.text)
+                _p2 = _replace(_p2, reasoning_effort="")
             return await _post_non_stream_once(
-                client_http, _replace(provider, thinking_off=False),
+                client_http, _p2,
                 messages, tools, temperature, max_tokens)
         raise UpstreamError(resp.status_code, resp.text or "", getattr(provider, "model", None))
     try:

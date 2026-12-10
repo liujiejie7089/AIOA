@@ -36,7 +36,8 @@ from aios_ai.graph.answer_sanitize import (
     fix_headerless_tables, restore_markdown_structure,
     strip_internal_jargon, strip_internal_rules, strip_leading_narration,
     strip_delivery_meta, strip_process_recap, trim_truncated_tail,
-    drop_repeated_blocks, trim_dangling_sentence, drop_placeholder_table,
+    drop_repeated_blocks, trim_dangling_sentence, trim_dangling_word,
+    drop_placeholder_table,
     drop_constant_example_column, drop_multi_question_preamble,
     normalize_caliber_heading, repair_flattened_tables,
     drop_self_correction_arrows)
@@ -114,6 +115,20 @@ def _answer_looks_formed(text: str) -> bool:
     if not tail or (tail[-1] not in _SENTENCE_END and tail[-1] != "|"):
         return False
     return bool(_HAS_DIGIT_RE.search(tail)) or "|" in tail
+
+
+# 「模型是不是还在写」的静默间隔：最后一片正文距今小于它，就说明上游正在产出。
+# ★ 2026-12-11 用户截图：表格只写了 1 行数据就被判「成形」截断
+#   （末尾是 `|`、正文含数字 ⇒ `_answer_looks_formed` 放行）。任何静态判据都分不清
+#   「表格写完了」和「表格只写了 1 行」—— 但**产出速率能分清**：正在打字时截断必然不完整。
+# 阈值取 1.5s：本地实测 message.delta 间隔最大 0.95s（表头写完等第一行数据），
+# 1.5s 留出余量又不至于让「慢慢挤牙膏」无限拖 —— 快速模式本就有 2× 时限的硬上限兜底。
+_FAST_STILL_WRITING_GAP = 1.5
+
+
+def _fast_still_writing(last_delta_at: float, now: float) -> bool:
+    """到点那一刻上游是不是还在出正文片（纯函数，便于单测）。"""
+    return bool(last_delta_at) and (now - last_delta_at) < _FAST_STILL_WRITING_GAP
 
 
 def _has_header_only_table(text: str) -> bool:
@@ -1594,6 +1609,7 @@ async def agent(state: dict) -> dict:
             quality_clean = LiveQualitySieve(enabled=is_data_question(req.text))
             think_chunks = 0     # 上游给了多少片思维链（排障用：区分「上游没给」与「链路丢了」）
             think_visible = 0    # 过筛后真正外发多少字
+            _last_delta_at = 0.0  # 最后一片正文到达的时刻（到点判「还在不在写」，见 _fast_still_writing）
             # 只有「配了 max_tokens」才多传这个参数：未配时调用签名与改造前**逐字一致**
             # （既有哨兵用 6 参桩替换 _post_stream，多传一个参数会直接 TypeError）。
             # 快速模式默认有值（1536）；深度模式默认 0 = 不传（现状）。
@@ -1634,9 +1650,13 @@ async def agent(state: dict) -> dict:
                     _now_text = "".join(round_parts)
                     _len_now = len(_now_text)
                     _hard_cap = settings.agent_fast_deadline_seconds * 2
-                    if (not _answer_looks_formed(_now_text)
+                    # ★ 2026-12-11：判「成形」不够，还要判「还在不在写」。
+                    #   用户截图：表格只写了 1 行就被收口（末尾 `|` + 含数字 ⇒ 静态判据放行）。
+                    #   模型正在高速出片时截断 = 必然不完整，此时继续写到硬上限。
+                    _writing = _fast_still_writing(_last_delta_at, time.monotonic())
+                    if ((not _answer_looks_formed(_now_text) or _writing)
                             and clock.elapsed() < _hard_cap):
-                        pass   # 到点但答案还没成形 ⇒ 继续写，直到够长或撞硬上限
+                        pass   # 到点但答案还没成形 / 还在写 ⇒ 继续，直到够长或撞硬上限
                     else:
                         fast_truncated = True
                         logger.warning("run %s: 快速模式已到 %.1fs 时限 ⇒ 截断已生成正文并收口"
@@ -1660,6 +1680,9 @@ async def agent(state: dict) -> dict:
                     clock.check()
                     t = item[1]
                     round_parts.append(t)
+                    # 最后一片正文到达的时刻：到点时据此判「还在不在写」（见 _fast_still_writing）。
+                    # 放在 append 之后、任何 continue 之前 —— 被抑制的正文同样说明上游在产出。
+                    _last_delta_at = time.monotonic()
                     if suppress:
                         continue
                     buf += t
@@ -2573,6 +2596,9 @@ async def finalize(state: dict) -> dict:
         #    顺序：先修末尾残句，再删占位表，最后处理列（列处理要读完整表格）。
         for _fn, _what in (
                 (trim_dangling_sentence, "截断残句"),
+                # ⑩ 2026-12-11（上轮遗留）：截断点落在词中间（「…文旅局的分」）——
+                #    悬空词表只认整词，单字一律放过。判据窄：必须带截断标注 + 「的/之」+ 单字。
+                (trim_dangling_word, "截断半个词"),
                 (drop_placeholder_table, "全占位表格"),
                 (drop_constant_example_column, "举例列全列同值"),
                 # ⑥ 2026-12-10 用户截图：多轮里答成上一轮的问题，开头写「两个问题的数据

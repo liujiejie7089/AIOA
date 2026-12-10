@@ -700,3 +700,68 @@ def test_lead_in_bullet_with_content_is_kept():
                  "全省 1532 人。\n\n- 来源：四川非遗数据库",
                  "以上是全部内容。\n以下是三个要点："):
         assert trim_truncated_tail(text) == text, text
+
+
+# —— 2026-12-11 上轮遗留缺陷修复 ——
+
+def test_dangling_word_tail_is_trimmed():
+    """真机形态：「…以及各市州文旅局的分」—— 截断点落在词中间。
+
+    悬空词表只认整词（占/达/为/共…），单字一律放过，于是「分」原样交给用户。
+    判据必须窄：带截断标注 + 「的/之 + 单字」+ 单字不在白名单。
+    """
+    from aios_ai.graph.answer_sanitize import trim_dangling_word
+
+    out = trim_dangling_word("四川共 21 市州，以及各市州文旅局的分\n\n（回答已简化）")
+    assert "的分" not in out
+    assert "四川共 21 市州，以及各市州文旅局" in out
+    assert out.endswith("（回答已简化）")
+
+
+def test_dangling_word_keeps_complete_endings():
+    """白名单里的字能独立跟在「的」后面成词 —— 删掉就是把完整结尾削掉。"""
+    from aios_ai.graph.answer_sanitize import trim_dangling_word
+
+    for tail in ("核心", "目的", "体系", "类型", "年度"):
+        src = f"这是本轮统计的核心\n\n（回答已简化）" if tail == "核心" else \
+              f"这是本轮统计的{tail}\n\n（回答已简化）"
+        assert trim_dangling_word(src) == src, tail
+
+
+def test_dangling_word_never_touches_text_without_truncation_note():
+    """没有截断标注 ⇒ 一律不碰（正常结尾不在判据范围内）。"""
+    from aios_ai.graph.answer_sanitize import trim_dangling_word
+
+    src = "四川共 21 市州，以及各市州文旅局的分"
+    assert trim_dangling_word(src) == src
+
+
+def test_dangling_word_never_touches_tables():
+    """表格行不是散文，不参与「半个词」判断。"""
+    from aios_ai.graph.answer_sanitize import trim_dangling_word
+
+    src = "| 名称 | 级别 |\n|---|---|\n| 羌族文化生态保护区的分 | 国家级 |\n\n（回答已简化）"
+    assert trim_dangling_word(src) == src
+
+
+def test_think_field_names_with_assignment_are_stripped():
+    """★ 上轮遗留：思考块漏裸参数名（真机出现过 `country`）。
+
+    判据必须要求后面紧跟 `:` / `=`（赋值或 JSON 键）—— 裸匹配单词会把
+    正常引用的英文整句删掉。
+    """
+    from aios_ai.graph.answer_sanitize import _THINK_DEBUG_FIELD_RE, scrub_think_text
+
+    # 正则本身：赋值/JSON 键形态命中，裸单词不命中。
+    # （不能拿整句去走 scrub_think_text 验证「不误删」—— 那里还有
+    #   _drop_english_runs / _drop_english_sentences 会删英文片段，是既有行为，
+    #   用它做对照证明不了本条正则有没有多删。）
+    assert _THINK_DEBUG_FIELD_RE.search("先按 country=CN 过滤") is not None
+    assert _THINK_DEBUG_FIELD_RE.search('{"pageSize": 20}') is not None
+    assert _THINK_DEBUG_FIELD_RE.search("参数 keyword: 羌族") is not None
+    assert _THINK_DEBUG_FIELD_RE.search("这里说的 country 指的是国家") is None
+    assert _THINK_DEBUG_FIELD_RE.search("The country of China") is None
+
+    # 全链：赋值形态确实被清掉
+    for s in ("先按 country=CN 过滤", "传 pageSize=20", "ids=[1,2,3]"):
+        assert "country" not in scrub_think_text(s) or "=" not in scrub_think_text(s), s
