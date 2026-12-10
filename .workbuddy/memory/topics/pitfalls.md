@@ -3056,3 +3056,19 @@ scfy 69 工具），而现状是 RESTRICTED + 平台白名单只有 tenant 5/56 
 全是「套件与产品脱节」。定性顺序：先看 DB 里 `connector_def.access_mode` 与
 `connector_allowed_tenant`，再看该次改动是否碰过对应代码（本例 Java 零改动），
 最后用一条**与旧前提无关**的用例（tenant 5 开关 9/9）证明闸门本身没坏。
+
+## 197. compose 里 `${VAR:-}` 空串会改写「`or 默认值`」的语义
+
+`mcp-hub/mcp_hub/scfy/server.py` 有一批 `float(os.environ.get("SCFY_CACHE_TTL","120") or 0)`。
+env **未设置** ⇒ 120；env 设成**空串** ⇒ 命中 `or 0` ⇒ **缓存静默关闭**（不报错，上游请求量翻倍）。
+同理 `_int_env` 用 `or default` 是安全的，但任何 `X or 0` 形态都不安全。
+⇒ 给这类键做透传时必须写真实默认值 `${SCFY_CACHE_TTL:-120}`，**不能**图省事写 `${SCFY_CACHE_TTL:-}`。
+
+## 198. 文档里写的「回滚开关」必须先在 compose 里透传，否则是空转
+
+ENV.md §3.11 把 `AIOS_SCFY_SEARCH` / `SCFY_SEARCH_*` 列为灰度回滚旋钮，
+但 compose 只透传了 `AIOS_SCFY_BASE_URL` / `AIOS_SCFY_ACCESS_CHECK` 两项 ⇒
+`AIOS_SCFY_SEARCH=0 docker compose up -d agent` **改了等于没改**。
+`scripts/_check_compose_env_wiring.py` 早就报了 FAIL，只是没人跑。
+⇒ 写运维手册里的每条回滚命令前，先跑这个校验脚本；它只覆盖 server(application.yml) 与
+agent(config.py)，**hub 侧（`os.environ` 直读）不在覆盖范围，要自己核**。
