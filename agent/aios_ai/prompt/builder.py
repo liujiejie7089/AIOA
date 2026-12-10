@@ -455,16 +455,12 @@ def build_messages(req: RunRequest, max_context: int = 0, profile=None,
         "但必须写明覆盖范围（如「共 62 条，下表为 1–50 条」），**不许把一部分说成全部**；"
         "同样禁止答「接口只返回了前几行，其余我没有」——那是没按 hasMore 翻页，不是能力的边界。"
     )
-    # 当前时间：模型不知道「今天几号」，「今年/最新」这类词会退化成它训练数据里的年份。
-    # 2026-10-30 实测：用户问「今年最新的就业政策」，web_search 的 query 被写成
-    # 「2024年 就业政策 变化」，于是整篇答案都是两年前的旧闻 —— 不是检索坏了，是时间锚错了。
-    # 每轮注入本机时间（东八区），并明确「以这里为准，不要用记忆里的年份」。
-    _now = datetime.now(_TZ_CN)
-    sys_parts.append(
-        f"【当前时间】{_now.strftime('%Y年%m月%d日 %H:%M')}"
-        f"（周{'一二三四五六日'[_now.weekday()]}，北京时间 UTC+8）。"
-        "凡涉及「今天 / 今年 / 最近 / 最新」一律以此为准；"
-        "不要用你记忆里的年份或日期，也不要在回答里写出与此不符的日期。")
+    # 当前时间：**不再插在这里**（2026-12-10 挪到系统提示末尾）。
+    # 原因：模型的前缀缓存按 token 前缀命中，而这段带 `HH:MM`、**每分钟都在变**，
+    # 插在中间会把它后面的全部规则段（answer_rules / format_rules / 用户上下文…，
+    # 约 1.2 万词元）每分钟打成 cache miss。实测一轮「你好」输入 19638 词元，
+    # 命中只有 1024 —— 正是「时间之前的部分能缓存、之后的全废」。
+    # 现在：挪到最末尾 + 默认只给到「日」（整天内前缀完全稳定），问时间才带时分。
     # 回答风格：只划「不能答什么」不够，还要管「答多长、答什么」。
     # 规则唯一出处见 prompt/answer.rules。
     # S1（docs/113）：显式传 profile 时按场景裁剪规则段；默认 None = 全量，逐字等价既有行为。
@@ -1062,6 +1058,22 @@ def build_messages(req: RunRequest, max_context: int = 0, profile=None,
     # 无附件时不追加任何内容，保证与改动前逐字一致。
     if req.attachment_docs:
         sys_parts.append(_build_attachment_block(req.attachment_docs))
+
+    # —— 当前时间：放在**系统提示的最末尾**（前缀缓存友好，见上方注释）——
+    # 模型不知道「今天几号」，「今年/最新」这类词会退化成它训练数据里的年份
+    # （2026-10-30 实测：web_search 的 query 被写成「2024年 就业政策 变化」，整篇答案都是旧闻）。
+    # ★ 默认只给到「日」：这样同一天内系统提示的**前缀逐字不变**，DeepSeek/OpenAI 的
+    #   前缀缓存能整段命中（命中部分基本不计费）；只有用户真的在问时间才带时分。
+    _now = datetime.now(_TZ_CN)
+    _ask_time = re.search(r"几点|现在什么时候|当前时间|报时|今天几号|今天日期|星期几|周几",
+                          req.text or "")
+    _clock = _now.strftime(" %H:%M") if _ask_time else ""
+    sys_parts.append(
+        f"【当前时间】{_now.strftime('%Y年%m月%d日')}{_clock}"
+        f"（周{'一二三四五六日'[_now.weekday()]}，北京时间 UTC+8）。"
+        "凡涉及「今天 / 今年 / 最近 / 最新」一律以此为准；"
+        "不要用你记忆里的年份或日期，也不要在回答里写出与此不符的日期。")
+
     system = "\n".join(sys_parts)
 
     system_message = {"role": "system", "content": system}
