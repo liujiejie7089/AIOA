@@ -3241,3 +3241,21 @@ positional argument: 'max_tokens'`。
 仍命中则判「无法取得真实链路」并提示用 `AIOS_ANSWER_CACHE_TTL=0` 重启 agent。
 ★ `start-all.sh` 是 `export AIOS_ANSWER_CACHE_TTL="${AIOS_ANSWER_CACHE_TTL:-600}"`，
    传 `0` 不会被 `:-` 覆盖（`0` 非空）⇒ `answer_cache.enabled()` 为假。
+
+## 210. 浏览器验收的判据必须匹配「真实渲染形态」（2026-12-11）
+
+用真实点击验收 H5 四个快问按钮时，判据和截图各错了一次，**两次都是我的脚本错、
+产品是对的** —— 但首版结果看起来像「四张表全都没有」。
+
+1. **数表格行数不能用 markdown 正则**：H5 把表格渲染成 `<table>`，
+   `inner_text()` 出来是**制表符分隔**的文本，没有管道符 ⇒
+   `^\s*\|.+\|\s*$` 恒为 0。必须数 DOM（`table tr`）。
+2. **元素截图比视口高会失真**：`locator.screenshot()` 对高于视口的气泡会得到
+   「上半大片空白 + 顶栏重叠」的图。正确做法：先用 `getBoundingClientRect().height`
+   量高度 → `set_viewport_size` 撑高 → 再 `full_page` 截图。
+3. **折叠块不展开等于没验证**：思考块是 `<details class="think think-live">`，
+   默认折叠且 `.think-body` 限高 200px 内部滚动 —— 不点 `summary` 展开、
+   不注入 `max-height:none`，截图里就看不到思维链，「思考开」那一半白测。
+
+★ 纪律：判据写完先在**真实页面上**跑一次并**亲眼看截图**，再决定它有没有区分力。
+   断言全绿不等于截图可用；断言全红也可能是判据形态不对（坑 206 的同一类错误）。
