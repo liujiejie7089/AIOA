@@ -214,12 +214,13 @@ def test_mcp_tools_from_ctx_and_source_aggregated(monkeypatch):
     assert specs[0].source == "mail"
     # 空清单 ⇒ 空 spec（不留一个 “假的 mcp 能力” 占着 READY）
     assert asyncio.run(p.list_specs({"mcp_tools": []})) == []
-    # 有 scfy 工具 ⇒ 两个非遗编排工具都注入（M2 正向对照，防「干脆不注入」的假绿）
+    # 有 scfy 工具 ⇒ 三个非遗编排工具都注入（M2 正向对照，防「干脆不注入」的假绿）
     scfy_specs = asyncio.run(p.list_specs({"mcp_tools": [
         {"name": "mcp__scfy__shop_table", "source": "scfy"},
     ]}))
     assert scfy_specs[0].tool_names == [
-        "mcp__scfy__shop_table", "heritage_query", "heritage_workshop_query"]
+        "mcp__scfy__shop_table", "heritage_query", "heritage_workshop_query",
+        "heritage_eco_query"]
 
 
 def test_skill_extension_point_is_inert_by_default(monkeypatch):

@@ -225,7 +225,7 @@ def storeable(completed: dict | None, run_completed: dict | None) -> bool:
             return False
         name = str(call.get("name") or "")
         if not (name.startswith("mcp__scfy__")
-                or name in ("heritage_query", "heritage_workshop_query")):
+                or name in ("heritage_query", "heritage_workshop_query", "heritage_eco_query")):
             return False
     return True
 

@@ -150,8 +150,9 @@ def main() -> int:
             if res["cache"]:
                 skipped.append(tag)
                 print(f"  SKIP {tag} 命中答案缓存（回放无工具事件），重跑")
-                for _ in range(3):
-                    res = run_once(c, q)
+                # 零宽空格后缀改变问句文本 ⇒ 换缓存 key（坑：同问句重跑仍命中缓存）。
+                for i in range(3):
+                    res = run_once(c, q + "\u200b" * (i + 1))
                     if "_fail" in res or res["cache"]:
                         continue
                     break

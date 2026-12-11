@@ -154,7 +154,9 @@ def run_one(b, mode: str, session: str) -> None:
         after_msgs = pg.locator(".bub.me" if oa else "#msgs .msg.me").count()
         chk(tag + " P9 重答发出同一问句", after_msgs == before_msgs + 1,
             "%d → %d" % (before_msgs, after_msgs))
-        pg.locator(".ans-ops").last.wait_for(timeout=90_000)
+        # 等"新回答的"操作条（第 2 条）真正出现；.last 会命中旧条立即返回，造成竞态误判。
+        pg.wait_for_function(
+            "() => document.querySelectorAll('.ans-ops').length >= 2", timeout=90_000)
         pg.wait_for_timeout(400)
         chk(tag + " P10 新回答也挂操作条",
             pg.locator(".ans-ops").count() >= 2, "共 %d 条" % pg.locator(".ans-ops").count())

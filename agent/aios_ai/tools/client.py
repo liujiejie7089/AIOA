@@ -19,6 +19,7 @@ import httpx
 from aios_ai.config import settings
 from aios_ai.tools import heritage_query as heritage_query_tool
 from aios_ai.tools import heritage_workshop_query as heritage_workshop_tool
+from aios_ai.tools import heritage_eco_query as heritage_eco_tool
 from aios_ai.tools import web_search as web_search_tool
 
 # MCP 连接器接入（契约 docs/59 §10）：把上游 MCP server 的工具变成 LangChain Tool，
@@ -454,6 +455,13 @@ class ToolClient:
         #   确定性串起 shop_* 四步；刻意不联网，避免绕过非遗连接器租户闸门。
         if heritage_workshop_tool.is_heritage_workshop_tool(name):
             data = await heritage_workshop_tool.invoke(args, invoke_fn=self.invoke)
+            return ToolOutcome(name=name, arguments=args, ok=bool(data.get("ok")),
+                               data=data, error=data.get("error"),
+                               accessDenied=data.get("mode") == "denied")
+        # ★ 生态保护区按县查询：确定性逐县调用 eco_tourist_county_data
+        #   （另一条 eco_road_data 按县编码恒返空，模型自选时会导致「首次查不到」）。
+        if heritage_eco_tool.is_heritage_eco_tool(name):
+            data = await heritage_eco_tool.invoke(args, invoke_fn=self.invoke)
             return ToolOutcome(name=name, arguments=args, ok=bool(data.get("ok")),
                                data=data, error=data.get("error"),
                                accessDenied=data.get("mode") == "denied")

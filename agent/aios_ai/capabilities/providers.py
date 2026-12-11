@@ -23,6 +23,7 @@ from aios_ai.config import settings
 from aios_ai.tools import ask_user as ask_user_tool
 from aios_ai.tools import heritage_query as heritage_query_tool
 from aios_ai.tools import heritage_workshop_query as heritage_workshop_tool
+from aios_ai.tools import heritage_eco_query as heritage_eco_tool
 from aios_ai.tools import request_confirm as request_confirm_tool
 from aios_ai.tools import request_form as request_form_tool
 from aios_ai.tools import web_search as web_search_tool
@@ -112,7 +113,8 @@ class McpProvider(CapabilityProvider):
                        for t in tools if isinstance(t, dict))
         if has_scfy:
             all_tools = all_tools + [heritage_query_tool.HERITAGE_QUERY_TOOL,
-                                     heritage_workshop_tool.HERITAGE_WORKSHOP_QUERY_TOOL]
+                                     heritage_workshop_tool.HERITAGE_WORKSHOP_QUERY_TOOL,
+                                     heritage_eco_tool.HERITAGE_ECO_QUERY_TOOL]
         return [CapabilitySpec(
             code="mcp",
             kind=CapabilityKind.MCP,

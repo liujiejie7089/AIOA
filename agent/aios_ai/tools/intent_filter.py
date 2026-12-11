@@ -126,6 +126,16 @@ def _tool_in_families(short: str, families: set[str]) -> bool:
 
 
 _BUILTIN_WORKSHOP_TOOL = "heritage_workshop_query"
+_BUILTIN_ECO_TOOL = "heritage_eco_query"
+
+# ★ 2026-12-11（用户真机：羌族保护区项目「首次查不到、再查就有」）——
+# 这两个接口按县/市州编码实测恒返回 0 行、code=0 不报错；模型自行选中它们时
+# 会把有数据的县答成「未取得」（五轮复现：黑水县反复缺失）。
+# heritage_eco_query 在场时一律不交给模型（提示词软约束挡不住选错工具）。
+_SCFY_ECO_SHADOWED_BY_BUILTIN = frozenset({
+    "eco_road_data",        # 五县编码实测全 0 行
+    "eco_road_distribute",  # 同源分布统计，同样恒空
+})
 
 # ★ 2026-12-11（用户真机：同一个问题两次结果不同）——
 # 下面这五个底层工具是内置 {@link _BUILTIN_WORKSHOP_TOOL} 四步计划的**原料**
@@ -209,6 +219,8 @@ def filter_mcp_tools_by_intent(tools: list[dict[str, Any]] | None,
     # 只在问句确实命中 shop 族时才生效：问传承人/项目时 shop 工具本来就会被族收窄丢掉。
     shadow_shop = ("scfy" in wanted and "shop" in families
                    and any(_tool_name(t) == _BUILTIN_WORKSHOP_TOOL for t in items))
+    shadow_eco = ("scfy" in wanted and "eco" in families
+                  and any(_tool_name(t) == _BUILTIN_ECO_TOOL for t in items))
     kept: list[dict[str, Any]] = []
     for tool in items:
         code = mcp_connector_code(tool)
@@ -223,12 +235,16 @@ def filter_mcp_tools_by_intent(tools: list[dict[str, Any]] | None,
                 continue
             if shadow_shop and short in _SCFY_SHOP_SHADOWED_BY_BUILTIN:
                 continue
+            if shadow_eco and short in _SCFY_ECO_SHADOWED_BY_BUILTIN:
+                continue
         kept.append(tool)
     hint = ",".join(sorted(wanted))
     if families:
         hint += "/scfy:" + "+".join(sorted(families))
     if shadow_shop:
         hint += "/workshop-builtin-only"
+    if shadow_eco:
+        hint += "/eco-builtin-only"
     if "scfy" in wanted and scfy_available is False:
         # 不再撤 web_*：让模型能按用户要求联网兜底；口径由系统提示词约束。
         hint += "/web-fallback"
