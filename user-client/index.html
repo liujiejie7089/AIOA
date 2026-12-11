@@ -565,6 +565,13 @@
   }
   .msg.me .bubble{background:var(--blue);color:#fff;border:none;border-radius:14px 4px 14px 14px}
   .msg.me .bubble .cite{background:rgba(255,255,255,.18);color:#fff;border:none}
+  /* 回答操作条：复制/重答/点赞/点踩/朗读/分享。两形态共用，挂在气泡底部。 */
+  .ans-ops{display:flex;align-items:center;gap:2px;margin-top:8px;padding-top:6px;border-top:1px solid var(--border)}
+  .ans-ops button{display:inline-flex;align-items:center;justify-content:center;width:27px;height:27px;padding:0;
+    border:none;border-radius:6px;background:transparent;color:var(--text-3);cursor:pointer;transition:background .15s,color .15s}
+  .ans-ops button:hover{background:var(--surface-3);color:var(--text)}
+  .ans-ops button.on{color:var(--blue)}
+  .ans-ops .ic{width:15px;height:15px}
   .meta-line{font-family:var(--font-mono);font-size:9.5px;color:var(--text-3);margin-top:6px;letter-spacing:.01em}
   .cite{
     display:block;margin-top:6px;font-size:10.5px;color:var(--blue);background:var(--blue-soft);
@@ -3341,6 +3348,12 @@ body.kb-on .tabbar{display:none !important}
       <rect x="4" y="4" width="32" height="32" rx="3"/>
       <path d="M11 13h18M11 20h18M11 27h18M20 9v22"/>
     </symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="M20 7v5h-5"/><path d="M19 12a7 7 0 1 1-2-5l3 3"/></symbol>
+    <symbol id="i-thumbup" viewBox="0 0 24 24"><path d="M7 10v11H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3z"/><path d="M7 10l4.5-7a2 2 0 0 1 3.6 1.6L14 9h5.5a2 2 0 0 1 2 2.4l-1.6 7A2 2 0 0 1 18 20H7"/></symbol>
+    <symbol id="i-thumbdown" viewBox="0 0 24 24"><path d="M7 14V3H4a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3z"/><path d="M7 14l4.5 7a2 2 0 0 0 3.6-1.6L14 15h5.5a2 2 0 0 0 2-2.4l-1.6-7A2 2 0 0 0 18 4H7"/></symbol>
+    <symbol id="i-speak" viewBox="0 0 24 24"><path d="M11 5 6.5 9H3v6h3.5l4.5 4z"/><path d="M15 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="M12 15V3m0 0L8.5 6.5M12 3l3.5 3.5"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
     <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="10" rx="3"/><path d="M6 11.5a6 6 0 0 0 12 0M12 17.5V21"/></symbol>
@@ -4996,6 +5009,91 @@ function toast(msg){
   clearTimeout(toastTimer);
   toastTimer = setTimeout(()=>t.classList.remove('show'), 1900);
 }
+
+/* ── 回答操作条（复制/重答/点赞/不喜欢/朗读/分享）──────────────────────────
+   两形态共用一套事件委托（G1）：DOM 只挂一条 .ans-ops，行为全在 document 上判定，
+   经典在脚本块 1、OA 在脚本块 2 的 IIFE 里，跨块需要的两个入口挂 window（G2）。 */
+var ANS_OPS = [['copy','复制','i-copy'],['redo','重新回答','i-redo'],
+  ['like','点赞','i-thumbup'],['dislike','不喜欢','i-thumbdown'],
+  ['speak','朗读','i-speak'],['share','分享','i-share']];
+function ansOpsMount(bubble){
+  if(!bubble || bubble.querySelector(':scope > .ans-ops') || !bubble.querySelector('.ans-body')) return;
+  var bar = document.createElement('div');
+  bar.className = 'ans-ops';
+  bar.innerHTML = ANS_OPS.map(function(op){
+    return '<button type="button" data-ansop="'+op[0]+'" title="'+op[1]+'" aria-label="'+op[1]+'">'+
+      '<svg class="ic"><use href="#'+op[2]+'"/></svg></button>';
+  }).join('');
+  bubble.appendChild(bar);
+}
+function ansTextOf(btn){
+  var host = btn.closest('.bub, .bubble');
+  var body = host && host.querySelector('.ans-body');
+  return body ? body.innerText : '';
+}
+function ansCopy(text, quiet){
+  function fallback(){
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.cssText = 'position:fixed;left:-9999px';
+    document.body.appendChild(ta); ta.select();
+    var ok = false;
+    try{ ok = document.execCommand('copy'); }catch(e){ }
+    ta.remove();
+    if(!quiet) toast(ok ? '已复制回答' : '复制失败，请长按选择文本');
+  }
+  if(navigator.clipboard && navigator.clipboard.writeText)
+    navigator.clipboard.writeText(text).then(function(){ if(!quiet) toast('已复制回答'); }, fallback);
+  else fallback();
+}
+var ansSpeakingBtn = null;
+document.addEventListener('click', function(ev){
+  var btn = ev.target.closest && ev.target.closest('[data-ansop]');
+  if(!btn) return;
+  var op = btn.dataset.ansop, text = ansTextOf(btn), oa = !!btn.closest('.oa');
+  if(op === 'copy') ansCopy(text);
+  else if(op === 'redo'){
+    var host = btn.closest('.msg, .bub');
+    var prev = host && host.previousElementSibling, q = '';
+    while(prev && !q){
+      var mine = oa ? (prev.matches('.bub.me') ? prev : null)
+                    : (prev.matches('.msg.me') ? prev.querySelector('.bubble') : null);
+      if(mine) q = (mine.innerText || '').split('\n')
+        .filter(function(l){ return !/^\s*📎/.test(l); }).join('\n').trim();
+      prev = prev.previousElementSibling;
+    }
+    if(!q){ toast('没有可重答的问题'); return; }
+    if(oa && window.oaRedoWith) window.oaRedoWith(q);
+    else if(!oa){ $('chatInput').value = q; syncClassicInput(); send(); }
+  }
+  else if(op === 'like' || op === 'dislike'){
+    btn.parentNode.querySelectorAll('[data-ansop]').forEach(function(x){ x.classList.remove('on'); });
+    btn.classList.add('on');
+    if(op === 'like') toast('已点赞');
+    else{
+      var pre = '针对这条回答的反馈：\n' + text.slice(0, 200) + '\n\n请说明你的问题或建议：';
+      if(oa && window.oaFeedbackWith) window.oaFeedbackWith(pre);
+      else{
+        openFeedback();
+        var t = $('fbContent'); if(t){ t.value = pre; onFbInput(); t.focus(); }
+      }
+    }
+  }
+  else if(op === 'speak'){
+    if(!('speechSynthesis' in window)){ toast('当前浏览器不支持朗读'); return; }
+    if(ansSpeakingBtn === btn){ speechSynthesis.cancel(); ansSpeakingBtn = null; btn.classList.remove('on'); return; }
+    if(ansSpeakingBtn) ansSpeakingBtn.classList.remove('on');
+    var u = new SpeechSynthesisUtterance(text || '（空回答）');
+    u.lang = 'zh-CN'; u.rate = 1;
+    u.onend = u.onerror = function(){ btn.classList.remove('on'); if(ansSpeakingBtn === btn) ansSpeakingBtn = null; };
+    ansSpeakingBtn = btn; btn.classList.add('on'); speechSynthesis.speak(u);
+  }
+  else if(op === 'share'){
+    if(navigator.share && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))
+      navigator.share({title:'AI 回答', text:text, url:location.href.split('#')[0]}).then(function(){ toast('已分享'); })
+        .catch(function(e){ if(!e || e.name !== 'AbortError'){ ansCopy(text, true); toast('分享失败，已复制回答'); } });
+    else{ ansCopy(text, true); toast('当前设备不支持分享，已复制回答'); }
+  }
+});
 
 /* 图标键映射：后端存 icon 键，前端映射 SVG；未知键回退 bot */
 const ICON_MAP = {bot:'bot', bell:'bell', pen:'pen', megaphone:'megaphone', doc:'doc', sheet:'sheet',
@@ -8558,6 +8656,7 @@ async function send(){
       var _st = bubble && bubble.querySelector && bubble.querySelector('[data-think-live] .think-sorting');
       if(_st) _st.textContent = '';
     }catch(_){ }
+    ansOpsMount(bubble);
     m.scrollTop = m.scrollHeight;
     try{ state.quotaInfo = await API.quota(); applyQuota(state.quotaInfo); updateQuotaUI(); }catch(_){ }
   }
@@ -16190,6 +16289,7 @@ async function oaSend(opts){
       if(_st) _st.textContent = '';
     }catch(_){ }
     if(stopBtn && stopBtn.parentNode) stopBtn.parentNode.removeChild(stopBtn);
+    ansOpsMount(bubble);
     oaSyncInput();          // 顺带把「发送」按当前输入内容重新显隐，无需单独复位
     oaScrollDock();
     oaLayoutTails();
@@ -17899,6 +17999,19 @@ try{
     window.__oaBooted = true;
     try { oaBoot(); } catch (e) { console.warn('[oa] boot failed:', e); }
   }
+
+  /* 回答操作条的两个 OA 入口（块 1 的 ansOpsMount 事件委托调用）：
+     重答复用 OA 自己的发送链路（额度预检/连接器开关/思考模式都在里面），
+     不喜欢则进 OA 内的「投诉与建议」视图并预填 —— 不跳回经典形态。 */
+  window.oaRedoWith = function(q){
+    var inp = $o('oaInput'); if(!inp) return;
+    inp.value = q; oaSyncInput(); oaSend();
+  };
+  window.oaFeedbackWith = function(pre){
+    oaGo('feedback');
+    var t = $o('oaFbContent'); if(!t) return;
+    t.value = pre; if(typeof oaFbCount === 'function') oaFbCount(); t.focus();
+  };
 })();
 </script>
 </body>
